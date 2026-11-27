@@ -13,7 +13,7 @@ STARTING
    - It checks your graphics card, free disk space (about 60 GB) and internet connection.
    - With no iPhone yet, it offers to make one (and starts by itself after 15 seconds): it
      downloads iOS from Apple (about 12 GB), installs it and starts your iPhone. This takes
-     about an hour. You can press q or close the window at any time; the next start continues
+     2-3 hours. You can press q or close the window at any time; the next start continues
      where it stopped.
   Tip: if you already have Apple's two .ipsw files, put them in the downloads folder first.
 
