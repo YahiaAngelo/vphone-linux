@@ -13,7 +13,7 @@ are staged. From the Warwin checkout at `D:\warwin\dev\warwin`, the default path
 - QEMU: `../build/qemu-pvg/qemu-system-aarch64.exe`; Swift CLI:
   `../build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe` through
   `../toolchain/run-swift.py`.
-- USB/IP exporter: `../build/vusb-usbip/release/vusb-usbip.exe`. Build it with
+- Optional native USB/IP exporter: `../build/vusb-usbip/release/vusb-usbip.exe`. Build it with
   `python tools/build-windows.py vusb` (`all` and `tools/package-app.py` also build it).
 - `../build/windows-restore/idevicerestore.exe`, the staged CLANG64 and restore DLLs, and
   `../vendor/inferno-muxd` for restore. 7-Zip from CLANG64 is only needed on a GPU cache miss.
@@ -103,11 +103,9 @@ steps, so use a new name for the full plan. It does not create the VM or start Q
 Each finished step prints `[setup] STEP took N min` and appends `STEP<TAB>seconds<TAB>finish time` to
 `VM/.create-times`, so a creation's step times can be compared across runs.
 
-DFU, recovery and RestoreOS USB/IP traffic uses the native Windows exporter. Normal boots do
-not run either restore USB helper. `WARWIN_VUSB_USBIP` selects an alternate executable by
-absolute path, or `python` selects the reference implementation used on Linux. The Windows
-launcher also selects the reference exporter for `VPHONE_USB_TRACE=1` or `VUSB_DEBUG` when no
-override is set; this preserves the existing diagnostic output.
+DFU, recovery and RestoreOS USB/IP traffic uses the Python exporter by default. Normal boots
+do not run either restore USB helper. For testing, set `WARWIN_VUSB_USBIP=native` to use the
+experimental native exporter, or give the absolute path to another exporter build.
 
 At first boot the Apple logo can show a progress bar for a long time while iOS migrates data.
 `VPHONE_MIGRATION_TIMEOUT` is unlimited by default (`0`); boot and shutdown have separate limits
