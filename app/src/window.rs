@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 /// The title of Warwin's window (the console title; Rio shows it).
-pub const TITLE: &str = "Warwin Windows iOS Emulator";
+pub const TITLE: &str = "Warwin for Windows";
 
 fn parent_pid() -> Option<u32> {
     let me = unsafe { GetCurrentProcessId() };
