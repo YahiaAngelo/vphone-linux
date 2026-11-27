@@ -179,7 +179,7 @@ fn single_instance() -> bool {
     !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
 }
 
-/// When Warwin is already open, brings its window to the front instead of opening another.
+/// Checks for the running instance and brings its window forward if it has one.
 fn raise_existing() -> bool {
     let name = instance();
     let mutex = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
@@ -189,14 +189,13 @@ fn raise_existing() -> bool {
     unsafe { CloseHandle(mutex) };
     let title: Vec<u16> = window::TITLE.encode_utf16().chain([0]).collect();
     let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
-    if window.is_null() {
-        return false;
-    }
-    unsafe {
-        if IsIconic(window) != 0 {
-            ShowWindow(window, SW_RESTORE);
+    if !window.is_null() {
+        unsafe {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            SetForegroundWindow(window);
         }
-        SetForegroundWindow(window);
     }
     true
 }
@@ -223,11 +222,13 @@ fn main() -> ExitCode {
     let here = args.iter().any(|a| a == "--here");
     let mut console = None;
     let mut terminal = if here { Terminal::Here } else { Terminal::Rio };
-    if !here && !in_rio() {
-        if raise_existing() {
-            queue_installs(&ipas);
-            return ExitCode::SUCCESS;
-        }
+    let open_in_rio = !here && !in_rio();
+    // A second invocation with IPAs must forward them even from an existing Rio terminal.
+    if (open_in_rio || !ipas.is_empty()) && raise_existing() {
+        queue_installs(&ipas);
+        return ExitCode::SUCCESS;
+    }
+    if open_in_rio {
         terminal = match find_rio() {
             Some(rio) if relaunch_in_rio(&rio, &args, false) => return ExitCode::SUCCESS,
             Some(rio) => Terminal::Console(format!("Windows console ({} did not start)", rio.display()), Mark::Warn),
