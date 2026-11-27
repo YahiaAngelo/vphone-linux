@@ -188,8 +188,8 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
   the 28.9 MB 1290x2796 RGBA16F frame surface from guest memory; `nvidia-smi dmon` showed the SMs
   66% busy with device memory at 5-9% and 6.7 GB/s of PCIe reads. Host thread wakes (1-40 µs) and
   the BQL (1.7 µs average wait) were not the limit. Fewer pixels moved it: 2x and 1x above.
-- **The compiler build did not matter:** E matched D. The remaining 0.5-0.7 s gaps in every run
-  are guest-side (the host idle for most of each gap).
+- **The `-march=x86-64-v3` ThinLTO build did not help:** E matched D. The remaining 0.5-0.7 s
+  gaps in those runs are guest-side (the host was idle for most of each gap).
 - **Not done:** keeping guest surfaces in VRAM under TCG. The guest sends almost no PVG coherence
   commands, so this needs QEMU's dirty-page log (`memory_region_set_log`) fed to reims-vgpu's dirty
   source, as KVM's is; it would bring 3x closer to the 1x numbers.
@@ -197,6 +197,30 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
 The Windows launcher now defaults to everything in arm H except the scale, which belongs to the VM:
 `setup/warwin.py VM --scale 1 --align32` (or `--scale 2`, sharper text in the window at
 about 40 frames/s) changes it.
+
+**QEMU profile-guided optimization (PGO).** A separate 1x A/B with a fresh boot per arm,
+the same GPU archive, builds suspended, and 600 s of vphoned warmup gave:
+
+| Build | guestbench median (s, 5 runs) | Settings scroll (frames/s) | Home paging (frames/s) | QEMU cores, idle |
+|---|---:|---:|---:|---:|
+| Stock | 7.842 | 49.6 | 32.0 | 1.01 |
+| Clang IR PGO | 6.993 | 59.1 | 39.6 | 0.32 |
+
+Settings and Home are medians of three sweeps. All ten guestbench checksums matched and
+both builds reached unlock. Settings' p95 of the per-second worst frame gap increased from
+626 to 982 ms, so higher throughput did not eliminate stalls. The guest and other host work
+were lighter in the PGO UI runs; the idle and UI deltas are observations from single boots,
+not attributable solely to PGO. Median guestbench background load was 0.35 → 0.41 guest cores.
+In a separate 15 s winprof sample at rest after the sweeps, QEMU used 0.50 cores in both builds.
+
+`tools/build-windows.py qemu --pgo gen` builds the training binary without replacing the
+regular build. Launch it through `WARWIN_QEMU` with `LLVM_PROFILE_FILE` set to an absolute
+`qemu-%p.profraw` path, exercise boot, idle, Settings, Home and guestbench, then shut down
+cleanly. Use the same Clang toolchain's `llvm-profdata merge -o OUT/qemu.profdata <raw profiles>`
+and rebuild the same checkout with `--pgo use` to produce `OUT/qemu-pvg-pgo-use/`.
+LLVM profile names for static functions include source paths, and changed control flow
+can invalidate individual counters. Retrain after changing the compiler, checkout layout
+or hot TCG code; do not suppress mismatch diagnostics.
 
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 

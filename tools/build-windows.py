@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build-windows.py [rvg|qemu|all] [-j N] [--tree DIR] [--out DIR]: build Warwin's native parts.
+"""build-windows.py [rvg|qemu|all] [-j N] [--tree DIR] [--out DIR] [--pgo gen|use].
 
 rvg   reims-vgpu-c (with metal2vulkan) in release, into OUT/reims-vgpu, and the pkg-config file
       QEMU's configure reads (OUT/pkgconfig).
@@ -12,11 +12,19 @@ this checkout; a work tree with the same three folders builds an experiment with
 main build). --out defaults to WORKSPACE/build. WORKSPACE is the folder that holds this checkout
 (`dev/`); its `toolchain/` provides MSYS2 CLANG64 and the pinned Rust nightly. Builds run at idle
 priority with 4 jobs by default, so a running VM and the desktop stay responsive.
+
+To profile QEMU, build with --pgo gen and boot OUT/qemu-pvg-pgo-gen/qemu-system-aarch64.exe.
+Set LLVM_PROFILE_FILE to an absolute path such as OUT/qemu-%p.profraw before launching. Run a
+representative workload and shut QEMU down cleanly so it writes its counters. Merge the raw
+files with CLANG64's llvm-profdata merge -o OUT/qemu.profdata <raw profiles>, then build with
+--pgo use against the same source tree. The optimized executable is in OUT/qemu-pvg-pgo-use;
+without --pgo the regular OUT/qemu-pvg build is unchanged.
 """
 import argparse
 import hashlib
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -81,19 +89,39 @@ def rvg(tree, out, jobs, priority):
         "Cflags: -I${includedir}\n", encoding="ascii")
 
 
-def qemu(tree, out, jobs, priority):
-    build = out / "qemu-pvg"
-    env = dict(base_env(), MSYSTEM="CLANG64", CHERE_INVOKING="1", PKG_CONFIG_PATH=msys(out / "pkgconfig"))
+def qemu(tree, out, jobs, priority, pgo):
+    build = out / (f"qemu-pvg-pgo-{pgo}" if pgo else "qemu-pvg")
+    flags = []
+    if pgo == "gen":
+        flags.append("--extra-cflags=-fprofile-generate -fprofile-update=atomic")
+    elif pgo == "use":
+        profile = out / "qemu.profdata"
+        flags.append(f"--extra-cflags=-fprofile-use={profile.as_posix()}")
+        # Ninja does not track the profile file as an input to each compile.
+        with profile.open("rb") as f:
+            profile_sum = hashlib.file_digest(f, "sha256").hexdigest()
+        profile_stamp = build / ".pgo-profile-sum"
+    env = dict(base_env(), MSYSTEM="CLANG64", CHERE_INVOKING="1")
+    # The CLANG64 login profile resets PKG_CONFIG_PATH, so prepend ours inside the shell.
+    pkgconfig = f"PKG_CONFIG_PATH='{msys(out / 'pkgconfig')}':\"$PKG_CONFIG_PATH\""
     stamp = build / ".reims-header-sum"
     digest = hashlib.sha256(header(tree).read_bytes()).hexdigest()
-    if (build / "build.ninja").is_file() and stamp.is_file() and stamp.read_text().strip() != digest:
-        print("reims_vgpu.h changed: configuring QEMU afresh", flush=True)
-        shutil.rmtree(build)
+    if (build / "build.ninja").is_file():
+        header_changed = stamp.is_file() and stamp.read_text().strip() != digest
+        profile_changed = pgo == "use" and (
+            not profile_stamp.is_file() or profile_stamp.read_text().strip() != profile_sum
+        )
+        if header_changed or profile_changed:
+            changed = "QEMU profile" if profile_changed else "reims_vgpu.h"
+            print(f"{changed} changed: configuring QEMU afresh", flush=True)
+            shutil.rmtree(build)
     if not (build / "build.ninja").is_file():
         build.mkdir(parents=True, exist_ok=True)
-        run([BASH, "-lc", " ".join([msys(tree / "qemu/configure"), *CONFIGURE])], env=env, cwd=build,
-            priority=priority)
+        command = shlex.join([msys(tree / "qemu/configure"), *CONFIGURE, *flags])
+        run([BASH, "-lc", f"{pkgconfig} {command}"], env=env, cwd=build, priority=priority)
         stamp.write_text(digest + "\n")
+        if pgo == "use":
+            profile_stamp.write_text(profile_sum + "\n")
     # QEMU links reims-vgpu statically and ninja may miss a new archive: always relink.
     (build / "qemu-system-aarch64.exe").unlink(missing_ok=True)
     run([BASH, "-lc", f"ninja -j {jobs} -C {msys(build)} qemu-system-aarch64.exe"], env=env, cwd=build,
@@ -108,15 +136,21 @@ def main():
     parser.add_argument("--priority", choices=PRIORITY, default="idle")
     parser.add_argument("--tree", type=Path, default=REPO, help="folder with qemu/, reims-vgpu/, metal2vulkan/")
     parser.add_argument("--out", type=Path, default=WORKSPACE / "build", help="build output root")
+    parser.add_argument("--pgo", choices=("gen", "use"),
+                        help="instrument QEMU or optimize it with OUT/qemu.profdata")
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Windows only; on Linux use build.sh")
     tree, out = options.tree.resolve(), options.out.resolve()
+    if options.pgo and options.what == "rvg":
+        parser.error("--pgo requires qemu or all")
+    if options.pgo == "use" and not (out / "qemu.profdata").is_file():
+        parser.error(f"--pgo use requires {out / 'qemu.profdata'} (merge with llvm-profdata)")
     try:
         if options.what in ("rvg", "all"):
             rvg(tree, out, options.jobs, options.priority)
         if options.what in ("qemu", "all"):
-            print(f"done: {qemu(tree, out, options.jobs, options.priority)}")
+            print(f"done: {qemu(tree, out, options.jobs, options.priority, options.pgo)}")
     except subprocess.CalledProcessError as error:
         sys.exit(f"build failed: {error}")
 
