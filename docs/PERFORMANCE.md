@@ -295,6 +295,9 @@ savings. In a separate earlier real-guest comparison, sending the 232.8 MB resto
 305 s with Python and 175 s with Rust. That Rust run stopped waiting for RestoreOS USB to enumerate,
 so the ramdisk result was not a completed-restore speedup. Raw timing records:
 `D:/warwin/dev/tmp/rustport-mux-ab.txt` and `D:/warwin/dev/tmp/rustport-restore-ab.txt`.
+After the reset-acknowledgement and stage-rediscovery fixes, the native exporter took a scratch
+phone through DFU → recovery → recovery → RestoreOS (05ac:12ac) to `Restore Finished` in 24 min 9 s
+(ramdisk 173 s); it is now the Windows default (logs `D:/warwin/dev/tmp/UsbVerify-evidence/`).
 
 #### Windows startup and fast resume
 
@@ -359,7 +362,7 @@ Scratch phone `fs1` on this host (logs `dev/tmp/fastsetup-logs/`), Python USB/IP
 |---|---|---|---|
 | firmware + gpu-driver | IPSW verify ~30 s + stock cloudOS restore in a VM ~6 min | 3 min 22 s with both IPSWs present; hidden behind the 11 GB iOS download on a fresh install | GPU driver read from the cloudOS System image (AEA with an embedded key) on the host, while the iOS IPSW downloads/verifies on a thread; downloads hash as they arrive |
 | prepare / patch | | 32 s / 1 min 54 s | |
-| restore | 34.5 min (final-1 dfu-3) | 30 min 40 s (fs1 dfu-4), same path; the difference is the RestoreRamDisk send (185 s vs 305 s, host load) | Also decrypts the SystemOS cryptex in the background (~7-10 min of Debug vphone-cli) so that `cfw install` skips it: a `cfw` saving, at no restore cost |
+| restore | 34.5 min (final-1 dfu-3) | 30 min 40 s (fs1 dfu-4), same path; the difference is the RestoreRamDisk send (185 s vs 305 s, host load). Native exporter (scratch `uv` dfu-1, 2026-11-27): 24 min 9 s, RestoreRamDisk 173 s, filesystem send 9 min 12 s; one run per exporter on a shared host, so not a controlled A/B | Also decrypts the SystemOS cryptex in the background (~7-10 min of Debug vphone-cli) so that `cfw install` skips it: a `cfw` saving, at no restore cost |
 | cfw | about 1 h 25 min (inline cryptex decryption ~10 min + the rest) | 1 h 15 min (fs1 recovery-1; the cryptex was already plain) | The SSH ramdisk's RestoreRamDisk send took 179 s; the SFTP copy of the cryptex trees is most of the rest |
 | booted | not measured in this run (the lock went to the next agent) | | |
 

@@ -54,10 +54,12 @@ def python_tool(name, *args):
 
 
 def usbip_tool(env, *args):
+    """WARWIN_VUSB_USBIP: unset or `native` = the native exporter, `python` = tools/vusb-usbip.py,
+    else an exporter's path. VPHONE_USB_TRACE=1 without a choice selects Python: only it writes traces."""
     override = env.get("WARWIN_VUSB_USBIP")
-    if not override or override == "python":
+    if override == "python" or (not override and env.get("VPHONE_USB_TRACE") == "1"):
         return python_tool("vusb-usbip.py", *args)
-    exe = VUSB_USBIP if override == "native" else Path(override).resolve()
+    exe = VUSB_USBIP if override in (None, "", "native") else Path(override).resolve()
     if not exe.is_file():
         raise FileNotFoundError(f"USB/IP exporter missing: {exe}; build with tools/build-windows.py vusb")
     return [exe, *map(str, args)]
