@@ -274,6 +274,9 @@ and **Prefer Cross-Fade Transitions** retain their own settings.
 The command changes `ReduceMotionEnabled` in the mobile user's `com.apple.Accessibility`
 domain, and posts the Darwin notifications `com.apple.accessibility.cache.reduce.motion`
 and `com.apple.accessibility.reduce.motion.status`.
+These names were read from `/usr/lib/libAccessibility.dylib` in the iOS 26.6.2
+SystemOS cryptex (dyld cache UUID `f216d3f470643359884041c1d1a2a72e`).
+Prefer Cross-Fade Transitions uses a separate key, `ReduceMotionReduceSlideTransitionsPreference`.
 
 ## Verified on iOS 26.6.2 (23G90)
 
