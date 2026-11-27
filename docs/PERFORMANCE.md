@@ -173,7 +173,19 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
 | E. D on a `-march=x86-64-v3` ThinLTO build | 24.5 | 23.5 | 7.7 (1 clean run) | 2.3 |
 | G. D at 2x (860x1864) | 40.6 | 28.4 | 8.1 | 2.6 |
 | H. D at 1x, width rounded to 32 (448x932) | **50.7** | **31.5** | 8.0 | 2.9 |
+| I. H, Liquid Glass on (the default), 2026-11-27 | 47.5 | 23.0 | 7.9 | 2.6 |
+| J. I with Liquid Glass off (`warwin-sim.py ui liquid-glass off`) | 31.6 | 30.9 | 7.7 | 2.3 |
 
+- **Liquid Glass off** (I/J: one fresh boot each, back to back on the same build; logs and the
+  per-run tables in `D:/warwin/dev/logs/liquidglass/ab/`). Off is Reduce Transparency
+  (docs/APP-DEVELOPMENT-WINDOWS.md). It does not make the guest faster overall. GPU time per frame
+  falls by a quarter (0.75 to 0.57 ms scrolling Settings, 0.79 to 0.59 ms paging Home), but the
+  GPU is not the limit at 1x. Home paging rose from 23 to 31 frames/s (gap p95 857 to 666 ms).
+  Settings scrolling fell from 47.5 to 31.6 frames/s in both later runs (50.9/47.5 on, 32.5/31.6
+  off), with less vCPU time (2.25 against 2.6 cores) and guest busy time (1.1 against 1.5). Its
+  gap p95 was 974 against 1149 ms. QEMU used 2.5 against 3.1 cores scrolling and 4.0 against 3.7
+  paging; guestbench is unchanged. This is one pair only, so read it as noise-level except the
+  GPU time and the Settings drop, which held in every run.
 - **The TCG switches** were exported only by `run-vphone.sh`; the Windows launcher and its
   supervisor (`tools/windows_vm.py`) now share `qemu_env()` from `tools/run-warwin.py`, which sets them.
 - **Windows fixes in QEMU:** the stdio chardev's input thread retried zero-byte reads of `NUL`

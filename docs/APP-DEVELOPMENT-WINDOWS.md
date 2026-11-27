@@ -255,7 +255,9 @@ Rejected: overriding the SwiftUI `Solarium` feature flag
 libsystem_featureflags honors after a userspace reboot. Apps go back to the iOS 18 design
 (Settings with its search field on top), but SpringBoard keeps glass shapes with nothing to
 draw them: a white Dock and search pill, and Control Center as blank white circles without
-icons. Screenshots of all three states: `D:/warwin/dev/logs/liquidglass/shots/`.
+icons. Screenshots of all three states: `D:/warwin/dev/logs/liquidglass/shots/`. Measured
+effect at 1x (docs/PERFORMANCE.md, Windows host, arms I/J): GPU time per frame falls by a
+quarter. Home paging runs faster but Settings scrolling slower, so off is not a speed switch.
 
 ## Verified on iOS 26.6.2 (23G90)
 
