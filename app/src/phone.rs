@@ -165,7 +165,7 @@ pub const CREATE_STEPS: [(&str, &str, &str); 9] = [
     ("sanity", "Checking Warwin's tools and free space", ""),
     ("bundle", "Making the phone's storage", ""),
     ("firmware", "Downloading iOS 26.6.2 and cloudOS 26.4 from Apple", "about 12 GB"),
-    ("gpu-driver", "Getting Apple's GPU driver from cloudOS", "installs cloudOS once to read it; about an hour"),
+    ("gpu-driver", "Getting Apple's GPU driver from cloudOS", "reads it from the cloudOS download; a few minutes"),
     ("prepare", "Preparing the iOS firmware", "a few minutes"),
     ("patch", "Patching the firmware for the virtual iPhone", "a few minutes"),
     ("restore", "Installing iOS on the phone", "about an hour"),
