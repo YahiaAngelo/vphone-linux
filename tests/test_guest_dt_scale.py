@@ -192,6 +192,13 @@ class Guest:
             def close(self):
                 self.closed = True
 
+            # vphoned_client.connect() returns the socket, which the tool uses with `with`.
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                self.close()
+
             def sendall(self, data):
                 request = json.loads(data.partition(b"\r\n\r\n")[2])
                 self.method = request["method"]
@@ -243,6 +250,8 @@ class GuestScaleTests(unittest.TestCase):
         self.tool = self.root / "tools/guest-dt-scale.py"
         self.tool.parent.mkdir()
         shutil.copy2(SOURCE, self.tool)
+        # The helper imports the shared vsock/UDS client from its own directory.
+        shutil.copy2(SOURCE.parent / "vphoned_client.py", self.tool.parent)
 
     def run_helper(self, guest, *, machine=True, wait_screen=None):
         stdout, stderr = io.StringIO(), io.StringIO()
