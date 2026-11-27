@@ -190,13 +190,32 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
   the BQL (1.7 µs average wait) were not the limit. Fewer pixels moved it: 2x and 1x above.
 - **The `-march=x86-64-v3` ThinLTO build did not help:** E matched D. The remaining 0.5-0.7 s
   gaps in those runs are guest-side (the host was idle for most of each gap).
-- **Not done:** keeping guest surfaces in VRAM under TCG. The guest sends almost no PVG coherence
-  commands, so this needs QEMU's dirty-page log (`memory_region_set_log`) fed to reims-vgpu's dirty
-  source, as KVM's is; it would bring 3x closer to the 1x numbers.
+- **Guest surfaces in VRAM under TCG.** The guest sends almost no PVG coherence commands, so
+  QEMU now feeds its TCG dirty-page log to reims-vgpu's dirty source, as KVM's is
+  (`hw/display/apple-gfx-dirty.c`; `VPHONE_TCG_DIRTY=0` turns it off, `VPHONE_TCG_DIRTY_STATS=1`
+  counts). With `REIMS_VGPU_EXACT=host_page_textures` reims-vgpu then keeps textures in VRAM and
+  recopies only the pages the guest wrote. Each present also samples the texture the guest drew
+  into instead of importing the frame surface again (`REIMS_VGPU_PRESENT_SHARE`, on by default on
+  Windows). Same method as the table, medians of 3:
+
+  | Arm | Settings (frames/s) | Home (frames/s) | gap95 Settings / Home (ms) | window GPU (ms/frame) | idle QEMU cores |
+  |---|---|---|---|---|---|
+  | 3x, dirty log only | 25.6 | 24.5 | 1307 / – | – | – |
+  | 3x, + `host_page_textures` | 40.3 | 26.7 | 606 / 647 | 1.65 | 0.49 |
+  | 3x, + present sharing (one traced diagnostic run) | – | – | – | 0.10 | – |
+  | 2x, + `host_page_textures` | 47.2 | 44.5 | 1395 / 817 | 0.83 | 0.33 |
+  | 1x, default | 55.4 | 43.1 | 708 / 617 | 0.62 | 0.41 |
+  | 1x, + `host_page_textures` | 51.5 | 33.1 | 938 / 912 | 0.40 | 0.38 |
+
+  At 1x the host is mostly idle and the guest is the limit, so the page harvests (up to ~300/s,
+  0.4-0.5 ms each) only add latency. `tools/run-warwin.py` therefore sets `host_page_textures`
+  only when the phone's display is 2x or 3x. With present sharing, a traced 3x Settings scroll
+  spent 11.4 ms of GPU time per guest frame (24.9 ms before) and the host was idle 63% of the
+  time: at 3x the guest is now the limit too.
 
 The Windows launcher now defaults to everything in arm H except the scale, which belongs to the VM:
 `setup/warwin.py VM --scale 1 --align32` (or `--scale 2`, sharper text in the window at
-about 40 frames/s) changes it.
+about 47 frames/s) changes it.
 
 **QEMU profile-guided optimization (PGO).** A separate 1x A/B with a fresh boot per arm,
 the same GPU archive, builds suspended, and 600 s of vphoned warmup gave:
@@ -212,6 +231,19 @@ both builds reached unlock. Settings' p95 of the per-second worst frame gap incr
 were lighter in the PGO UI runs; the idle and UI deltas are observations from single boots,
 not attributable solely to PGO. Median guestbench background load was 0.35 → 0.41 guest cores.
 In a separate 15 s winprof sample at rest after the sweeps, QEMU used 0.50 cores in both builds.
+
+A second A/B on the merged tree (input and GPU residency work in, same method, `scripts/ab.py`
+in the workspace) confirmed the CPU gain but not the UI one:
+
+| Build | guestbench (s) | Settings (frames/s, runs) | Home (frames/s, runs) | Settings gap95 (ms, runs) |
+|---|---:|---|---|---|
+| Stock | 8.17 | **57.3** (30.2 / 57.4 / 57.3) | **40.4** (34.8 / 40.4 / 44.2) | 599 (1318 / 449 / 599) |
+| Clang IR PGO | **6.74** | 53.6 (36.3 / 56.5 / 53.6) | 35.9 (34.6 / 42.8 / 35.9) | 875 (875 / 632 / 979) |
+
+PGO made guest CPU work 10-17% faster in both A/Bs, but scrolling was no faster, and Settings'
+median worst gap was higher both times (626 → 982, 599 → 875 ms; the runs overlap). Warwin.exe
+therefore ships the stock build; `tools/package-app.py --qemu OUT/qemu-pvg-pgo-use/qemu-system-aarch64.exe`
+packages the PGO one.
 
 `tools/build-windows.py qemu --pgo gen` builds the training binary without replacing the
 regular build. Launch it through `WARWIN_QEMU` with `LLVM_PROFILE_FILE` set to an absolute
