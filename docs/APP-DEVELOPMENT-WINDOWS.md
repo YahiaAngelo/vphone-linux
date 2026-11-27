@@ -112,7 +112,7 @@ title bar lists the shortcuts.
 | Input | Guest |
 | --- | --- |
 | left click / drag | one finger |
-| wheel | a finger dragged from the pointer, eased; a notch moves the list about 1/24 of the screen's long side. The finger runs a little further at touch-down (`SLOP`, 26 points on the 932-point screen) because iOS scroll views only start following a finger after it has moved some way; a notched wheel never flings, however fast it turns |
+| wheel | a finger dragged from the pointer; a notch moves the list 1/24 of the screen's long side (39 points on the 932-point screen). The finger first runs 16 points the wheel's way (`SLOP`) and holds there 80 ms (`GRIP_NS`), then eases the wheel's distance (85 ms, `EASE_NS`): the emulated guest's scroll views follow only what a finger does after they have seen its drag begin, minus their ~12-point slop. A notched wheel never flings, however fast it turns |
 | touchpad scroll (high-resolution deltas) | as the wheel, but a fast scroll lifts while moving, so the list flings on with iOS's own momentum |
 | Shift+wheel, tilt wheel | horizontal scroll |
 | Ctrl+wheel | two-finger pinch around the pointer (wheel up zooms in) |
@@ -157,12 +157,14 @@ speed, not with input changes.
 
 **Verified** by messages posted to the window: left click, left drag, wheel, horizontal wheel,
 right click, middle click, Ctrl+Shift+H, Ctrl+Shift+A, Ctrl+L, Ctrl+S, typing with Shift
-("Hello World 123" exact), Ctrl+H as Command+H. The wheel's 26-point run-up: one notch moved the
-list 24 points, three quick notches 73–96 points (without a run-up 11–13 per notch, and three
-notches once flung 420 points); a 40-point run-up flung two or three quick notches 466–524
-points. **Known issue:** on the merged build a single notch in the middle of Settings' list did
-not move it (0 points, 4 of 4 with either run-up; two notches moved 52 points; `tmp/notch-check.py`
-in the workspace). Not verified: Shift+wheel in both directions
+("Hello World 123" exact), Ctrl+H as Command+H. The wheel (2026-11-27, fresh boot,
+`scripts/notch-check.py` in the workspace, middle of Settings' list): single notches moved the list
+39, 38, 39, 38 points, two notches 78 and 77, three 116–117, five 194–195, none flung; at the
+list's top, where the large title snaps a scroll that ends within its 52 points back to 0 or 52, a
+notch moves it 52 and two notches 55. Before (the finger eased its line plus a 26-point run-up
+from the touch at 50 ms): 11–22 points a notch and 39–55 for two in the middle, nothing at the
+top; posted drags showed the drag's first ~50 ms was lost. Touchpad scrolls still fling (284–356
+points in 4 of 6, 47 starting at the list's top, 0 once). Not verified: Shift+wheel in both directions
 (one direction paged), Ctrl+wheel and Alt-drag pinch, Alt+Shift pan, Ctrl+1/Ctrl+2.
 Evidence: `D:/warwin/dev/logs/controls/` and `D:/warwin/dev/logs/controls2/`.
 
