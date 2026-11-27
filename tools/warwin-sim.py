@@ -306,6 +306,53 @@ def unlock(t, timeout=300):
     return unlock_guest(t.rpc, qmp, timeout=timeout, note=lambda message: print(message, file=sys.stderr))
 
 
+# Liquid Glass "off" is iOS's own Reduce Transparency (Settings > Accessibility > Display & Text Size),
+# the key Settings writes: glass draws as opaque fills, without the blur and refraction passes. iOS 26
+# has no off switch; Display & Brightness > Liquid Glass only picks Clear or Tinted. The SwiftUI
+# Solarium feature-flag override, the other candidate, reverts apps to the iOS 18 design but leaves
+# SpringBoard's Dock and Control Center as blank white shapes (docs/APP-DEVELOPMENT-WINDOWS.md).
+GLASS_DOMAIN, GLASS_KEY = "com.apple.Accessibility", "EnhancedBackgroundContrastEnabled"
+# libAccessibility's cache and status notifications for that key: running apps restyle at once.
+GLASS_NOTIFICATIONS = ("com.apple.accessibility.cache.enhance.background.contrast",
+                       "com.apple.accessibility.enhance.background.contrast.status")
+
+
+def liquid_glass(t):
+    """"on" (iOS's default) or "off" (Reduce Transparency set)."""
+    value = t.rpc("settings.get", timeout=30, domain=GLASS_DOMAIN, key=GLASS_KEY).get("value")
+    return "off" if value else "on"
+
+
+def set_liquid_glass(t, state, respring=True, timeout=300):
+    """Turn Liquid Glass on, off or (state "toggle") over; the preference persists across reboots.
+    A change restarts SpringBoard, since a live switch leaves Control Center half-restyled, then
+    gets past the Lock Screen it comes back to."""
+    before = liquid_glass(t)
+    if state == "toggle":
+        state = "on" if before == "off" else "off"
+    if state == "off":
+        t.rpc("settings.set", timeout=30, domain=GLASS_DOMAIN, key=GLASS_KEY, type="int", value=1)
+    else:  # iOS's default is the key's absence
+        t.rpc("settings.delete", timeout=30, domain=GLASS_DOMAIN, key=GLASS_KEY)
+    for name in GLASS_NOTIFICATIONS:
+        t.rpc("notify.post", timeout=30, name=name)
+    result = {"liquid_glass": state, "changed": state != before}
+    if result["changed"] and respring:
+        result["respring"] = t.rpc("system.respring", timeout=90, force=True)
+        if not result["respring"].get("restarted"):
+            raise RuntimeError(f"Liquid Glass is {state}, but SpringBoard did not restart: {result['respring']}")
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:  # the old SpringBoard's state can still read unlocked
+            time.sleep(3)
+            try:
+                if lock_state(t.rpc).get("locked"):
+                    break
+            except (OSError, ValueError):
+                pass
+        result["unlock"] = unlock(t, timeout)
+    return result
+
+
 def swipe(t, x1, y1, x2, y2, seconds=0.3):
     return t.rpc("input.swipe", timeout=90, **{"from": [x1, y1], "to": [x2, y2], "seconds": seconds})
 
@@ -767,6 +814,17 @@ def cmd_ui(args):
         result = type_text(t, args.text, args.delay_ms, args.paste)
     elif args.action == "key":
         result = t.rpc("input.key", timeout=30, name=args.name)
+    elif args.action == "liquid-glass":
+        if args.state == "status":
+            result = {"liquid_glass": liquid_glass(t)}
+        else:
+            result = set_liquid_glass(t, args.state, not args.no_respring)
+        text = f"Liquid Glass {result['liquid_glass']}"
+        if "changed" in result:
+            text += "" if result["changed"] else " (unchanged)"
+            text += " (SpringBoard restarted)" if "respring" in result else ""
+        emit(args, result, text)
+        return
     else:
         result = press_button(t, args.name)
     emit(args, result, json.dumps(result, ensure_ascii=False))
@@ -978,6 +1036,11 @@ def main():
     command(ui, "key", cmd_ui, "press a key: return, tab, escape, space, up, a-z, cmd+a ...").add_argument("name")
     command(ui, "button", cmd_ui, "press a hardware button, or the app switcher gesture").add_argument(
         "name", choices=(*BUTTONS, "app-switcher"))
+    glass = command(ui, "liquid-glass", cmd_ui, "turn iOS 26's Liquid Glass on or off (off = Reduce Transparency), "
+                    "or print its state; persists across reboots")
+    glass.add_argument("state", choices=("on", "off", "toggle", "status"))
+    glass.add_argument("--no-respring", action="store_true",
+                       help="apply live only; Control Center may keep a half-restyled look until SpringBoard restarts")
 
     logs = command(commands, "logs", cmd_logs, "print the guest unified-log lines written from now on (logs.syslog)")
     logs.add_argument("process", nargs="?", help="executable name, e.g. VPhoneMarker; all processes when omitted")

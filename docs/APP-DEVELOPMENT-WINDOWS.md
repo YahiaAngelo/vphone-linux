@@ -195,6 +195,7 @@ the moment of the call on.
 | `io recordVideo` | `io recordVideo FILE.mp4 [--fps 4] [--seconds S]` | screenshots at up to `--fps`; mp4 when `ffmpeg` is on PATH or `$FFMPEG`, else `FILE-frames/` with an ffconcat list of real frame times |
 | `spawn log stream` | `logs [PROCESS] [--bundle ID] [--follow] [--contains T]` | `logs.syslog`, ≤60 s per capture |
 | crash logs | `crashes [ID]`, `crashes --show PATH [--out FILE]` | termination reason and crashed thread |
+| — | `ui liquid-glass on\|off\|toggle\|status [--no-respring]` | iOS 26's Liquid Glass; see [Liquid Glass off](#liquid-glass-off) |
 | `pbcopy`, `pbpaste`, `location` | same | |
 | idb `ui describe-all`, `describe-point` | `ui describe [--clickable-only]`, `ui element-at X Y` | flat `ui.tree`: role, label, id, value, frame |
 | idb `ui tap`, `swipe`, `text`, `key`, `button` | `ui tap`, `double-tap`, `long-press`, `swipe`, `type [--paste]`, `key`, `button` | buttons: home, lock, power, volume-up/down, mute, wake, app-switcher |
@@ -228,6 +229,33 @@ Verified on normal-13: `ui button lock` then `unlock` returned unlocked in 13.1 
 attempts were covered by the Siri sheet the lock press had opened. A QMP touchscreen tap and a
 vphoned normalized tap each incremented the Tap Counter, so both input paths reach the guest.
 Evidence: `D:/warwin/dev/logs/sim/`.
+
+### Liquid Glass off
+
+`warwin-sim.py ui liquid-glass off` turns iOS 26's Liquid Glass into plain opaque fills, `on`
+brings it back, `toggle` flips it and `status` prints `Liquid Glass on|off` (`--json`:
+`{"liquid_glass": "off"}`). The MCP server's `liquid_glass` tool does the same. The setting is
+the guest's own preference, so it survives reboots and new boots of the phone.
+
+iOS 26.6 has no switch that removes the glass. Display & Brightness › Liquid Glass picks only
+Clear or Tinted (more opaque glass, still blurred and refracted). Off is therefore **Reduce
+Transparency** (Settings › Accessibility › Display & Text Size), which on iOS 26 draws the
+glass as opaque fills without the blur and refraction passes: the Dock, the Home Screen search
+pill, Control Center and Settings' search bar become solid. The command writes the key the
+Settings switch writes (`EnhancedBackgroundContrastEnabled` = 1 in the mobile user's
+`com.apple.Accessibility`, seen by diffing the plist around a tap on the switch; `on` deletes
+it, iOS's default), posts libAccessibility's two Darwin notifications
+(`com.apple.accessibility.cache.enhance.background.contrast`, `…enhance.background.contrast.status`)
+so running apps restyle at once, then restarts SpringBoard and unlocks again (about a minute
+on the TCG guest). Without the restart Control Center can stay half-restyled; `--no-respring`
+skips it anyway. Increase Contrast, Reduce Motion and the Clear/Tinted choice are left alone.
+
+Rejected: overriding the SwiftUI `Solarium` feature flag
+(`/var/preferences/FeatureFlags/Domain/SwiftUI.plist`, `Solarium = {Enabled = false}`), which
+libsystem_featureflags honors after a userspace reboot. Apps go back to the iOS 18 design
+(Settings with its search field on top), but SpringBoard keeps glass shapes with nothing to
+draw them: a white Dock and search pill, and Control Center as blank white circles without
+icons. Screenshots of all three states: `D:/warwin/dev/logs/liquidglass/shots/`.
 
 ## Verified on iOS 26.6.2 (23G90)
 

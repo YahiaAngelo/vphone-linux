@@ -81,6 +81,7 @@ tool_timeout_sec = 300
 | `files` | `list`, `read`, `push`, `pull`, `remove`, `container`; with `bundle_id` paths are relative to the app's data container, pushed files are chowned to mobile | `files.*`, `PUT/GET /v1/files/content`, `apps.data_dir` |
 | `status` | Run, QEMU PID, iOS version, lock state, screen metrics, foreground app | `/v1/health`, `device.snapshot`, `display.metrics` |
 | `unlock` | Light the screen and dismiss the Lock Screen (falls back to a QMP touchscreen swipe) | `screen.unlock`, QMP `input-send-event` |
+| `liquid_glass` | `state` `on`, `off`, `toggle` or `status` (default): iOS 26's Liquid Glass off is Reduce Transparency; a change restarts SpringBoard and unlocks | `settings.set/delete`, `notify.post`, `system.respring` |
 | `boot`, `shutdown` | `setup/warwin.py [--stop]` | supervisor, `system.shutdown` |
 
 Errors come back as tool results with `isError: true` and vphoned's message, e.g.

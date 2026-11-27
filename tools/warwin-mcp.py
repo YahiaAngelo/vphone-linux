@@ -127,6 +127,10 @@ TOOLS = [
     tool("status", "VM and guest status: run, iOS version, lock state, screen size, foreground app.",
          annotations=READ_ONLY),
     tool("unlock", "Light the screen and dismiss the Lock Screen."),
+    tool("liquid_glass", "Turn iOS 26's Liquid Glass off (Reduce Transparency: opaque fills, no blur or refraction) "
+         "or back on, or read its state. A change restarts SpringBoard and unlocks again (about a minute); "
+         "it persists across reboots.",
+         {"state": {"type": "string", "enum": ["on", "off", "toggle", "status"], "default": "status"}}),
     tool("boot", "Start the VM (or find it running) and unlock it. Takes minutes.",
          {"vm": {"type": "string"}, "window": {"type": "boolean", "default": True}}),
     tool("shutdown", "Shut the guest and its VM down.", {"vm": {"type": "string"}}, annotations={"destructiveHint": True}),
@@ -306,6 +310,10 @@ class Server:
 
     def tool_unlock(self, a):
         return sim.unlock(self.target())
+
+    def tool_liquid_glass(self, a):
+        t, state = self.target(), a.get("state", "status")
+        return {"liquid_glass": sim.liquid_glass(t)} if state == "status" else sim.set_liquid_glass(t, state)
 
     def tool_boot(self, a):
         return sim.start_vm(a.get("vm") or self.options.vm, window=a.get("window", True))
