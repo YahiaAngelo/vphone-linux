@@ -266,6 +266,14 @@ LLVM profile names for static functions include source paths, and changed contro
 can invalidate individual counters. Retrain after changing the compiler, checkout layout
 or hot TCG code; do not suppress mismatch diagnostics.
 
+**Restore USB/IP (not the normal boot path).** In a 64 MiB loopback mux transfer paced at
+12.1 MiB/s, both exporters sustained that rate; Python used 31.7% of one host core, Rust 11.3%.
+This rules out a throughput gain from the exporter alone at that tested mux rate, not a CPU
+savings. In a separate earlier real-guest comparison, sending the 232.8 MB restore ramdisk took
+305 s with Python and 175 s with Rust. That Rust run stopped waiting for RestoreOS USB to enumerate,
+so the ramdisk result was not a completed-restore speedup. Raw timing records:
+`D:/warwin/dev/tmp/rustport-mux-ab.txt` and `D:/warwin/dev/tmp/rustport-restore-ab.txt`.
+
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
 The release's GPU stack (reims-vgpu `310da07`, metal2vulkan `8279756`) against v0.4's (reims-vgpu
