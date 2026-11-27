@@ -274,6 +274,47 @@ savings. In a separate earlier real-guest comparison, sending the 232.8 MB resto
 so the ramdisk result was not a completed-restore speedup. Raw timing records:
 `D:/warwin/dev/tmp/rustport-mux-ab.txt` and `D:/warwin/dev/tmp/rustport-restore-ab.txt`.
 
+#### Windows startup and fast resume
+
+The normal app has a six-second display-selection countdown (Enter skips it), then calls
+`setup/warwin.py`. In six packaged logs (`normal-59/60/72/76/80/81`), the supervisor opened
+`qemu.log` 0.67–0.79 s after creating `launch.json`; neither supervisor setup nor the app's
+progress polling explains a minute-long wait. The launcher waits for vphoned, unlocks, then
+checks the persisted app-launch watchdog and guest network settings. Ordinary boots with these
+already set do not restart SpringBoard or run network setup. App session logs do not timestamp
+individual lines, so use a timed start to split guest boot from unlock.
+
+On runs `normal-59` and `normal-81` repeated Home presses in `screen.unlock` timed out and
+the QMP touchscreen swipe did not dismiss the Lock Screen. Vphoned's bottom-edge swipe then
+worked. The Windows path now tries that gesture as soon as the passcode-free Lock Screen is
+lit and keeps Home and the other input paths as fallbacks. The existing optional `trimmed`
+profile reduces writes and idle load; upstream's iOS 26.6.2 measurements did not establish a
+boot-time gain. Do not disable more jobs by default: the
+[upstream service measurements](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/service_trimming.md)
+document launchd retry storms, broken widgets, and failed app launches after disabling some
+dependencies.
+
+**Do not attempt `savevm` or migration on a normal phone.** QEMU's `apple-gfx.c` registers an
+explicit migration blocker for the reims-vgpu display; the live renderer and guest GPU object
+state have no checkpoint here. `virtio-vsock-uds.c` marks userspace vsock unmigratable because
+its active connections are host sockets. These prevent both an internal snapshot and migration
+to a file. The launcher also uses raw NVRAM, disk and SEP storage, not block devices that can
+store an internal snapshot. An external migration stream would need the exact matching state
+of all these writable backing files.
+
+The machine's mutable Apple AES, BDIF and underlying vUSB state do not have VMState definitions;
+the VirtIO vUSB wrapper's VMState is not a substitute. SEP mailbox, SEP storage and the AVP RTC
+do have VMState, as do the normal xHCI controller and HID devices, but restoration of the whole
+machine remains untested. `x-ignore-shared` omits RAM from the stream, not devices. It requires
+the same RAM contents at restore; QEMU's current `memory-backend-file` rejects native Windows
+(`backends/hostmem-file.c`). Safe fast resume needs device state and renderer restoration,
+vsock reconnect/reset semantics, and matching, atomic disk state before testing on a scratch phone.
+
+Keeping the original QEMU process live (optionally pausing its guest CPUs) retains that state
+without serialization and avoids a cold boot when reopening Warwin. A background launch at
+login would move the boot off the interactive path, not make it faster. Either approach retains
+host memory and GPU resources, and neither survives process exit or a host reboot.
+
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
 The release's GPU stack (reims-vgpu `310da07`, metal2vulkan `8279756`) against v0.4's (reims-vgpu
