@@ -589,7 +589,7 @@ impl App<'_> {
             Some(free) => steps.line(Mark::Done, &format!("Disk     {} GB free on {drive} (needs about {} GB)", free / GB, need / GB)),
             None => steps.line(Mark::Warn, &format!("Disk     cannot read the free space on {drive}")),
         }
-        steps.begin("Internet");
+        steps.begin("Internet: reaching Apple's and GitHub's download servers");
         let check = thread::spawn(|| {
             ["updates.cdn-apple.com", "github.com"].into_iter().filter(|h| !setup::reachable(h)).collect::<Vec<_>>()
         });
@@ -599,7 +599,6 @@ impl App<'_> {
         }
         let unreachable = check.join().unwrap_or_default();
         if unreachable.is_empty() {
-            steps.detail("Apple's and GitHub's download servers answer");
             steps.done();
         } else {
             steps.fail("");
@@ -869,14 +868,24 @@ impl App<'_> {
         let console = self.console;
         let display = phone::display(&self.phone_dir(name)).map(|(s, size)| format!("{s}x {size}")).unwrap_or_default();
         console.write(&format!(
-            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   {ACCENT}[r]{RESET} restart   \
-             {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
+            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   {ACCENT}[g]{RESET} liquid glass   \
+             {ACCENT}[r]{RESET} restart   {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
         ));
         let mut watch = status::Watch::new(run);
         let mut shot: Option<(Job, PathBuf, String)> = None;
         // The .ipa being installed: its job, file, last output line and the app it opened.
         let mut install: Option<(Job, PathBuf, String, Option<String>)> = None;
         let mut picking: Option<Receiver<Vec<PathBuf>>> = None;
+        // iOS's Liquid Glass (warwin-sim ui liquid-glass): its state, and the status or toggle
+        // job asking for it (job, toggling, stdout, last stderr line).
+        let mut glass: Option<bool> = None;
+        let glass_command = |action: &str| {
+            let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
+            command.arg("--vm").arg(self.phone_dir(name)).args(["--json", "ui", "liquid-glass", action]);
+            command
+        };
+        let mut glass_job: Option<(Job, bool, String, String)> =
+            Job::spawn(glass_command("status"), &self.log).ok().map(|job| (job, false, String::new(), String::new()));
         let mut status = String::new();
         let mut next = Instant::now();
         let say = |status: &str, mark: Mark, text: &str| {
@@ -892,8 +901,32 @@ impl App<'_> {
                     console.write("\r\x1b[K");
                     return End::Stopped;
                 }
-                status = format!("\r{}\x1b[K", status_line(name, &display, &watch.sample(), console.columns()));
+                status = format!("\r{}\x1b[K", status_line(name, &display, &watch.sample(), glass, console.columns()));
                 console.write(&status);
+            }
+            if let Some((job, toggling, out, last)) = &mut glass_job {
+                while let Some(event) = job.next(Duration::ZERO) {
+                    match event {
+                        Event::Out(line) => out.push_str(&line),
+                        Event::Err(line) if !line.trim().is_empty() => {
+                            *last = line.trim().trim_start_matches("error: ").to_string();
+                        }
+                        Event::Exit(code) => {
+                            let state = glass_state(out).filter(|_| code == Some(0));
+                            match (state, *toggling) {
+                                (Some(on), true) => {
+                                    say(&status, Mark::Done, &format!("Liquid Glass is {}", if on { "on" } else { "off" }))
+                                }
+                                (None, true) => say(&status, Mark::Warn, &format!("Liquid Glass: {last}")),
+                                _ => {}
+                            }
+                            glass = state.or(glass);
+                            glass_job = None;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
             }
             if let Some((job, file, last)) = &mut shot {
                 while let Some(event) = job.next(Duration::ZERO) {
@@ -966,7 +999,7 @@ impl App<'_> {
             }
             // Sleep to the next status update; poll running jobs and the Open dialog more often.
             let mut wait = next.saturating_duration_since(Instant::now());
-            if shot.is_some() || install.is_some() || picking.is_some() {
+            if shot.is_some() || install.is_some() || picking.is_some() || glass_job.is_some() {
                 wait = wait.min(Duration::from_millis(250));
             }
             match console.key(wait) {
@@ -982,6 +1015,16 @@ impl App<'_> {
                             shot = Some((job, file, String::new()));
                         }
                         Err(e) => say(&status, Mark::Fail, &format!("Screenshot: {e}")),
+                    }
+                }
+                Some(Key::Char('g')) if glass_job.is_none() => {
+                    let to = if glass == Some(false) { "on" } else { "off" };
+                    match Job::spawn(glass_command("toggle"), &self.log) {
+                        Ok(job) => {
+                            say(&status, Mark::Info, &format!("Turning Liquid Glass {to}: the Home Screen restarts (about a minute) ..."));
+                            glass_job = Some((job, true, String::new(), String::new()));
+                        }
+                        Err(e) => say(&status, Mark::Fail, &format!("Liquid Glass: {e}")),
                     }
                 }
                 Some(Key::Char('i')) if picking.is_none() => {
@@ -1011,8 +1054,21 @@ fn clock(d: Duration) -> String {
     format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
-/// `● final-1 1x 448x932 │ 24 fps │ QEMU 17% CPU · 3.4 GB │ up 0:12:31`, cut to the window width.
-fn status_line(name: &str, display: &str, s: &status::Sample, columns: usize) -> String {
+/// `"liquid_glass": "on"|"off"` in warwin-sim's JSON: whether Liquid Glass is on.
+fn glass_state(json: &str) -> Option<bool> {
+    let value = json.split_once("\"liquid_glass\"")?.1.trim_start().strip_prefix(':')?.trim_start();
+    if value.starts_with("\"on\"") {
+        Some(true)
+    } else if value.starts_with("\"off\"") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// `● final-1 1x 448x932 │ 24 fps │ QEMU 17% CPU · 3.4 GB │ up 0:12:31 │ glass off`, cut to the
+/// window width (Liquid Glass is shown only when it is off).
+fn status_line(name: &str, display: &str, s: &status::Sample, glass: Option<bool>, columns: usize) -> String {
     let fps = match s.guest_fps {
         Some(f) if f >= 0.5 => {
             let color = if f >= 30.0 { GREEN } else if f >= 12.0 { YELLOW } else { TEXT };
@@ -1023,12 +1079,15 @@ fn status_line(name: &str, display: &str, s: &status::Sample, columns: usize) ->
     };
     let cpu = s.cpu_percent.map_or("–".into(), |c| format!("{c:.0}%"));
     let memory = s.memory_bytes.map_or(String::new(), |m| format!(" · {:.1} GB", m as f64 / (1u64 << 30) as f64));
-    let parts: [(String, &str); 4] = [
+    let mut parts: Vec<(String, &str)> = vec![
         (format!("{name} {display}"), TEXT),
         fps,
         (format!("QEMU {cpu} CPU{memory}"), TEXT),
         (format!("up {}", clock(s.uptime)), DIM),
     ];
+    if glass == Some(false) {
+        parts.push(("glass off".to_string(), DIM));
+    }
     let mut out = format!("  {GREEN}●{RESET} ");
     let mut width = 4;
     for (i, (text, color)) in parts.iter().enumerate() {

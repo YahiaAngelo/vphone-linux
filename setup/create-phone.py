@@ -268,13 +268,15 @@ class Creator:
         self.inputs = {key: self.resolve_ipsw(key, getattr(options, key)) for key in FIRMWARE}
 
     def loop(self):
-        config = self.path / "config.plist"
-        if not self.dry and config.is_file():
-            with config.open("rb") as handle:
-                scales = {value["scale"] for value in plistlib.load(handle).values()
-                          if isinstance(value, dict) and isinstance(value.get("scale"), (int, float))}
-            if scales != {self.options.scale}:
-                raise ValueError(f"existing bundle display scale {sorted(scales)} does not match --scale "
+        gfx, gfx3 = self.path / "gfx-res", self.path / "gfx-res.3x"
+        if not self.dry and gfx.is_file() and gfx3.is_file():
+            # The bundle's display scale: its render height against the 3x panel's (config.plist's
+            # "scale" is the panel's native scale, 3 at every display scale).
+            height = int(gfx.read_text(encoding="ascii").strip().split("x")[1])
+            height3 = int(gfx3.read_text(encoding="ascii").strip().split("x")[1])
+            scale = round(height * 3 / height3)
+            if scale != self.options.scale:
+                raise ValueError(f"existing bundle display scale {scale} does not match --scale "
                                  f"{self.options.scale}; pass the bundle's scale")
         # The 1x boot-logo helper (guest-1x-logo.py) needs no Pillow: it falls back to the stdlib.
         marker = self.path / ".patch-started"
