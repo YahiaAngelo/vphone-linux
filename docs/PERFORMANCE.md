@@ -271,6 +271,14 @@ LLVM profile names for static functions include source paths, and changed contro
 can invalidate individual counters. Retrain after changing the compiler, checkout layout
 or hot TCG code; do not suppress mismatch diagnostics.
 
+**TCG translation arena (Windows/x86-64).** The graphics launcher already sets `TB_SIZE=2048`
+MiB. Larger values are silently clamped: x86-64 chains TBs with a signed 32-bit relative jump.
+Ordinary guest TLB invalidations and ASID switches do not flush this arena. They change address
+translations and jump-cache validity. Full flushes come from arena exhaustion, restoring RAM
+from a snapshot, or the SEP boot-monitor handoff. Keep the latter two correctness flushes.
+`info jit` separates TB flushes, physical TB invalidations, and TLB flushes. Its TB count is
+the current region tree, not a lifetime generation count or a count of still-executable TBs.
+
 **Restore USB/IP (not the normal boot path).** In a 64 MiB loopback mux transfer paced at
 12.1 MiB/s, both exporters sustained that rate; Python used 31.7% of one host core, Rust 11.3%.
 This rules out a throughput gain from the exporter alone at that tested mux rate, not a CPU
