@@ -112,46 +112,63 @@ title bar lists the shortcuts.
 | Input | Guest |
 | --- | --- |
 | left click / drag | one finger |
-| wheel, touchpad scroll | a finger dragged from the pointer, eased; a notch moves 1/24 of the screen. Slow scrolls stop where they end; fast ones lift while moving, so lists fling. Shift+wheel scrolls horizontally |
+| wheel | a finger dragged from the pointer, eased; a notch moves the list 1/24 of the screen's long side. The finger runs a little further at touch-down (`SLOP`, 40 points on the 932-point screen) because iOS scroll views only start following a finger after it has moved that far; a notched wheel never flings, however fast it turns |
+| touchpad scroll (high-resolution deltas) | as the wheel, but a fast scroll lifts while moving, so the list flings on with iOS's own momentum |
+| Shift+wheel, tilt wheel | horizontal scroll |
 | Ctrl+wheel | two-finger pinch around the pointer (wheel up zooms in) |
 | Alt+drag, Alt+Shift+drag | pinch mirrored about the screen centre; two-finger pan |
 | right click | long press (held at least 650 ms, longer while the button is held; drag to move) |
 | middle click | Home (as Ctrl+Shift+H) |
 | Ctrl+Shift+H | Home button (Consumer Menu): goes Home, wakes and unlocks a guest without passcode, dismisses Siri |
 | Ctrl+Shift+A | app switcher (Consumer Menu pressed twice) |
-| Ctrl+L | lock button (Consumer AL Terminal Lock): locks. The Ctrl press already wakes a dark guest, so Ctrl+L there wakes and locks again; wake with Ctrl+Shift+H |
+| Ctrl+L | lock button (Consumer AL Terminal Lock). The Ctrl press already wakes a dark guest, so wake with Ctrl+Shift+H |
 | Ctrl+Up, Ctrl+Down | volume up, down (Consumer Volume Increment/Decrement) |
 | Ctrl+S | PNG of the screen in `<run>/screenshots/` (`$VPHONE_SCREENSHOT_DIR` overrides), logged in `qemu.log` |
 | Ctrl+1, Ctrl+2 | window at the guest's pixels 1:1, or fitted to the screen again (the default) |
+| other Ctrl+key | the guest's Command+key: Ctrl+C/V/X/Z/A copy, paste, cut, undo, select all; Ctrl+H Home, Ctrl+Space Spotlight |
+| Windows key | the guest's Control (where the shell lets it through) |
 
 Other keys go to the guest's USB keyboard by position while the window has focus. A shortcut's
-key never reaches the guest. The window keeps the screen's aspect ratio when resized and shows
-the host arrow over the image.
+key never reaches the guest. On Windows the window swaps Control and Command on their way to the
+guest (`REIMS_VGPU_SIM_CTRL_IS_CMD`, default on Windows, `0` off, `1` on Linux): Windows' own
+editing keys are Ctrl's and the shell keeps the Windows key's chords, so iOS's Command shortcuts
+were out of reach. The Simulator's shortcuts above still take the host's Ctrl. The window keeps
+the screen's aspect ratio when resized and shows the host arrow over the image.
 
 Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
 buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on
-Windows, `0` off) of consumer keys, which SpringBoard takes as built-in buttons (`source:builtin`
-in its log). The lock key is AL Terminal Lock, not the side button (Consumer Power, `sendkey
-power`): SpringBoard takes a side-button press on the TCG guest as held and opens Siri's setup
-sheet (5 of 5 presses, USB or vphoned `input.hid`). iOS drops a Terminal Lock press shorter than
-about 0.1–0.2 s, so usb-kbd reports it held 300 ms. Rotation has no HID usage and stays with
-`warwin-sim.py` (`display.rotation`).
+Windows, `0` off) of consumer keys, which SpringBoard takes as built-in buttons. With it, usb-kbd
+also keeps up to 256 scancodes behind HID's 16-entry queue instead of dropping them while the
+guest polls slowly (a dropped release left a key held, repeating). The lock key is AL Terminal
+Lock, not the side button (Consumer Power): SpringBoard takes a side-button press on the TCG
+guest as held and opens Siri's setup sheet. iOS drops a Terminal Lock press shorter than about
+0.1–0.2 s, so usb-kbd reports it held 300 ms. Volume keys reach SpringBoard, but it refuses the
+change ("can change the volume only if the current route has volume control"): the VM has no
+audio device yet; `warwin-sim.py ui button volume-up` sets the level through vphoned instead.
+Rotation has no HID usage and stays with `warwin-sim.py` (`display.rotation`).
 
-Verified on runs normal-26 and normal-27 (1x, 448x932) by messages posted to the window (evidence:
-`D:/warwin/dev/logs/controls/`, `results.json`): left click (opens a Settings row), left
-drag and wheel (scroll Settings), WM_MOUSEHWHEEL (Home pages), Shift+wheel (Home page 1 to the
-Today view; the other direction did not page), right click (Home icon context menu), middle
-click, Ctrl+Shift+H, Ctrl+Shift+A (switcher), Ctrl+L (locks, 4 of 4), Ctrl+S. Ctrl+Up/Down
-reach SpringBoard (`RECEIVED volumeIncreasePress`), but it refuses the change: "SpringBoard can
-change the volume only if the current route has volume control" — the Windows launcher gives the
-guest no audio device; `warwin-sim.py ui button volume-up` sets the level through vphoned
-instead. Not verified: Ctrl+wheel and Alt-drag pinch, Alt+Shift pan, and Ctrl+1/Ctrl+2 (at 1x on a
-1080-high screen both sizes are 448x932).
+**Latency** (2026-11-27, final-1 at 1x, `VPHONE_INPUT_TRACE` and `tools/input-latency.py`): a
+posted mouse message reaches QEMU's touch callback in 0.1 ms (median), and the guest takes the
+touchscreen report 0.2–0.3 ms later, at the host's event rate (125 Hz mouse: one report every
+8 ms; 1000 Hz: about 250 reports/s, the newest position each). The guest's first frame after a
+drag starts moving comes 80–245 ms later, and frames run at 24–60 fps during a drag: that is the
+emulated guest's own touch-to-render time, not input delivery, so it improves with CPU and GPU
+speed, not with input changes.
+
+**Verified** by messages posted to the window: left click, left drag, wheel, horizontal wheel,
+right click, middle click, Ctrl+Shift+H, Ctrl+Shift+A, Ctrl+L, Ctrl+S, typing with Shift
+("Hello World 123" exact), Ctrl+H as Command+H. The wheel's 26-point run-up was measured (one
+notch 24 points, three quick notches 73–96 points instead of an accidental 420-point fling); the
+committed 40-point run-up still needs a measurement on a settled guest. Not verified: Shift+wheel
+in both directions (one direction paged), Ctrl+wheel and Alt-drag pinch, Alt+Shift pan, Ctrl+1/Ctrl+2.
+Evidence: `D:/warwin/dev/logs/controls/` and `D:/warwin/dev/logs/controls2/`.
 
 `REIMS_VGPU_SIM_TEST_FOCUS=1` (Windows, a test switch, off by default) lets a test drive the
 window with `PostMessage` without taking focus or the cursor: the window acts as focused, takes
 keys SDL gives no window, and SDL is not told the pointer left. Posted Shift still drops after
 each SDL pump (SDL checks `GetKeyState`), so post it with each wheel event.
+`tools/window-controls-test.py TAG settings drag wheel touchpad` runs the scenarios;
+`VPHONE_INPUT_TRACE=<file>` (QEMU) writes the trace `tools/input-latency.py` reads.
 
 ## Simulator commands
 
