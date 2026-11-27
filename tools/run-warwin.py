@@ -9,6 +9,10 @@ import re
 import subprocess
 import sys
 
+# The embedded Windows Python ignores the script directory on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from warwin_paths import gpu_cache
+
 
 def port(value):
     number = int(value)
@@ -137,6 +141,11 @@ def qemu_env(options, base):
     # driver settings (docs/PERFORMANCE.md, Windows host). About 40 W instead of 23 W while
     # drawing; REIMS_VGPU_LOW_LATENCY_BOOST=0 turns it off.
     env.setdefault("REIMS_VGPU_LOW_LATENCY_BOOST", "1")
+    # reims-vgpu keeps its translated shaders and pipeline records under $HOME/.cache. Pin them
+    # to Warwin's own cache folder, so a caller's HOME (or none) never starts a cold cache.
+    cache = gpu_cache()
+    cache.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(cache)
     if not options.no_gfx and "REIMS_VGPU_CENSUS_DIR" not in env:
         # As on Linux: a degradation reims-vgpu would die at is recorded and relayed, so one
         # app's use of an unmodelled Metal corner costs an inexact frame, not the VM.

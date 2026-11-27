@@ -43,3 +43,8 @@ def phones():
 def workspace_path(relative):
     """A developer-workspace path (restore and firmware tooling); None in the packaged app."""
     return WORKSPACE / relative if WORKSPACE else None
+
+
+def gpu_cache():
+    """Where reims-vgpu keeps compiled shaders and pipelines ($WARWIN_CACHE, else the app's cache)."""
+    return Path(os.environ.get("WARWIN_CACHE") or APP / "cache")
