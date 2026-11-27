@@ -315,14 +315,15 @@ impl App<'_> {
         let mut steps = Steps::new(console);
         let mut again: Option<String> = None;
         loop {
-            let name = match again.take() {
-                Some(name) => name,
-                None => match self.pick_phone(&mut steps) {
-                    Some(n) => n,
-                    None => return ExitCode::SUCCESS,
-                },
+            // A restart or a start-again keeps the phone and its display; no menus.
+            let (name, extra): (String, &[&str]) = match again.take() {
+                Some(name) => (name, &[]),
+                None => {
+                    let Some(name) = self.pick_phone(&mut steps) else { return ExitCode::SUCCESS };
+                    let Some(extra) = self.pick_display(&name) else { return ExitCode::SUCCESS };
+                    (name, extra)
+                }
             };
-            let Some(extra) = self.pick_display(&name) else { return ExitCode::SUCCESS };
             let run = match self.boot(&mut steps, &name, extra) {
                 Boot::Ready(run) => run,
                 Boot::Cancelled => return self.bye(&mut steps, "Cancelled.", 1500),
