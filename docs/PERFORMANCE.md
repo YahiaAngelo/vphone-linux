@@ -359,9 +359,42 @@ changing what restored installs.
 In `cfw`, copying the cryptex trees into the guest over SFTP (dropbear in the SSH ramdisk offers
 only aes128/256-ctr with hmac-sha2, done in software in the guest under TCG) is the largest part:
 ~35 min at ~2.6 MB/s with QEMU at ~230% CPU and the USB/IP exporter at 25-40%, so it is bound by
-the guest, not the host relay. Cipher choice cannot help (no cheaper cipher on the guest side);
-writing the cryptex trees into `Disk.img` offline is the remaining big lever. Not worth moving:
-the SSH ramdisk stage + build take 6 s in total.
+the guest, not the host relay. The recorded run already opened four parallel SSH sessions.
+Cipher choice cannot help with this server (no cheaper cipher was offered); stage + build of
+the SSH ramdisk took 6 s combined.
+
+**Offline cryptex injection rejected on Windows.** In `cfw-1.log` the SSH ramdisk mounted
+sealed `/dev/disk1s1` at `/mnt1` and Preboot `/dev/disk1s5` at `/mnt6`. `installCryptexes`
+removes the stock `System/Cryptexes/{OS,App}` symlinks and extracts both **trees** into those
+paths on the live System volume. It does not upload the DMGs as files or write through the
+links to Preboot or Data. The subsequent dyld-cache work opens a directory on System; the
+SFTP backend refuses symlink and cross-volume traversal. Staging the trees on Preboot
+therefore is not a drop-in substitute, even if Preboot itself can be written.
+
+The pinned winapfs engine explicitly rejects read-write mounts with the volume's sealed
+feature set and mounts named snapshots read-only. On a scratch copy of the actual 23G90
+AppOS input (`094-96441-094.dmg`), `apfs-inject.exe` exited 1 with `writes to sealed volumes
+are not yet supported`; the image SHA-256 was unchanged. The post-CFW snapshot flip only
+renames the boot snapshot and fixes its metadata-block checksums. It does not make the
+sealed live volume writable by winapfs. On an **unsealed** scratch ramdisk copy, the same
+engine wrote four 4 KiB blocks at the start, immediately below 4 GiB, at 4 GiB, and at
+5 GiB. `apfsck -c -w` passed, and libfsapfs independently read back the sentinels, holes
+and 5 GiB + 4 KiB logical size. That proves large offsets on the supported volume, not a
+dense 5 GiB write or writes to a sealed iOS volume. The injector also buffers its entire
+tar and applies ramdisk-specific deletes and recursive ownership changes; it is not a CFW
+tree writer. No guest disk was modified and there is no accelerated CFW or boot timing.
+
+**Other transfer costs.** The 5,986 MiB dyld mirror was seeded locally in the baseline;
+39,140 KiB of guest samples and 1,168 KiB of logged changed-block writes crossed SFTP,
+not a second multi-GiB round trip. The staged GPU bundle and compiler plug-in total under
+1 MiB. Windows already pipelines a file's SFTP requests and copies 32 tree entries at a
+time across the four sessions, so copying the much smaller AppOS in parallel with SystemOS
+does not remove a second large serialized transfer. The CFW client does not request SSH
+compression; the staged Dropbear binary contains `zlib@openssh.com`. A host-only zlib-1
+probe of the decompressed AppOS regular files reduced 12,175,619 bytes to 7,946,602 bytes
+(35%), but measures neither compression of SystemOS nor guest decode cost or SSH speed.
+There is no basis to change the transport defaults from this probe. Host probe logs:
+`dev/tmp/cfwfast-phones/_probe/{sealed-and-transfer,sparse-readback,compression}.log`.
 
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
