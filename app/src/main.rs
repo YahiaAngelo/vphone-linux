@@ -163,11 +163,17 @@ fn stamp() -> String {
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
-const INSTANCE: &str = "Local\\Warwin.App\0";
+/// The single-instance mutex: one per Warwin folder (two copies of Warwin keep separate phones).
+fn instance() -> Vec<u16> {
+    let folder = exe_dir().map(|d| d.display().to_string().to_lowercase()).unwrap_or_default();
+    // FNV-1a of the folder: mutex names cannot hold backslashes.
+    let hash = folder.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
+    format!("Local\\Warwin.App.{hash:016x}").encode_utf16().chain([0]).collect()
+}
 
-/// One Warwin window at a time: two would drive the same phones.
+/// One Warwin window per Warwin folder: two would drive the same phones.
 fn single_instance() -> bool {
-    let name: Vec<u16> = INSTANCE.encode_utf16().collect();
+    let name = instance();
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     // The handle stays open for the life of the process.
     !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
@@ -175,7 +181,7 @@ fn single_instance() -> bool {
 
 /// When Warwin is already open, brings its window to the front instead of opening another.
 fn raise_existing() -> bool {
-    let name: Vec<u16> = INSTANCE.encode_utf16().collect();
+    let name = instance();
     let mutex = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
     if mutex.is_null() {
         return false;
