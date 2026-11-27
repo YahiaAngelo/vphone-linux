@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 from urllib.parse import urlsplit
@@ -91,6 +92,13 @@ def gb(n):
     return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
 
 
+def duration(seconds):
+    seconds = round(seconds)
+    if seconds >= 3600:
+        return f"{seconds // 3600} h {seconds % 3600 // 60} min"
+    return f"{seconds // 60} min {seconds % 60} s" if seconds >= 60 else f"{seconds} s"
+
+
 class Meter:
     """`download: NAME 1.2 of 11.3 GB (10%), 24 MB/s, 7 min left` lines, at most every 2 s."""
 
@@ -118,7 +126,9 @@ class Meter:
 def download(url, path, size, sha256, label):
     """Downloads url to path through path.part, continuing a partial .part with an HTTP range
     request and retrying network errors; the result must have `size` bytes and the SHA-256.
-    A .part that fails the check is deleted (the next run starts over)."""
+    The SHA-256 is computed as the bytes arrive (a continued .part's earlier bytes are read once
+    first), so a finished download is not read again. A .part that fails the check is deleted
+    (the next run starts over)."""
     part = path.with_name(path.name + ".part")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_file():
@@ -131,6 +141,8 @@ def download(url, path, size, sha256, label):
         print(f"  [setup] preserved an oversized download: {preserve(part)}", flush=True)
     host = urlsplit(url).hostname
     failures = 0
+    # SHA-256 of the .part's first `hashed` bytes.
+    sha, hashed = hashlib.sha256(), 0
     while (done := part.stat().st_size if part.is_file() else 0) < size:
         headers = {"User-Agent": "Warwin"}
         if done:
@@ -142,11 +154,24 @@ def download(url, path, size, sha256, label):
                 if done:
                     print(f"download: {label}: continuing at {gb(done)}", flush=True)
                 meter = Meter("download", label, size, done)
+                if sha256 and hashed != done:
+                    sha, hashed = hashlib.sha256(), 0
+                    if done:
+                        with part.open("rb") as earlier:
+                            check = Meter("verify", f"{label} (downloaded part)", done)
+                            while hashed < done and (chunk := earlier.read(min(8 << 20, done - hashed))):
+                                sha.update(chunk)
+                                hashed += len(chunk)
+                                check.update(hashed)
+                            check.update(hashed, final=True)
                 with part.open("r+b" if done else "wb") as out:
                     out.seek(done)
                     out.truncate()
                     while chunk := reply.read(1 << 20):
                         out.write(chunk)
+                        if sha256 and hashed == done:
+                            sha.update(chunk)
+                            hashed += len(chunk)
                         done += len(chunk)
                         if done > size:
                             raise ValueError(f"{url} sent more than the expected {size} bytes")
@@ -174,7 +199,12 @@ def download(url, path, size, sha256, label):
         delay = min(60, 5 * failures)
         print(f"download: {label}: {reason}; retrying in {delay} s", flush=True)
         time.sleep(delay)
-    if sha256 and digest(part, "sha256", label) != sha256:
+    if sha256 and hashed == size and part.stat().st_size == size:
+        actual = sha.hexdigest()
+        print(f"verify: {label} SHA-256 computed while downloading", flush=True)
+    else:
+        actual = digest(part, "sha256", label) if sha256 else None
+    if sha256 and actual != sha256:
         part.unlink()
         raise ValueError(f"the download of {label} is damaged (its SHA-256 differs from the pinned one); "
                          "it was deleted, run again to download it again")
@@ -265,6 +295,7 @@ class Creator:
                 tmp.mkdir(parents=True, exist_ok=True)
             self.env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp))
         self.work = self.path / ".cfw-work"
+        self.image_tried = False      # static_gpu runs at most once per run
         self.inputs = {key: self.resolve_ipsw(key, getattr(options, key)) for key in FIRMWARE}
 
     def loop(self):
@@ -290,16 +321,28 @@ class Creator:
                 new_state.replace(self.state)
                 marker.unlink()
             self.steps.discard("prepare")
+        total = 0.0
         for step in STEPS[:STEPS.index(self.options.through) + 1]:
             if step in self.steps:
                 self.cmd.note(f"{step} (already done)")
                 continue
             print(f"==> {step}", flush=True)
+            started = time.monotonic()
             try:
                 getattr(self, step.replace("-", "_"))()
                 self.mark(step)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
-                raise RuntimeError(f"{step} failed: {exc}\nRe-run the same command to resume: {self.state}") from exc
+                raise RuntimeError(f"{step} failed after {duration(time.monotonic() - started)}: {exc}\n"
+                                   f"Re-run the same command to resume: {self.state}") from exc
+            seconds = time.monotonic() - started
+            total += seconds
+            if not self.dry:
+                self.cmd.note(f"{step} took {duration(seconds)}")
+                # Per-step wall times (step, seconds, finish time), appended by every run.
+                with (self.path / ".create-times").open("a", encoding="ascii", newline="\n") as f:
+                    f.write(f"{step}\t{seconds:.0f}\t{time.strftime('%Y-%m-%dT%H:%M:%S')}\n")
+        if total and not self.dry:
+            self.cmd.note(f"this run's steps took {duration(total)}")
 
     def mark(self, step):
         self.steps.add(step)
@@ -404,8 +447,39 @@ class Creator:
                 plistlib.loads(z.read("BuildManifest.plist"))
 
     def firmware(self):
-        for source in self.inputs.values():
-            self.fetch_ipsw(*source)
+        # cloudOS (1.2 GB) first: its GPU driver is read and the VPhone release is fetched while the
+        # 11 GB iOS IPSW downloads (or, when already present, is verified) in the background.
+        self.fetch_ipsw(*self.inputs["cloudos"])
+        if self.dry:
+            self.fetch_ipsw(*self.inputs["iphone"])
+            self.early_inputs()
+            return
+        failure = []
+
+        def fetch():
+            try:
+                self.fetch_ipsw(*self.inputs["iphone"])
+            except BaseException as exc:  # re-raised below, on the main thread
+                failure.append(exc)
+
+        # A daemon thread: Ctrl+C/Ctrl+Break ends the process and leaves a resumable .part.
+        thread = threading.Thread(target=fetch, name="iphone-ipsw", daemon=True)
+        thread.start()
+        self.early_inputs()
+        while thread.is_alive():
+            thread.join(0.5)          # short joins keep Ctrl+C/Ctrl+Break responsive
+        if failure:
+            raise failure[0]
+
+    def early_inputs(self):
+        """Host-only inputs of later steps, made while the iOS IPSW downloads: the GPU driver
+        (gpu-driver) and the VPhone release resources (prepare). A failure is left to its step."""
+        if not self.options.gpu_driver_bundle and not self.find_gpu():
+            self.gpu_from_image()
+        try:
+            self.ensure_resources()
+        except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
+            self.cmd.note(f"release resources not fetched yet ({exc}); the prepare step retries")
 
     def find_gpu(self):
         override = self.options.gpu_driver_bundle
@@ -482,13 +556,108 @@ class Creator:
             self.promote_gpu(bundle)
             shutil.rmtree(work)
 
+    def image_key(self, path):
+        """The `encryption_key` an AEA archive carries in its authenticated prologue (PCC images
+        such as this cloudOS do), as vphone-cli takes it, or None. A wrong key fails the
+        archive's HMAC check when decrypting."""
+        with path.open("rb") as f:
+            head = f.read(12)
+            if len(head) != 12 or head[:4] != b"AEA1":
+                raise ValueError(f"{path.name} is not an AEA archive")
+            size = int.from_bytes(head[8:12], "little")
+            data = f.read(size)
+        fields, offset = {}, 0
+        while offset + 4 <= len(data):
+            length = int.from_bytes(data[offset:offset + 4], "little")
+            if length <= 4 or offset + length > len(data):
+                break
+            key, _, value = data[offset + 4:offset + length].partition(b"\0")
+            fields[key] = value
+            offset += length
+        key = fields.get(b"encryption_key", b"").decode("ascii", "replace")
+        if len(key) == 64 and all(c in "0123456789abcdefABCDEF" for c in key):
+            return f"hex:{key}"
+        return None
+
+    def static_gpu(self):
+        """Reads the GPU driver straight from the cloudOS IPSW's System volume image (an AEA-
+        encrypted raw APFS container that carries its own key), no VM: the bundle a stock restore
+        installs is byte-identical. False when the image has no embedded key."""
+        if self.dry:
+            return self.read_gpu_image(self.cache / "stock-cloudos-image")
+        self.drop_interrupted_extractions()
+        self.cache.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="stock-cloudos-image-", dir=self.cache))
+        try:
+            return self.read_gpu_image(work)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def read_gpu_image(self, work):
+        ipsw = self.inputs["cloudos"][0]
+        disk = work / "System.dmg"
+        if self.dry:
+            self.cmd.note(f"copy the System volume image (BuildManifest OS) out of {ipsw}; if it is AEA "
+                          f"with an embedded key, decrypt it into {disk}")
+            self.cmd.run(*self.cli, "fw", "aea-decrypt", "-i", work / "<OS image>.aea", "-o", disk,
+                         "--key-value", "hex:<embedded key>", env=self.env)
+        else:
+            with zipfile.ZipFile(ipsw) as z:
+                manifest = plistlib.loads(z.read("BuildManifest.plist"))
+                images = {i["Manifest"]["OS"]["Info"]["Path"] for i in manifest["BuildIdentities"]
+                          if "OS" in i["Manifest"]}
+                if len(images) != 1:
+                    raise ValueError(f"the cloudOS BuildManifest names {len(images)} System volume images")
+                image = images.pop()
+                source = work / Path(image).name
+                self.cmd.note(f"copy the System volume image {image} out of {ipsw.name}")
+                with z.open(image) as src, source.open("wb") as dst:
+                    shutil.copyfileobj(src, dst, 8 << 20)
+            if source.suffix == ".aea":
+                key = self.image_key(source)
+                if not key:
+                    self.cmd.note(f"{image} carries no key; its driver needs a stock restore")
+                    return False
+                # Checks every segment's HMAC: a wrong key or a damaged image fails here.
+                self.cmd.run(*self.cli, "fw", "aea-decrypt", "-i", source, "-o", disk, "--key-value", key,
+                             env=self.env)
+                source.unlink()
+            else:
+                source.rename(disk)
+        dest = work / "drivers"
+        self.cmd.run(SEVEN_ZIP, "x", "-tapfs", disk, f"-o{dest}", f"System/Library/Extensions/{BUNDLE}", "-r", "-y")
+        bundle = dest / "System/Library/Extensions" / BUNDLE
+        self.cmd.note(f"verify GPU SHA-1 starts with b5d95b38: {bundle / MODULE}")
+        if not self.dry:
+            for name in (MODULE, "Info.plist", "_CodeSignature/CodeResources"):
+                if not existing(bundle / name):
+                    raise ValueError(f"the cloudOS System volume has no {BUNDLE}/{name}")
+            if not digest(bundle / MODULE, "sha1").startswith("b5d95b38"):
+                raise ValueError(f"the GPU driver in {ipsw.name} does not match the expected build")
+            self.promote_gpu(bundle)
+        return True
+
+    def gpu_from_image(self):
+        """static_gpu once per run, a failure only noted: True when it cached the driver."""
+        if self.image_tried:
+            return False
+        self.image_tried = True
+        try:
+            return self.static_gpu()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
+            self.cmd.note(f"could not read the GPU driver from the cloudOS image: {exc}")
+            return False
+
     def gpu_driver(self):
         if gpu := self.find_gpu():
             self.cmd.note(f"using verified cached GPU bundle: {gpu}")
             if not self.dry and not self.options.gpu_driver_bundle:
                 self.promote_gpu(gpu)
             return
-        self.cmd.note("no verified cached GPU driver; extracting from a stock cloudOS restore")
+        if self.gpu_from_image() and not self.dry:
+            return
+        self.cmd.note("extracting the GPU driver from a stock cloudOS restore" +
+                      (" if reading the image fails" if self.dry else ""))
         if self.dry:
             self.extract_gpu(self.cache / "stock-cloudos-example")
         else:
