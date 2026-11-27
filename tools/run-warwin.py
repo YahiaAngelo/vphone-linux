@@ -121,6 +121,16 @@ def qemu_command(options):
     return command
 
 
+def display_scale(vm):
+    """The bundle's display scale (1-3), from gfx-res against its 3x size in gfx-res.3x."""
+    def width(name, default):
+        try:
+            return int((vm / name).read_text(encoding="ascii").split("x")[0])
+        except (OSError, ValueError):
+            return default
+    return max(1, min(3, round(3 * width("gfx-res", 1290) / width("gfx-res.3x", 1290))))
+
+
 def qemu_env(options, base):
     """QEMU's environment: `base` plus the launcher defaults (an existing value wins)."""
     env = dict(base, REIMS_VGPU_WINDOW="0" if options.headless or options.no_gfx else "1")
@@ -146,6 +156,11 @@ def qemu_env(options, base):
     cache = gpu_cache()
     cache.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(cache)
+    if not options.no_gfx and display_scale(options.vm) >= 2:
+        # At 2x and 3x the GPU is bound by reading guest-RAM surfaces over PCIe: keep textures in
+        # VRAM and recopy only the pages the guest wrote (QEMU's TCG dirty log). Measured 3x
+        # Settings 25.6 -> 40.3 fps; at 1x the guest is the limit and it cost 7-23% (PERFORMANCE.md).
+        env.setdefault("REIMS_VGPU_EXACT", "host_page_textures")
     if not options.no_gfx and "REIMS_VGPU_CENSUS_DIR" not in env:
         # As on Linux: a degradation reims-vgpu would die at is recorded and relayed, so one
         # app's use of an unmodelled Metal corner costs an inexact frame, not the VM.
