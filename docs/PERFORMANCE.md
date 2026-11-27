@@ -283,6 +283,11 @@ from a snapshot, or the SEP boot-monitor handoff. Keep the latter two correctnes
 `info jit` separates TB flushes, physical TB invalidations, and TLB flushes. Its TB count is
 the current region tree, not a lifetime generation count or a count of still-executable TBs.
 
+An archived Windows training run (`final-1`, `normal-35`) recorded 11.59 million translation
+calls, three capacity flushes and 500 physical TB removals across boot and the warmed workload.
+These are lifetime counts, not time measurements. Raw counter extraction:
+`D:/warwin/dev/logs/perf/tbcache/archived-counts.txt`.
+
 **Restore USB/IP (not the normal boot path).** In a 64 MiB loopback mux transfer paced at
 12.1 MiB/s, both exporters sustained that rate; Python used 31.7% of one host core, Rust 11.3%.
 This rules out a throughput gain from the exporter alone at that tested mux rate, not a CPU
