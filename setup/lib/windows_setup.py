@@ -353,7 +353,10 @@ class VM:
         width = width3 // 3 * scale if not align32 else (width3 // 3 + 31) // 32 * 32 * scale
         size = f"{width3}x{height3}" if scale == 3 and not align32 else f"{width}x{height3 // 3 * scale}"
         try:
-            self.guest_tool(run, "guest-dt-scale.py", str(self.cid), str(scale), "--wait-screen", "120")
+            # --wait-screen requires --json; the JSON result is not needed here (iOS 26 takes the
+            # scale from LLB; the device tree matters for iOS 27).
+            self.guest_tool(run, "guest-dt-scale.py", str(self.cid), str(scale), "--json", "--wait-screen", "120",
+                            capture=not self.commands.dry_run)
         except subprocess.CalledProcessError:
             # iOS 26 takes the scale from LLB alone; iOS 27 also needs the device tree.
             print("warning: the guest device tree was not changed", file=sys.stderr)
