@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::UI::Controls::Dialogs::{
-    GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
-    OPENFILENAMEW,
+    CommDlgExtendedError, GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
+    OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 
 pub const TITLE: &str = "Install apps on the phone";
@@ -17,24 +18,37 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Opens the dialog; the receiver gets the chosen files (empty when cancelled).
-pub fn pick_ipas() -> Receiver<Vec<PathBuf>> {
+/// Opens the dialog; an empty selection is a cancel, and an error carries the common-dialog code.
+pub fn pick_ipas(owner: HWND) -> Receiver<Result<Vec<PathBuf>, u32>> {
     let (tx, rx) = mpsc::channel();
+    // HWND identifies a window across threads, but the raw pointer type itself is not Send.
+    let owner = owner as usize;
     thread::spawn(move || {
-        unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+        let com = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
         let filter: Vec<u16> = "iOS apps (*.ipa)\0*.ipa\0All files (*.*)\0*.*\0\0".encode_utf16().collect();
         let title = wide(TITLE);
         let mut buffer = vec![0u16; 65536];
         let mut ofn: OPENFILENAMEW = unsafe { std::mem::zeroed() };
         ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+        ofn.hwndOwner = owner as HWND;
         ofn.lpstrFilter = filter.as_ptr();
         ofn.nFilterIndex = 1;
         ofn.lpstrFile = buffer.as_mut_ptr();
         ofn.nMaxFile = buffer.len() as u32;
         ofn.lpstrTitle = title.as_ptr();
         ofn.Flags = OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-        let files = if unsafe { GetOpenFileNameW(&mut ofn) } != 0 { parse(&buffer) } else { Vec::new() };
-        let _ = tx.send(files);
+        let result = if unsafe { GetOpenFileNameW(&mut ofn) } != 0 {
+            Ok(parse(&buffer))
+        } else {
+            match unsafe { CommDlgExtendedError() } {
+                0 => Ok(Vec::new()),
+                code => Err(code),
+            }
+        };
+        if com >= 0 {
+            unsafe { CoUninitialize() };
+        }
+        let _ = tx.send(result);
     });
     rx
 }

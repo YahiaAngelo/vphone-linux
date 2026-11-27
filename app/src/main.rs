@@ -881,7 +881,7 @@ impl App<'_> {
         let mut shot: Option<(Job, PathBuf, String)> = None;
         // The .ipa being installed: its job, file, last output line and the app it opened.
         let mut install: Option<(Job, PathBuf, String, Option<String>)> = None;
-        let mut picking: Option<Receiver<Vec<PathBuf>>> = None;
+        let mut picking: Option<Receiver<Result<Vec<PathBuf>, u32>>> = None;
         // iOS's Liquid Glass (warwin-sim ui liquid-glass): its state, and the status or toggle
         // job asking for it (job, toggling, stdout, last stderr line).
         let mut glass: Option<bool> = None;
@@ -954,12 +954,17 @@ impl App<'_> {
                     }
                 }
             }
-            if let Some(files) = picking.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            if let Some(result) = picking.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 picking = None;
-                if files.is_empty() {
-                    say(&status, Mark::Quiet, "No app chosen.");
+                match result {
+                    Ok(files) if files.is_empty() => say(&status, Mark::Quiet, "No app chosen."),
+                    Ok(files) => self.installs.lock().unwrap().extend(files),
+                    Err(code) => {
+                        let error = format!("Open dialog failed (CommDlgExtendedError: 0x{code:04X})");
+                        job::log_line(&self.log, &error);
+                        say(&status, Mark::Warn, &error);
+                    }
                 }
-                self.installs.lock().unwrap().extend(files);
             }
             if install.is_none() {
                 if let Some(ipa) = self.installs.lock().unwrap().pop_front() {
@@ -1035,7 +1040,7 @@ impl App<'_> {
                 }
                 Some(Key::Char('i')) if picking.is_none() => {
                     say(&status, Mark::Info, "Choose .ipa files in the Open window ...");
-                    picking = Some(dialog::pick_ipas());
+                    picking = Some(dialog::pick_ipas(window::dialog_owner(in_rio())));
                 }
                 Some(Key::Char('r')) => {
                     console.write("\r\x1b[K");

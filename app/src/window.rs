@@ -12,8 +12,8 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindow, GetWindowThreadProcessId, GW_OWNER, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsWindowVisible,
-    LR_DEFAULTCOLOR, LoadImageW, SendMessageW, WM_SETICON,
+    EnumWindows, FindWindowExW, GetWindow, GetWindowThreadProcessId, GW_OWNER, ICON_BIG, ICON_SMALL,
+    IMAGE_ICON, IsWindowVisible, LR_DEFAULTCOLOR, LoadImageW, SendMessageW, WM_SETICON,
 };
 
 /// The title of Warwin's window (the console title; Rio shows it).
@@ -63,6 +63,31 @@ fn set_icon(hwnd: HWND) {
         let icon = unsafe { LoadImageW(module, 1 as _, IMAGE_ICON, size, size, LR_DEFAULTCOLOR) };
         if !icon.is_null() {
             unsafe { SendMessageW(hwnd, WM_SETICON, kind as usize, icon as LPARAM) };
+        }
+    }
+}
+
+/// The visible terminal that owns Warwin's dialogs. In ConPTY, GetConsoleWindow returns a
+/// hidden console window; resolve the visible, titled Rio window in the parent process instead.
+pub fn dialog_owner(in_rio: bool) -> HWND {
+    if !in_rio {
+        return unsafe { GetConsoleWindow() };
+    }
+    let Some(rio) = parent_pid() else { return std::ptr::null_mut() };
+    let mut title = [0; TITLE.len() + 1];
+    for (slot, unit) in title.iter_mut().zip(TITLE.encode_utf16()) {
+        *slot = unit;
+    }
+    let mut candidate = std::ptr::null_mut();
+    loop {
+        candidate = unsafe { FindWindowExW(std::ptr::null_mut(), candidate, std::ptr::null(), title.as_ptr()) };
+        if candidate.is_null() {
+            return candidate;
+        }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(candidate, &mut pid) };
+        if pid == rio && unsafe { IsWindowVisible(candidate) } != 0 && unsafe { GetWindow(candidate, GW_OWNER) }.is_null() {
+            return candidate;
         }
     }
 }
