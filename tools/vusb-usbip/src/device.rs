@@ -40,9 +40,7 @@ impl Device {
                     }
                 }
                 5 if size >= 7 && entries[2] < 16 => {
-                    let packet = le16(&entries[4..]) & 0x7ff;
-                    if packet == 0 { return Err(invalid("invalid USB endpoint packet size")); }
-                    packet_size[entries[2] as usize] = packet as usize;
+                    packet_size[entries[2] as usize] = (le16(&entries[4..]) & 0x7ff) as usize;
                 }
                 _ => {}
             }

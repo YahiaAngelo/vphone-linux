@@ -40,6 +40,10 @@ def submit(seq, direction, ep, size, payload=b"", setup=ZERO):
     return URB.pack(1, seq, 0x10001, direction, ep, 0, size, 0, 0, 0, setup) + payload
 
 
+def unlink(seq, target):
+    return struct.pack("!6I24x", 2, seq, 0x10001, 0, 0, target)
+
+
 class WireTests(unittest.TestCase):
     def setUp(self):
         self.resources = self.enterContext(contextlib.ExitStack())
@@ -79,7 +83,7 @@ class WireTests(unittest.TestCase):
     def guest_reply(self, code, ep, data=b""):
         self.guest.sendall(FRAME.pack(len(data) + 2, code, ep) + data)
 
-    def discover(self, pid=0x12AC, nak=False, reset_address=0):
+    def discover(self, pid=0x12AC, nak=False, reset_address=0, config=CONFIG):
         self.expect_guest(2, 0)
         if nak:
             self.guest_reply(3, 0)
@@ -88,9 +92,9 @@ class WireTests(unittest.TestCase):
         self.expect_guest(1, 0, bytes.fromhex("8006000100001200"))
         self.guest_reply(1, 0, DEVICE[:10] + pid.to_bytes(2, "little") + DEVICE[12:])
         self.expect_guest(1, 0, bytes.fromhex("8006000200000900"))
-        self.guest_reply(1, 0, CONFIG[:9])
-        self.expect_guest(1, 0, bytes.fromhex("8006000200002000"))
-        self.guest_reply(1, 0, CONFIG)
+        self.guest_reply(1, 0, config[:9])
+        self.expect_guest(1, 0, b"\x80\x06\x00\x02\x00\x00" + config[2:4])
+        self.guest_reply(1, 0, config)
 
     def devlist(self):
         with self.client() as sock:
@@ -160,7 +164,7 @@ class WireTests(unittest.TestCase):
         self.expect_guest(1, 0x81)
         self.expect_guest(1, 1, b"x")
         self.submit_reply(sock, 2, 0, 1, 0, status=-110)  # does not time out the pending IN
-        sock.sendall(struct.pack("!6I24x", 2, 3, 0x10001, 1, 1, 1))
+        sock.sendall(unlink(3, 1))
         self.assertEqual(read(sock, 48), struct.pack("!5Ii24x", 4, 3, 0, 0, 0, -104))
         self.expect_guest(3, 0x81)
         self.guest_reply(5, 0x81)
@@ -192,9 +196,15 @@ class WireTests(unittest.TestCase):
             self.guest_reply(6, 0)
             self.assertEqual(sock.recv(1), b"")
         self.assertIsNone(self.devlist())
+        with self.client() as unavailable:
+            self.assertEqual(op(unavailable, 3, BUSID), 1)
+        self.expect_guest(2, 0)
+        self.guest_reply(6, 0)  # a new controller reset while discovery is pending
         self.discover(pid=0x12AC, nak=True, reset_address=0x81)
         restoreos, _ = self.devlist()
         self.assertEqual(struct.unpack("!IIIHH", restoreos[288:304]), (1, 3, 3, 0x05AC, 0x12AC))
+        with self.client() as wrong_bus:
+            self.assertEqual(op(wrong_bus, 3, b"1-2".ljust(32, b"\0")), 1)
         with self.import_device(restoreos) as sock:
             setup = bytes.fromhex("8006000100004000")
             sock.sendall(submit(1, 1, 0, 64, setup=setup))
@@ -203,6 +213,68 @@ class WireTests(unittest.TestCase):
             self.expect_guest(1, 0, setup)
             self.guest_reply(1, 0, DEVICE)
             self.submit_reply(sock, 1, 1, 0, len(DEVICE), DEVICE)
+
+    def test_queued_unlink_and_control_abort_use_distinct_pipes(self):
+        self.discover()
+        record, _ = self.devlist()
+        sock = self.import_device(record)
+        setup = bytes.fromhex("8006000100001200")
+
+        def control_in(seq):
+            return submit(seq, 1, 0, len(DEVICE), setup=setup)
+
+        sock.sendall(control_in(1) + control_in(2) + unlink(3, 2))
+        self.expect_guest(1, 0, setup)
+        self.assertEqual(read(sock, 48), struct.pack("!5Ii24x", 4, 3, 0, 0, 0, -104))
+
+        sock.sendall(unlink(4, 1))
+        self.assertEqual(read(sock, 48), struct.pack("!5Ii24x", 4, 4, 0, 0, 0, -104))
+        self.expect_guest(3, 0x80)
+        self.guest_reply(5, 0)  # not the address of the canceled request
+        sock.sendall(control_in(5) + submit(6, 1, 1, 8))
+        self.expect_guest(1, 0x81)
+        self.guest_reply(5, 0x80)
+        self.expect_guest(1, 0, setup)
+        self.guest_reply(1, 0x80, b"stale data")
+        self.guest_reply(3, 0)
+        self.expect_guest(1, 0, setup)
+        self.guest_reply(2, 0)
+        self.submit_reply(sock, 5, 1, 0, 0, status=-32)
+        self.guest_reply(0xff, 0x81)
+        self.submit_reply(sock, 6, 1, 1, 0, status=-71)
+        sock.sendall(unlink(7, 2))
+        self.assertEqual(read(sock, 48), struct.pack("!5Ii24x", 4, 7, 0, 0, 0, 0))
+
+    def test_disconnect_and_reimport_drain_old_transfer(self):
+        self.discover()
+        record, _ = self.devlist()
+        with self.import_device(record) as old:
+            old.sendall(submit(1, 1, 1, 8))
+            self.expect_guest(1, 0x81)
+        self.expect_guest(3, 0x81)
+        with self.import_device(record) as sock:
+            sock.sendall(submit(1, 1, 1, 8))
+            self.guest_reply(1, 0x81, b"discard")
+            self.guest_reply(5, 0x81)
+            self.expect_guest(1, 0x81)
+            self.guest_reply(1, 0x81, b"new")
+            self.submit_reply(sock, 1, 1, 1, 3, b"new")
+
+    def test_only_mmio_out_splitting_needs_a_nonzero_packet_size(self):
+        config = CONFIG[:22] + b"\0\0" + CONFIG[24:]
+        self.discover(config=config)
+        record, _ = self.devlist()
+        with self.import_device(record) as sock:
+            sock.sendall(submit(1, 0, 1, 1, b"x"))
+            self.expect_guest(1, 1, b"x")
+            self.guest_reply(1, 1)
+            self.submit_reply(sock, 1, 0, 1, 1)
+        self.guest_reply(6, 0)
+        self.discover(pid=0x1281, config=config)
+        record, _ = self.devlist()
+        with self.import_device(record) as sock:
+            sock.sendall(submit(1, 0, 1, 1, b"x"))
+            self.submit_reply(sock, 1, 0, 1, 0, status=-5)
 
 
 if __name__ == "__main__":

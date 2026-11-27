@@ -48,12 +48,18 @@ impl Urb {
     fn input(&self) -> bool { self.bytes[15] != 0 }
     fn length(&self) -> usize { be32(&self.bytes[24..]) as usize }
     fn setup(&self) -> &[u8] { &self.bytes[40..48] }
+    fn abort_address(&self, i: usize) -> u8 { (i as u8 & 15) | if self.input() { 0x80 } else { 0 } }
+}
+
+struct Abort {
+    address: u8,
+    deadline: Instant,
 }
 
 #[derive(Default)]
 struct Endpoint {
     pending: VecDeque<Urb>,
-    abort: Option<Instant>,
+    abort: Option<Abort>,
     remainder: Vec<u8>,
     consumed: usize,
 }
@@ -194,12 +200,13 @@ impl Bridge {
         self.owner = None;
         for i in 0..self.endpoints.len() {
             let mut ep = std::mem::take(&mut self.endpoints[i]);
-            let in_flight = ep.pending.front().is_some_and(|u| u.phase != Phase::Queued);
+            let active = ep.pending.front().filter(|u| u.phase != Phase::Queued)
+                .map(|u| u.abort_address(i));
             self.pending -= ep.pending.len();
             for urb in ep.pending.drain(..) { self.recycle(urb.bytes); }
-            if in_flight && self.device.is_some() {
-                send_guest(&mut self.guest, address(i), MSG_ABORT, &[])?;
-                ep.abort = Some(Instant::now() + CONTROL_TIMEOUT);
+            if let Some(address) = active.filter(|_| self.device.is_some()) {
+                send_guest(&mut self.guest, address, MSG_ABORT, &[])?;
+                ep.abort = Some(Abort { address, deadline: Instant::now() + CONTROL_TIMEOUT });
             }
             self.endpoints[i] = ep;
         }
@@ -216,7 +223,9 @@ impl Bridge {
             ep.consumed = 0;
             ep.abort = None;
         }
-        self.retry_discovery("guest driver reset", now);
+        // Further resets while waiting to rediscover describe the same unpublished
+        // transition. Only restart the delay if a discovery was already in flight.
+        if self.rediscover_at.is_none() { self.retry_discovery("guest driver reset", now); }
         Ok(())
     }
 
@@ -298,7 +307,14 @@ impl Bridge {
             let on_wire = if i == 0 { urb.bytes.len() - 40 }
                 else if input { 0 }
                 else if self.device.as_ref().unwrap().pci { length }
-                else { length.min(self.device.as_ref().unwrap().packet_size[i]) };
+                else {
+                    let size = self.device.as_ref().unwrap().packet_size[i];
+                    if length != 0 && size == 0 {
+                        self.complete(endpoint, EIO, &[], 0);
+                        continue;
+                    }
+                    length.min(size)
+                };
             if on_wire > MAX_FRAME - 6 {
                 self.complete(endpoint, EIO, &[], 0);
                 continue;
@@ -309,10 +325,13 @@ impl Bridge {
         Ok(())
     }
 
-    fn endpoint_reply(&mut self, i: usize, ep: &mut Endpoint, code: u8, data: &[u8], now: Instant) -> io::Result<()> {
+    fn endpoint_reply(&mut self, i: usize, ep: &mut Endpoint, code: u8, addr: u8, data: &[u8], now: Instant) -> io::Result<()> {
         if code == CODE_ABORT {
-            ep.abort = None;
-            return self.kick(i, ep, now);
+            if ep.abort.as_ref().is_some_and(|abort| abort.address == addr) {
+                ep.abort = None;
+                return self.kick(i, ep, now);
+            }
+            return Ok(());
         }
         let Some(urb) = ep.pending.front_mut() else { return Ok(()); };
         if ep.abort.is_some() || urb.phase == Phase::Queued { return Ok(()); }
@@ -380,11 +399,14 @@ impl Bridge {
                 self.detach(now)?;
             } else if self.discovery.is_some() && (code == CODE_RESET || addr == 0 && code != CODE_ABORT) {
                 self.discovery_reply(code, &data[2..], now)?;
-            } else if (self.owner.is_some() || code == CODE_ABORT) && (code == CODE_RESET || addr & 0x70 == 0) {
-                // Reset belongs to the controller, not to the address byte in its reply.
+            } else if code == CODE_RESET
+                || addr & 0x70 == 0 && (code == CODE_ABORT || self.owner.is_some() && addr != 0x80)
+            {
+                // Controller reset ACKs can carry any address. Other control
+                // responses use address 0, but an abort ACK matches its direction.
                 let i = if code == CODE_RESET { 0 } else { slot(addr & 15, addr & 0x80 != 0) };
                 let mut ep = std::mem::take(&mut self.endpoints[i]);
-                self.endpoint_reply(i, &mut ep, code, &data[2..], now)?;
+                self.endpoint_reply(i, &mut ep, code, addr, &data[2..], now)?;
                 self.endpoints[i] = ep;
             }
             self.guest.incoming = data;
@@ -411,8 +433,9 @@ impl Bridge {
         if let Some((i, urb)) = found {
             self.pending -= 1;
             if urb.phase != Phase::Queued {
-                send_guest(&mut self.guest, address(i), MSG_ABORT, &[])?;
-                self.endpoints[i].abort = Some(now + CONTROL_TIMEOUT);
+                let address = urb.abort_address(i);
+                send_guest(&mut self.guest, address, MSG_ABORT, &[])?;
+                self.endpoints[i].abort = Some(Abort { address, deadline: now + CONTROL_TIMEOUT });
             }
             self.recycle(urb.bytes);
         }
@@ -515,9 +538,9 @@ impl Bridge {
         for i in 0..self.endpoints.len() {
             let ep = &self.endpoints[i];
             let timer = ep.pending.front().is_some_and(|urb| [urb.deadline, urb.retry].into_iter().flatten().any(|t| now >= t));
-            if timer || ep.abort.is_some_and(|t| now >= t) {
+            if timer || ep.abort.as_ref().is_some_and(|a| now >= a.deadline) {
                 let mut ep = std::mem::take(&mut self.endpoints[i]);
-                if ep.abort.is_some_and(|t| now >= t) { ep.abort = None; }
+                if ep.abort.as_ref().is_some_and(|a| now >= a.deadline) { ep.abort = None; }
                 if let Some(urb) = ep.pending.front_mut() {
                     if urb.deadline.is_some_and(|t| now >= t) { self.complete(&mut ep, ETIMEDOUT, &[], 0); }
                     else if urb.retry.is_some_and(|t| now >= t) {
@@ -529,7 +552,7 @@ impl Bridge {
                 self.endpoints[i] = ep;
             }
             let ep = &self.endpoints[i];
-            sooner(ep.abort);
+            sooner(ep.abort.as_ref().map(|a| a.deadline));
             if let Some(urb) = ep.pending.front() { sooner(urb.deadline); sooner(urb.retry); }
         }
         Ok(next.map(|t| t.saturating_duration_since(now)))
