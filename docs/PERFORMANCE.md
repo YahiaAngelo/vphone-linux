@@ -347,6 +347,8 @@ Scratch phone `fs1` on this host (logs `dev/tmp/fastsetup-logs/`), Python USB/IP
 | firmware + gpu-driver | IPSW verify ~30 s + stock cloudOS restore in a VM ~6 min | 3 min 22 s with both IPSWs present; hidden behind the 11 GB iOS download on a fresh install | GPU driver read from the cloudOS System image (AEA with an embedded key) on the host, while the iOS IPSW downloads/verifies on a thread; downloads hash as they arrive |
 | prepare / patch | | 32 s / 1 min 54 s | |
 | restore | 34.5 min (final-1 dfu-3) | 30 min 40 s (fs1 dfu-4), same path; the difference is the RestoreRamDisk send (185 s vs 305 s, host load) | Also decrypts the SystemOS cryptex in the background (~7-10 min of Debug vphone-cli) so that `cfw install` skips it: a `cfw` saving, at no restore cost |
+| cfw | about 1 h 25 min (inline cryptex decryption ~10 min + the rest) | 1 h 15 min (fs1 recovery-1; the cryptex was already plain) | The SSH ramdisk's RestoreRamDisk send took 179 s; the SFTP copy of the cryptex trees is most of the rest |
+| booted | not measured in this run (the lock went to the next agent) | | |
 
 Where the restore goes (fs1 dfu-4): RestoreRamDisk 232 MB over recovery-mode USB 185 s (0.76 MB/s
 with Python in final-1's 305 s run), kernel + restored start ~2 min, ASR 8.19 GB image 11 min
