@@ -152,8 +152,8 @@ impl Console {
                 std::thread::sleep(left);
                 return None;
             }
-            // Wake at least every 100 ms for a control-handler interrupt.
-            let wait = left.min(Duration::from_millis(100)).as_millis() as u32;
+            // Wake at least every 250 ms for a control-handler interrupt.
+            let wait = left.min(Duration::from_millis(250)).as_millis() as u32;
             if unsafe { WaitForSingleObject(self.input, wait) } == WAIT_OBJECT_0 {
                 let mut record: INPUT_RECORD = unsafe { std::mem::zeroed() };
                 let mut read = 0;

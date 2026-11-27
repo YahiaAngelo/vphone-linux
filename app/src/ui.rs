@@ -247,7 +247,7 @@ pub fn menu(
         if let Some(i) = picked {
             // Collapse the menu into one line.
             console.write(&format!(
-                "\x1b[{lines}A\r\x1b[J  {GREEN}[*]{RESET} {TEXT}{title} {BOLD}{}{RESET}\n",
+                "\x1b[{lines}A\r\x1b[J  {GREEN}[*]{RESET} {TEXT}{title:<8} {BOLD}{}{RESET}\n",
                 items[i].0
             ));
             return Choice::Picked(i);

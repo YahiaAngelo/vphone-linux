@@ -131,16 +131,20 @@ def package_python(dest, placed):
 
 
 def script_closure():
-    """ENTRY plus every tools/ or setup/lib/ script they import or name ("x.py"), transitively."""
+    """ENTRY plus every tools/ or setup/lib/ script they import or name ("x.py", "x.ps1"),
+    transitively."""
     modules = {p.stem: p for d in (REPO / "tools", REPO / "setup/lib") for p in d.glob("*.py")}
-    named = {p.name: p for p in modules.values()}
+    named = {p.name: p for d in (REPO / "tools", REPO / "setup/lib") for p in d.glob("*.p[sy]*")}
     found = {REPO / e for e in ENTRY}
     queue = list(found)
     while queue:
-        text = queue.pop().read_text(encoding="utf-8")
+        path = queue.pop()
+        if path.suffix != ".py":
+            continue
+        text = path.read_text(encoding="utf-8")
         refs = {modules.get(m) for m in re.findall(r"^\s*(?:from|import)\s+([\w]+)", text, re.M)}
         refs |= {modules.get(m) for m in re.findall(r"import_module\(\s*[\"']([\w-]+)[\"']", text)}
-        refs |= {named.get(n) for n in re.findall(r"[\"']([\w-]+\.py)[\"']", text)}
+        refs |= {named.get(n) for n in re.findall(r"[\"']([\w-]+\.(?:py|ps1))[\"']", text)}
         for ref in refs - found - {None}:
             found.add(ref)
             queue.append(ref)

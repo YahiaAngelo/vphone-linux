@@ -546,7 +546,7 @@ impl App<'_> {
              {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
         ));
         let mut watch = status::Watch::new(run);
-        let mut shot: Option<(Job, PathBuf)> = None;
+        let mut shot: Option<(Job, PathBuf, String)> = None;
         let mut status = String::new();
         let mut next = Instant::now();
         let say = |status: &str, mark: Mark, text: &str| {
@@ -561,7 +561,7 @@ impl App<'_> {
         };
         loop {
             if Instant::now() >= next {
-                next += Duration::from_secs(1);
+                next = (next + Duration::from_secs(1)).max(Instant::now());
                 if !watch.alive() {
                     console.write("\r\x1b[K");
                     return End::Stopped;
@@ -569,20 +569,31 @@ impl App<'_> {
                 status = format!("\r{}\x1b[K", status_line(name, &display, &watch.sample(), console.columns()));
                 console.write(&status);
             }
-            if let Some((job, file)) = &mut shot {
-                match job.next(Duration::ZERO) {
-                    Some(Event::Exit(Some(0))) => {
-                        say(&status, Mark::Done, &format!("Screenshot saved: {}", file.display()));
-                        shot = None;
+            if let Some((job, file, last)) = &mut shot {
+                while let Some(event) = job.next(Duration::ZERO) {
+                    match event {
+                        Event::Out(line) | Event::Err(line) if !line.trim().is_empty() => {
+                            *last = line.trim().trim_start_matches("error: ").to_string();
+                        }
+                        Event::Exit(Some(0)) => {
+                            say(&status, Mark::Done, &format!("Screenshot saved: {}", file.display()));
+                            shot = None;
+                            break;
+                        }
+                        Event::Exit(_) => {
+                            say(&status, Mark::Warn, &format!("Screenshot failed: {last}"));
+                            shot = None;
+                            break;
+                        }
+                        _ => {}
                     }
-                    Some(Event::Exit(_)) => {
-                        say(&status, Mark::Warn, "Screenshot failed; see the log in the logs folder");
-                        shot = None;
-                    }
-                    _ => {}
                 }
             }
-            let wait = next.saturating_duration_since(Instant::now()).min(Duration::from_millis(250));
+            // Sleep to the next status update; poll a running screenshot more often.
+            let mut wait = next.saturating_duration_since(Instant::now());
+            if shot.is_some() {
+                wait = wait.min(Duration::from_millis(250));
+            }
             match console.key(wait) {
                 Some(Key::Char('s')) if shot.is_none() => {
                     let dir = self.paths.app.join("screenshots");
@@ -593,7 +604,7 @@ impl App<'_> {
                     match Job::spawn(command, &self.log) {
                         Ok(job) => {
                             say(&status, Mark::Info, "Taking a screenshot ...");
-                            shot = Some((job, file));
+                            shot = Some((job, file, String::new()));
                         }
                         Err(e) => say(&status, Mark::Fail, &format!("Screenshot: {e}")),
                     }
