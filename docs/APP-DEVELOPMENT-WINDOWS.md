@@ -158,10 +158,11 @@ speed, not with input changes.
 **Verified** by messages posted to the window: left click, left drag, wheel, horizontal wheel,
 right click, middle click, Ctrl+Shift+H, Ctrl+Shift+A, Ctrl+L, Ctrl+S, typing with Shift
 ("Hello World 123" exact), Ctrl+H as Command+H. The wheel's 26-point run-up: one notch moved the
-list 24 points, three quick notches 73–96 points (83 both ways on the merged build; without a
-run-up 11–13 per notch, and three notches once flung 420 points). A 40-point run-up moved a notch
-no further (18–28) and once flung three notches 524 points, so the run-up stays at 26. Single
-notches on the merged build read 0 points twice (not explained). Not verified: Shift+wheel in both directions
+list 24 points, three quick notches 73–96 points (without a run-up 11–13 per notch, and three
+notches once flung 420 points); a 40-point run-up flung two or three quick notches 466–524
+points. **Known issue:** on the merged build a single notch in the middle of Settings' list did
+not move it (0 points, 4 of 4 with either run-up; two notches moved 52 points; `tmp/notch-check.py`
+in the workspace). Not verified: Shift+wheel in both directions
 (one direction paged), Ctrl+wheel and Alt-drag pinch, Alt+Shift pan, Ctrl+1/Ctrl+2.
 Evidence: `D:/warwin/dev/logs/controls/` and `D:/warwin/dev/logs/controls2/`.
 
