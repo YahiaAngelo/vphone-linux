@@ -262,14 +262,18 @@ median worst gap was higher both times (626 → 982, 599 → 875 ms; the runs ov
 therefore ships the stock build; `tools/package-app.py --qemu OUT/qemu-pvg-pgo-use/qemu-system-aarch64.exe`
 packages the PGO one.
 
-`tools/build-windows.py qemu --pgo gen` builds the training binary without replacing the
-regular build. Launch it through `WARWIN_QEMU` with `LLVM_PROFILE_FILE` set to an absolute
-`qemu-%p.profraw` path, exercise boot, idle, Settings, Home and guestbench, then shut down
-cleanly. Use the same Clang toolchain's `llvm-profdata merge -o OUT/qemu.profdata <raw profiles>`
-and rebuild the same checkout with `--pgo use` to produce `OUT/qemu-pvg-pgo-use/`.
-LLVM profile names for static functions include source paths, and changed control flow
-can invalidate individual counters. Retrain after changing the compiler, checkout layout
-or hot TCG code; do not suppress mismatch diagnostics.
+For a controlled comparison, use one source checkout and one output root (`--tree TREE --out OUT`)
+for the stock, training (`--pgo gen`) and optimized (`--pgo use`) builds. Link all three against
+the same reims-vgpu archive. For a fresh output root, build `rvg` there first or point
+`OUT/pkgconfig/reims-vgpu.pc` at a fixed copy of the archive and the matching headers.
+
+Launch `OUT/qemu-pvg-pgo-gen/qemu-system-aarch64.exe` through `WARWIN_QEMU` with `LLVM_PROFILE_FILE`
+set to an absolute `qemu-%p.profraw` path. Exercise boot, unlock, Settings, Home and guestbench,
+then shut down through the guest (`setup/warwin.py VM --stop`) so QEMU writes its counters. Merge
+with the same Clang toolchain's `llvm-profdata merge -o OUT/qemu.profdata <raw profiles>`, then
+build `--pgo use` for `OUT/qemu-pvg-pgo-use/`. LLVM identifies static functions by source path
+as well as name, so keep the checkout at the same path between training and rebuilding. Retrain
+after changing the compiler, checkout layout or hot TCG code; do not suppress mismatch diagnostics.
 
 **TCG translation arena (Windows/x86-64).** The graphics launcher already sets `TB_SIZE=2048`
 MiB. Larger values are silently clamped: x86-64 chains TBs with a signed 32-bit relative jump.
