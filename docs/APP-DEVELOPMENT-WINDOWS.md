@@ -137,6 +137,13 @@ editing keys are Ctrl's and the shell keeps the Windows key's chords, so iOS's C
 were out of reach. The Simulator's shortcuts above still take the host's Ctrl. The window keeps
 the screen's aspect ratio when resized and shows the host arrow over the image.
 
+On Windows, minimizing the iPhone window after startup pauses iOS; restoring the window
+resumes it. Minimizing the Warwin terminal or putting another window in front of the iPhone
+doesn't pause it. While paused, guest downloads, timers and simulator commands cannot advance.
+Restore the iPhone before using `warwin-sim.py`, or start the phone with
+`WARWIN_PAUSE_ON_MINIMIZE=0` in the environment if it should run while minimized. Headless
+and restore runs are unaffected.
+
 Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
 buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on
 Windows, `0` off) of consumer keys, which SpringBoard takes as built-in buttons. With it, usb-kbd
@@ -198,6 +205,7 @@ the moment of the call on.
 | `spawn log stream` | `logs [PROCESS] [--bundle ID] [--follow] [--contains T]` | `logs.syslog`, ≤60 s per capture |
 | crash logs | `crashes [ID]`, `crashes --show PATH [--out FILE]` | termination reason and crashed thread |
 | — | `ui liquid-glass on\|off\|toggle\|status [--no-respring]` | iOS 26's Liquid Glass; see [Liquid Glass off](#liquid-glass-off) |
+| — | `ui reduce-motion on\|off\|status` | iOS Accessibility › Motion › Reduce Motion; see [Reduce Motion](#reduce-motion) |
 | `pbcopy`, `pbpaste`, `location` | same | |
 | idb `ui describe-all`, `describe-point` | `ui describe [--clickable-only]`, `ui element-at X Y` | flat `ui.tree`: role, label, id, value, frame |
 | idb `ui tap`, `swipe`, `text`, `key`, `button` | `ui tap`, `double-tap`, `long-press`, `swipe`, `type [--paste]`, `key`, `button` | buttons: home, lock, power, volume-up/down, mute, wake, app-switcher |
@@ -255,6 +263,17 @@ draw them: a white Dock and search pill, and Control Center as blank white circl
 icons. Screenshots of all three states: `D:/warwin/dev/logs/liquidglass/shots/`. Measured
 effect at 1x (docs/PERFORMANCE.md, Windows host, arms I/J): GPU time per frame falls by a
 quarter. Home paging runs faster but Settings scrolling slower, so off is not a speed switch.
+
+### Reduce Motion
+
+`warwin-sim.py ui reduce-motion on` enables iOS's **Reduce Motion** accessibility preference;
+`off` restores normal motion and `status` prints the current setting. The preference takes
+effect without a respring and persists across boots. It changes motion only: Liquid Glass
+and **Prefer Cross-Fade Transitions** retain their own settings.
+
+The command changes `ReduceMotionEnabled` in the mobile user's `com.apple.Accessibility`
+domain, and posts the Darwin notifications `com.apple.accessibility.cache.reduce.motion`
+and `com.apple.accessibility.reduce.motion.status`.
 
 ## Verified on iOS 26.6.2 (23G90)
 

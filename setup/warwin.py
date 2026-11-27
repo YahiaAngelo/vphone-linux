@@ -8,7 +8,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from windows_setup import Commands, DEVICES, VM, read_steps
+from windows_setup import Commands, DEVICES, PAUSE_READY, VM, read_steps
 
 
 def cid_for(path, override):
@@ -89,6 +89,8 @@ def main():
             return
         graphics = "--headless" if options.no_window else "--gfx"
         run = vm.normal(graphics)
+        if not options.dry_run and (not options.no_unlock or options.profile or options.scale):
+            (run / PAUSE_READY).unlink(missing_ok=True)
         if options.profile:
             vm.health(run, 900)
             try:
@@ -111,6 +113,8 @@ def main():
             vm.unlock(run)
             vm.launch_watchdog(run)
             vm.network(run)
+            if not options.dry_run and not options.no_window:
+                (run / PAUSE_READY).touch()
         print(f"{path.name}: {'would run' if options.dry_run else 'running'}; log: {run / 'qemu.log'}")
     except (OSError, EOFError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"error: {exc}\n")

@@ -306,12 +306,15 @@ def unlock(t, timeout=300):
     return unlock_guest(t.rpc, qmp, timeout=timeout, note=lambda message: print(message, file=sys.stderr))
 
 
+ACCESSIBILITY_DOMAIN = "com.apple.Accessibility"
+
+
 # Liquid Glass "off" is iOS's own Reduce Transparency (Settings > Accessibility > Display & Text Size),
 # the key Settings writes: glass draws as opaque fills, without the blur and refraction passes. iOS 26
 # has no off switch; Display & Brightness > Liquid Glass only picks Clear or Tinted. The SwiftUI
 # Solarium feature-flag override, the other candidate, reverts apps to the iOS 18 design but leaves
 # SpringBoard's Dock and Control Center as blank white shapes (docs/APP-DEVELOPMENT-WINDOWS.md).
-GLASS_DOMAIN, GLASS_KEY = "com.apple.Accessibility", "EnhancedBackgroundContrastEnabled"
+GLASS_KEY = "EnhancedBackgroundContrastEnabled"
 # libAccessibility's cache and status notifications for that key: running apps restyle at once.
 GLASS_NOTIFICATIONS = ("com.apple.accessibility.cache.enhance.background.contrast",
                        "com.apple.accessibility.enhance.background.contrast.status")
@@ -319,7 +322,7 @@ GLASS_NOTIFICATIONS = ("com.apple.accessibility.cache.enhance.background.contras
 
 def liquid_glass(t):
     """"on" (iOS's default) or "off" (Reduce Transparency set)."""
-    value = t.rpc("settings.get", timeout=30, domain=GLASS_DOMAIN, key=GLASS_KEY).get("value")
+    value = t.rpc("settings.get", timeout=30, domain=ACCESSIBILITY_DOMAIN, key=GLASS_KEY).get("value")
     return "off" if value else "on"
 
 
@@ -331,9 +334,9 @@ def set_liquid_glass(t, state, respring=True, timeout=300):
     if state == "toggle":
         state = "on" if before == "off" else "off"
     if state == "off":
-        t.rpc("settings.set", timeout=30, domain=GLASS_DOMAIN, key=GLASS_KEY, type="int", value=1)
+        t.rpc("settings.set", timeout=30, domain=ACCESSIBILITY_DOMAIN, key=GLASS_KEY, type="int", value=1)
     else:  # iOS's default is the key's absence
-        t.rpc("settings.delete", timeout=30, domain=GLASS_DOMAIN, key=GLASS_KEY)
+        t.rpc("settings.delete", timeout=30, domain=ACCESSIBILITY_DOMAIN, key=GLASS_KEY)
     for name in GLASS_NOTIFICATIONS:
         t.rpc("notify.post", timeout=30, name=name)
     result = {"liquid_glass": state, "changed": state != before}
@@ -351,6 +354,29 @@ def set_liquid_glass(t, state, respring=True, timeout=300):
                 pass
         result["unlock"] = unlock(t, timeout)
     return result
+
+
+MOTION_KEY = "ReduceMotionEnabled"
+MOTION_NOTIFICATIONS = ("com.apple.accessibility.cache.reduce.motion",
+                        "com.apple.accessibility.reduce.motion.status")
+
+
+def reduce_motion(t):
+    value = t.rpc("settings.get", timeout=30, domain=ACCESSIBILITY_DOMAIN, key=MOTION_KEY).get("value")
+    return "on" if value else "off"
+
+
+def set_reduce_motion(t, state):
+    """Set iOS's Reduce Motion preference without changing Prefer Cross-Fade Transitions."""
+    changed = reduce_motion(t) != state
+    if changed:
+        if state == "on":
+            t.rpc("settings.set", timeout=30, domain=ACCESSIBILITY_DOMAIN, key=MOTION_KEY, type="int", value=1)
+        else:
+            t.rpc("settings.delete", timeout=30, domain=ACCESSIBILITY_DOMAIN, key=MOTION_KEY)
+        for notification in MOTION_NOTIFICATIONS:
+            t.rpc("notify.post", timeout=30, name=notification)
+    return {"reduce_motion": state, "changed": changed}
 
 
 def swipe(t, x1, y1, x2, y2, seconds=0.3):
@@ -825,6 +851,14 @@ def cmd_ui(args):
             text += " (SpringBoard restarted)" if "respring" in result else ""
         emit(args, result, text)
         return
+    elif args.action == "reduce-motion":
+        result = ({"reduce_motion": reduce_motion(t)} if args.state == "status"
+                  else set_reduce_motion(t, args.state))
+        text = f"Reduce Motion {result['reduce_motion']}"
+        if result.get("changed") is False:
+            text += " (unchanged)"
+        emit(args, result, text)
+        return
     else:
         result = press_button(t, args.name)
     emit(args, result, json.dumps(result, ensure_ascii=False))
@@ -1041,6 +1075,8 @@ def main():
     glass.add_argument("state", choices=("on", "off", "toggle", "status"))
     glass.add_argument("--no-respring", action="store_true",
                        help="apply live only; Control Center may keep a half-restyled look until SpringBoard restarts")
+    motion = command(ui, "reduce-motion", cmd_ui, "set or print iOS's Reduce Motion accessibility setting")
+    motion.add_argument("state", choices=("on", "off", "status"))
 
     logs = command(commands, "logs", cmd_logs, "print the guest unified-log lines written from now on (logs.syslog)")
     logs.add_argument("process", nargs="?", help="executable name, e.g. VPhoneMarker; all processes when omitted")

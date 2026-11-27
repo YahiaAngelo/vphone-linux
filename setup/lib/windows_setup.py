@@ -18,6 +18,7 @@ MOBILEGESTALT_CACHE = ("/private/var/containers/Shared/SystemGroup/systemgroup.c
 sys.path.insert(0, str(TOOLS))
 from vphoned_client import request, rpc
 from warwin_paths import phones
+from windows_vm import PAUSE_READY
 
 DEVICES = phones()
 
@@ -454,6 +455,8 @@ class VM:
         self.commands.note(f"guest network: {address()}")
 
     def shutdown(self, run, timeout):
+        if not self.commands.dry_run:
+            (run / PAUSE_READY).unlink(missing_ok=True)
         try:
             self.rpc(run, "system.shutdown", force=True)
         except (OSError, ValueError) as exc:

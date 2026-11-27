@@ -189,11 +189,16 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
 - **The TCG switches** were exported only by `run-vphone.sh`; the Windows launcher and its
   supervisor (`tools/windows_vm.py`) now share `qemu_env()` from `tools/run-warwin.py`, which sets them.
 - **Windows fixes in QEMU:** the stdio chardev's input thread retried zero-byte reads of `NUL`
-  forever (0.4-0.8 of a host core; `chardev/char-win-stdio.c`); the main-loop thread runs above
-  normal priority and opts out of power throttling (a 1 ms wait overshot by 12 ms on average under
-  load, 0.4 ms after; `os-win32.c`, `VPHONE_MAIN_LOOP_PRIORITY=0` reverts); `get_clock()`
+  forever (0.4-0.8 of a host core; `chardev/char-win-stdio.c`); `os-win32.c` opts the **process**
+  out of execution-speed and timer-resolution throttling. It also raises the main-loop thread
+  above normal priority (a 1 ms wait overshot by 12 ms on average under load, 0.4 ms after;
+  `VPHONE_MAIN_LOOP_PRIORITY=0` reverts only the priority change). `get_clock()`
   multiplies instead of a 128-bit division on QPC's 10 MHz (`include/qemu/timer.h`). Idle QEMU
   CPU fell from about 3 cores (A) to 0.3-0.5.
+- **No separate efficiency tier on the Ryzen 7 5800X:** `GetSystemCpuSetInformation` returned
+  `EfficiencyClass=0` on all 16 logical processors (eight physical cores). Preferred-core
+  scheduling ranks differ, but they are not separate performance/efficiency cores.
+  Evidence: `D:/warwin/dev/logs/idle-smart/topology.json`.
 - **From 3x on, the frame rate was bound by the GPU reading guest memory.** A trace
   (`REIMS_VGPU_TRACE`, `tools/vgpu-trace-analyze.py`) of a warm Settings scroll at 3x: about 10
   command buffers per frame on one serial queue, busy 70% of the time, while every present imports

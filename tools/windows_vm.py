@@ -2,7 +2,7 @@
 """Start, inspect and stop a supervised Warwin VM on Windows."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from importlib import import_module
 import json
 import math
@@ -25,6 +25,7 @@ from warwin_paths import DLL_DIR as CLANG64, INFERNO_MUX, QEMU, VUSB_USBIP
 # Restore and recovery serve usbmuxd through Inferno's mux (INFERNO_MUX).
 STAGES = {"dfu": {0x1227}, "recovery": {0x1281}, "restoreos": {0x12AB, 0x12A8, 0x12AC}}
 DEVICE_RECORD = struct.Struct("!256s32sIIIHHHBBBBBB")
+PAUSE_READY = "pause-on-minimize"
 
 
 def port(value):
@@ -130,7 +131,8 @@ def _reserve_ports(requested, stack):
     return sockets
 
 
-def _qmp(ports, name, *, quit_vm=False):
+@contextmanager
+def _qmp(ports, name):
     with socket.create_connection(("127.0.0.1", ports["qmp"]), 1) as sock, sock.makefile("rb") as stream:
         def reply(request_id):
             while line := stream.readline():
@@ -151,8 +153,77 @@ def _qmp(ports, name, *, quit_vm=False):
         execute("qmp_capabilities")
         if execute("query-name").get("name") != name:
             raise RuntimeError("the QMP listener is not this VM")
-        if quit_vm:
-            execute("quit")
+        yield execute
+
+
+class _PhoneWindow:
+    """Find only the owned QEMU's SDL window, not the similarly titled Warwin terminal."""
+
+    def __init__(self, pid):
+        import ctypes
+        from ctypes import wintypes
+
+        self.pid = pid
+        self.hwnd = None
+        self.owner = wintypes.DWORD()
+        self.owner_ptr = ctypes.byref(self.owner)
+        user32 = ctypes.WinDLL("user32")
+        for name, result, args in (
+            ("FindWindowExW", wintypes.HWND, (wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR)),
+            ("GetWindowThreadProcessId", wintypes.DWORD, (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))),
+            ("IsWindowVisible", wintypes.BOOL, (wintypes.HWND,)),
+            ("IsIconic", wintypes.BOOL, (wintypes.HWND,)),
+        ):
+            fn = getattr(user32, name)
+            fn.restype, fn.argtypes = result, args
+            setattr(self, name, fn)
+
+    def owns(self, hwnd):
+        return self.GetWindowThreadProcessId(hwnd, self.owner_ptr) and self.owner.value == self.pid
+
+    def minimized(self):
+        hwnd = self.hwnd
+        if not hwnd or not self.owns(hwnd) or not self.IsWindowVisible(hwnd):
+            hwnd = None
+            while hwnd := self.FindWindowExW(None, hwnd, "SDL_app", None):
+                if self.owns(hwnd) and self.IsWindowVisible(hwnd):
+                    break
+            self.hwnd = hwnd
+        return bool(hwnd and self.IsIconic(hwnd))
+
+
+class _IdlePause:
+    def __init__(self, pid, run, ports, name):
+        self.window = _PhoneWindow(pid)
+        self.ready = run / PAUSE_READY
+        self.ports = ports
+        self.name = name
+        self.owned = False
+        self.minimized = False
+        self.retry_at = 0
+
+    def update(self):
+        minimized = self.window.minimized() and self.ready.is_file()
+        if (minimized == self.minimized and (minimized or not self.owned)
+                or time.monotonic() < self.retry_at):
+            return
+        try:
+            if minimized or self.owned:
+                with _qmp(self.ports, self.name) as command:
+                    state = command("query-status")["status"]
+                    if minimized and state == "running":
+                        self.owned = True  # Keep ownership if the stop reply is lost.
+                        command("stop")
+                        print("Paused iOS while its window is minimized", flush=True)
+                    elif not minimized and state == "paused":
+                        command("cont")
+                        print("Resumed iOS", flush=True)
+            if not minimized:
+                self.owned = False
+            self.minimized = minimized
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"Could not {'pause' if minimized else 'resume'} iOS: {exc}", flush=True)
+            self.retry_at = time.monotonic() + 2
 
 
 def terminate(process):
@@ -237,7 +308,8 @@ def _start_worker(run):
                 while True:
                     _check_workers(run, children)
                     try:
-                        _qmp(ports, name)
+                        with _qmp(ports, name):
+                            pass
                         break
                     except OSError:
                         if time.monotonic() >= deadline:
@@ -258,15 +330,21 @@ def _start_worker(run):
                     "initial_usb": usb_label(device) if "usbip" in ports else None,
                     "pids": {key: child.pid for key, child in children.items()},
                 })
+                pause = (_IdlePause(children["qemu"].pid, run, ports, name)
+                         if mode == "normal" and not (opts.headless or opts.no_gfx)
+                         and env.get("WARWIN_PAUSE_ON_MINIMIZE", "1") != "0" else None)
                 while children["qemu"].poll() is None and not (run / "stop").exists():
                     _check_workers(run, children)
+                    if pause is not None:
+                        pause.update()
                     time.sleep(0.2)
             finally:
                 try:
                     qemu = children.get("qemu")
                     if qemu is not None and qemu.poll() is None:
                         try:
-                            _qmp(ports, name, quit_vm=True)
+                            with _qmp(ports, name) as command:
+                                command("quit")
                             qemu.wait(8)
                         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
                             print(f"QMP quit failed ({exc}); terminating owned QEMU", flush=True)
