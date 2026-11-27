@@ -23,9 +23,10 @@ use layout::{Layout, Paths};
 use phone::{Action, Phone, Translator};
 use term::{Console, Key};
 use ui::{ACCENT, BOLD, Choice, DIM, GREEN, Mark, RED, RESET, Steps, TEXT, YELLOW};
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, SYSTEMTIME};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, SYSTEMTIME};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
 
 const USAGE: &str = "Warwin.exe [--here]\n\n\
     Opens Warwin in the Rio terminal (C:\\Program Files\\Rio\\rio.exe, or $WARWIN_RIO), or in this\n\
@@ -86,12 +87,36 @@ fn stamp() -> String {
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
+const INSTANCE: &str = "Local\\Warwin.App\0";
+
 /// One Warwin window at a time: two would drive the same phones.
 fn single_instance() -> bool {
-    let name: Vec<u16> = "Local\\Warwin.App\0".encode_utf16().collect();
+    let name: Vec<u16> = INSTANCE.encode_utf16().collect();
     let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     // The handle stays open for the life of the process.
     !handle.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
+}
+
+/// When Warwin is already open, brings its window to the front instead of opening another.
+fn raise_existing() -> bool {
+    let name: Vec<u16> = INSTANCE.encode_utf16().collect();
+    let mutex = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
+    if mutex.is_null() {
+        return false;
+    }
+    unsafe { CloseHandle(mutex) };
+    let title: Vec<u16> = "Warwin\0".encode_utf16().collect();
+    let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    if window.is_null() {
+        return false;
+    }
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+    true
 }
 
 fn main() -> ExitCode {
@@ -103,7 +128,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let here = args.iter().any(|a| a == "--here");
-    if !here && !in_rio() && relaunch_in_rio(&args) {
+    if !here && !in_rio() && (raise_existing() || relaunch_in_rio(&args)) {
         return ExitCode::SUCCESS;
     }
     std::panic::set_hook(Box::new(|info| {
