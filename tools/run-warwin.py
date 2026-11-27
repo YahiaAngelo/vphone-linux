@@ -134,7 +134,13 @@ def display_scale(vm):
 def qemu_env(options, base):
     """QEMU's environment: `base` plus the launcher defaults (an existing value wins)."""
     env = dict(base, REIMS_VGPU_WINDOW="0" if options.headless or options.no_gfx else "1")
-    env.setdefault("REIMS_VGPU_WINDOW_TITLE", f"Warwin – {options.vm.name}")
+    # The window is just "Warwin Windows iOS Emulator" with Warwin's icon (title bar and taskbar);
+    # the controls are listed in the README, not the title.
+    env.setdefault("REIMS_VGPU_WINDOW_TITLE", "Warwin Windows iOS Emulator")
+    env.setdefault("REIMS_VGPU_SIM_TITLE_HINT", "0")
+    icon = Path(__file__).resolve().parent.parent / "app/assets/warwin.png"
+    if icon.is_file():
+        env.setdefault("REIMS_VGPU_WINDOW_ICON", str(icon))
     # Match vresearch101's builtin input topology without enabling the other
     # QEMU defaults. The guest sees port 2 as the internal touchscreen hub.
     env.setdefault("VPHONE_XHCI_NONREMOVABLE", "0x1fe")

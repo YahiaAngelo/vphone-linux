@@ -106,8 +106,10 @@ this through the MCP server, see [MCP](MCP.md).
 
 The VM window (`REIMS_VGPU_WINDOW=1`) takes the mouse and keyboard like Xcode's Simulator. It
 is on by default on Windows. Set `REIMS_VGPU_SIM_CONTROLS=0` for the plain pointer path (a
-left drag is the touchscreen's finger, the wheel does nothing); `1` turns it on on Linux. The
-title bar lists the shortcuts.
+left drag is the touchscreen's finger, the wheel does nothing); `1` turns it on on Linux. Warwin's
+launcher (`tools/run-warwin.py`) titles the window "Warwin Windows iOS Emulator" and gives it
+Warwin's icon (`REIMS_VGPU_WINDOW_ICON`, a PNG, also the taskbar's); without
+`REIMS_VGPU_SIM_TITLE_HINT=0`, which it sets, the title bar lists the shortcuts below.
 
 | Input | Guest |
 | --- | --- |
