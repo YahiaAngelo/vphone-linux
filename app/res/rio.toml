@@ -1,0 +1,35 @@
+# Rio settings for the Warwin window only (Warwin.exe starts Rio with RIO_CONFIG_HOME pointing at
+# the folder it writes this file to; your own %LOCALAPPDATA%\rio\config.toml is not touched).
+confirm-before-quit = false
+hide-mouse-cursor-when-typing = true
+
+[window]
+width = 980
+height = 640
+
+[navigation]
+mode = "Plain"
+hide-if-single = true
+
+[renderer]
+# Draw nothing while the window is hidden behind others.
+disable-occluded-render = true
+
+[cursor]
+shape = "beam"
+blinking = false
+
+[colors]
+background = '#0B1020'
+foreground = '#DCE2F0'
+cursor = '#7FAEFF'
+black = '#1B2236'
+blue = '#7FAEFF'
+cyan = '#7FD7FF'
+green = '#78DC96'
+magenta = '#C3A6FF'
+red = '#FF7373'
+white = '#DCE2F0'
+yellow = '#FACC5A'
+selection-background = '#2A3A66'
+selection-foreground = '#FFFFFF'

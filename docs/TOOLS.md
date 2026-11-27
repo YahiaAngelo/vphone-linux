@@ -142,6 +142,21 @@ Warwin's Windows workspace is `D:\warwin\dev`. Build QEMU and the graphics libra
 The default outputs are `D:\warwin\dev\build\qemu-pvg` and `D:\warwin\dev\build\reims-vgpu`.
 Phone bundles belong in `D:\warwin\Warwin\phones`, separate from the source and build outputs.
 
+The user folder `D:\warwin\Warwin` (`Warwin.exe` and its `runtime\`) is assembled from these
+builds by `tools/package-app.py`. It builds the launcher in `app/` (Rust, into
+`D:\warwin\dev\build\app`), strips QEMU with `llvm-strip` and copies exactly the CLANG64 DLLs it
+loads (the closure of its PE import tables), the embedded Python, and the setup and tools scripts
+`setup/warwin.py` reaches. Running it again copies only what changed; it never touches `phones\`,
+`cache\`, `screenshots\` or `logs\`. Stop the phone first: a running QEMU locks its files.
+
+```powershell
+& ../toolchain/python-3.14.10/python.exe -B tools/package-app.py
+```
+
+`app/assets/warwin.ico` is rendered from `assets/warwin-icon.svg` by
+`cargo run --manifest-path app/make-icon/Cargo.toml -- assets/warwin-icon.svg app/assets/warwin.ico`;
+rerun it after changing the SVG.
+
 - `python setup/lib/make-bundle.py VM-DIR iPhone17,3 3 --rom-dir ROM-DIR` creates a blank
   VM with a 64 GiB sparse disk and copies the OpenAVB and OpenSEP ROMs. It does not restore iOS.
 - With the staged CLANG64 runtime DLL directory on `PATH`, run

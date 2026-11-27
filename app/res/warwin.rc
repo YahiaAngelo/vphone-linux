@@ -1,0 +1,29 @@
+#pragma code_page(65001)
+
+1 ICON "WARWIN_ICON"
+1 24 "WARWIN_MANIFEST"
+
+1 VERSIONINFO
+FILEVERSION WARWIN_VERSION_COMMAS
+PRODUCTVERSION WARWIN_VERSION_COMMAS
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Warwin"
+      VALUE "FileDescription", "Warwin - virtual iPhone"
+      VALUE "FileVersion", "WARWIN_VERSION_STRING"
+      VALUE "InternalName", "Warwin"
+      VALUE "OriginalFilename", "Warwin.exe"
+      VALUE "ProductName", "Warwin"
+      VALUE "ProductVersion", "WARWIN_VERSION_STRING"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

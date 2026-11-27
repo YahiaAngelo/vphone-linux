@@ -1,0 +1,11 @@
+[package]
+name = "make-icon"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Rasterizes assets/warwin-icon.svg into app/assets/warwin.ico (run once; the .ico is committed)"
+
+[dependencies]
+resvg = { version = "0.50", default-features = false }
+
+[workspace]

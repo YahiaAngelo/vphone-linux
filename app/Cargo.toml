@@ -1,0 +1,32 @@
+[package]
+name = "warwin"
+version = "0.6.0"
+edition = "2024"
+publish = false
+description = "Warwin.exe: the launcher that starts a virtual iPhone from a terminal window (Rio)"
+build = "build.rs"
+
+[[bin]]
+name = "Warwin"
+path = "src/main.rs"
+
+[dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# app/make-icon is its own one-off tool, not part of this build.
+[workspace]

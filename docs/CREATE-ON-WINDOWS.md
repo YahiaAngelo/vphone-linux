@@ -120,8 +120,18 @@ later boots should stop copying it. Existing reports are preserved.
 
 ## Start, stop, and inspect
 
-To start a phone from the app, open `D:\warwin\Warwin\Warwin.exe`. It opens Rio, shows the
-startup steps, and starts the phone. From the developer checkout:
+To start a phone from the app, open `D:\warwin\Warwin\Warwin.exe`. It opens in the Rio terminal
+(`C:\Program Files\Rio\rio.exe`, or `$env:WARWIN_RIO`; this console with `--here` or without Rio),
+checks the runtime, QEMU and GPU, and asks which phone and display to use (arrow keys or a number;
+it takes the current choice after a few seconds). It then starts the phone, showing each step,
+and keeps a status line: the guest's frames per second, QEMU's CPU share and memory, and uptime.
+Keys: `s` saves a screenshot to `D:\warwin\Warwin\screenshots`, `r` restarts the phone, `d` leaves
+it running and closes the window, `q` (or Ctrl+C) shuts it down and closes. Closing the window
+also leaves the phone running; open Warwin again to reconnect. Each session's log goes to
+`D:\warwin\Warwin\logs`. Rio cannot be made Windows' default terminal: that setting needs a
+terminal that registers the console handoff COM server, which Rio does not.
+
+From the developer checkout:
 
 ```powershell
 python setup/warwin.py --list
