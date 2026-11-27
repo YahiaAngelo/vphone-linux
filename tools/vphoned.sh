@@ -11,7 +11,7 @@
 # A VM booted with VSOCK=uds has a Unix socket $VSOCK_DIR/$CID.sock instead of host AF_VSOCK
 # (hybrid vsock: "CONNECT 1339" first; its "OK" line goes with the HTTP headers).
 # VSOCK_UDS=PATH or tcp:HOST:PORT (a virtio-vsock-uds-pci host side, e.g. from
-# run-vphone-windows.py --vsock-uds) goes through tools/vsock-uds-connect.py instead of socat,
+# tools/run-warwin.py --vsock-uds) goes through tools/vsock-uds-connect.py instead of socat,
 # which also works on Windows (MSYS2 bash; PYTHON picks the interpreter).
 set -euo pipefail
 cid=${CID:-3}

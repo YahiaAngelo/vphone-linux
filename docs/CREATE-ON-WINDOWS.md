@@ -1,6 +1,6 @@
-# Create the VM on Windows
+# Create a Warwin phone on Windows
 
-`setup/create-vm-windows.py` creates a bundle and takes it through first boot on a native
+`setup/create-phone.py` creates a Warwin phone bundle and takes it through first boot on a native
 Windows x64 host. It follows the [Linux flow](CREATE-ON-LINUX.md), but QEMU and the restore client
 use loopback USB/IP and usbmuxd emulation. No administrator access, WSL, host USB driver, or
 APFS mount is needed. Normal boot uses QEMU's userspace vsock device, not the restore USB stack.
@@ -8,7 +8,7 @@ APFS mount is needed. Normal boot uses QEMU's userspace vsock device, not the re
 ## Before you start
 
 This assumes the native builds described in [Windows host bring-up](TOOLS.md#windows-host-bring-up)
-are staged. From the `vphone-linux` checkout, the default paths are:
+are staged. From the Warwin checkout at `D:\warwin\dev\warwin`, the default paths are:
 
 - QEMU: `../build/qemu-pvg/qemu-system-aarch64.exe`; Swift CLI:
   `../build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe` through
@@ -31,8 +31,8 @@ The bundle's 64 GiB `Disk.img` is sparse. Keep at least 25 GiB free on the VM vo
 In PowerShell, from the checkout:
 
 ```powershell
-python setup/create-vm-windows.py --name myphone --dry-run
-python setup/create-vm-windows.py --name myphone
+python setup/create-phone.py --name myphone --dry-run
+python setup/create-phone.py --name myphone
 ```
 
 This defaults to **iPhone17,3 / iOS 26.6.2 (23G90)** with **cloudOS 26.4 (23E5207q)**, scale 1x,
@@ -50,23 +50,24 @@ cache sizing on hosts with less memory; set any switch before launching to overr
 measured effect of each is in [PERFORMANCE.md](PERFORMANCE.md#windows-host-2026-11-27).
 
 The display scale decides smoothness most: at 3x every frame moves a 28.9 MB surface across PCIe.
-`python setup/start-vm-windows.py myphone --scale 1 --align32` (448x932, about 51 frames/s scrolling
+`python setup/warwin.py myphone --scale 1 --align32` (448x932, about 51 frames/s scrolling
 Settings on a Ryzen 7 5800X with an RTX 3060) or `--scale 2` (860x1864, about 41) changes a running
-or stopped VM; it restarts the guest once. `start-vm-windows.py` also raises FrontBoard's launch
+or stopped VM; it restarts the guest once. `warwin.py` also raises FrontBoard's launch
 watchdog to 10x once (cold launches under emulation can pass its 15 s limit), restarting
 SpringBoard that one time.
 
 To profile a run, set `$env:REIMS_VGPU_STATS = '1'` before starting it. Its `qemu.log` reports
 guest frame rate, window frame rate, maximum frame gaps, and window GPU time separately;
-`tools/vphone-bench.py` measures a fixed Settings and Home Screen workload from them.
+`tools/warwin-bench.py` measures a fixed Settings and Home Screen workload from them.
 
-`--name` selects a bundle in `../vms`; use `--library` to change the library or `--vm-dir` for
-an exact path. `--cache` defaults to `../cache`. Keep paths short: Winsock limits the complete
-vsock socket path to 107 bytes. If you already have both IPSWs, give their paths and avoid a
-second download:
+`--name` selects a bundle in `D:\warwin\Warwin\phones`. Use `--library` or `WARWIN_PHONES` to change
+the library, or `--vm-dir` for an exact path. If the app's `phones` folder is missing, the
+developer checkout defaults to `D:\warwin\dev\vms`. `--cache` defaults to `D:\warwin\dev\cache`.
+Keep paths short: Winsock limits the complete vsock socket path to 107 bytes. If you already have
+both IPSWs, give their paths and avoid a second download:
 
 ```powershell
-python setup/create-vm-windows.py --name myphone --through patch `
+python setup/create-phone.py --name myphone --through patch `
   --iphone ../firmware/iPhone17,3_26.6.2_23G90_Restore.ipsw `
   --cloudos ../firmware/cloudOS-26.4-23E5207q.ipsw
 ```
@@ -119,10 +120,13 @@ later boots should stop copying it. Existing reports are preserved.
 
 ## Start, stop, and inspect
 
+To start a phone from the app, open `D:\warwin\Warwin\Warwin.exe`. It opens Rio, shows the
+startup steps, and starts the phone. From the developer checkout:
+
 ```powershell
-python setup/start-vm-windows.py --list
-python setup/start-vm-windows.py myphone
-python setup/start-vm-windows.py --stop myphone
+python setup/warwin.py --list
+python setup/warwin.py myphone
+python setup/warwin.py myphone --stop
 ```
 
 Pass a name or bundle path, or omit it to select a completed VM. `--no-window` runs headless,
@@ -132,12 +136,15 @@ VM or recovery VM must be stopped, use `python tools/windows_vm.py stop RUN` wit
 run directory. These scripts do not stop other VMs or manage VMs launched in external run
 directories.
 
+To boot with another QEMU build, set `$env:WARWIN_QEMU` to the executable's absolute path
+before starting the phone.
+
 Look under `VM/.windows-runs/` for each launch's `qemu.log` and `supervisor.log`. A restore has
 a `restore-*/restore.log` and a ramdisk run has `boot-ramdisk.log`. Only an active run has
 `state.json`; the normal socket path is `RUN/v.sock`:
 
 ```powershell
-$env:VSOCK_UDS = 'D:/path/to/myphone/.windows-runs/normal-1/v.sock'
+$env:VSOCK_UDS = 'D:/warwin/Warwin/phones/myphone/.windows-runs/normal-1/v.sock'
 python tools/vphoned_client.py health
 python tools/install-ipa.py app.ipa --vsock $env:VSOCK_UDS
 ```
@@ -155,8 +162,8 @@ so the guest keeps one interface across launches; `networkConfig.mode = "off"` l
 out. DFU, restore and SSH-ramdisk boots have no NIC.
 
 The virtio NIC is marked built-in, and iOS creates network services on its own only for
-non-built-in adapters. So after vphoned is up, `create-vm-windows.py` (booted step) and
-`start-vm-windows.py` check `device.network`; if no `en*` interface has an IPv4 address they run
+non-built-in adapters. So after vphoned is up, `create-phone.py` (booted step) and
+`warwin.py` check `device.network`; if no `en*` interface has an IPv4 address they run
 the guest's `/usr/sbin/addNetworkInterface` once (through vphoned `script.eval`), which saves a
 DHCP service, and wait for the address. Later boots find the address and skip this.
 
@@ -165,12 +172,12 @@ DHCP service, and wait for the address. Later boots find the address and skip th
 To build and run a UIKit IPA on Windows without Xcode or an Apple ID, see
 [Developing Objective-C iOS apps on Windows](APP-DEVELOPMENT-WINDOWS.md).
 
-`tools/vphone-sim.py` mirrors `xcrun simctl` over vphoned. It finds the one running VM under
-`D:/vphone-windows/vms` (`--vm NAME|PATH|RUN` or `$VPHONE_VM` picks another; `--vsock`/`$VSOCK_UDS`
-names a socket directly), and `--json` prints raw results:
+`tools/warwin-sim.py` mirrors `xcrun simctl` over vphoned. It finds the only running phone in
+`D:\warwin\Warwin\phones` unless `--vm NAME|PATH|RUN` or `$env:WARWIN_VM` selects one. Use
+`--vsock` or `$env:VSOCK_UDS` to name a socket directly, and `--json` to print raw results:
 
 ```powershell
-$sim = 'tools/vphone-sim.py'
+$sim = 'tools/warwin-sim.py'
 python $sim list                                   # VMs, Booted/Shutdown, iOS version and build
 python $sim status                                 # vphoned health, capabilities, foreground app
 python $sim install app.ipa                        # tools/install-ipa.py: upload, sign in the guest
@@ -187,7 +194,7 @@ python $sim ui tap 200 400                         # screen points
 python $sim ui swipe 200 700 200 200 --seconds 0.4
 python $sim ui type "hello"                        # into the focused field
 python $sim ui button home                         # power, lock, volume-up, volume-down, mute, wake
-python $sim logs VPhoneMarker --seconds 20         # --follow keeps capturing; --subsystem, --level
+python $sim logs VPhoneObjC --seconds 20           # --follow keeps capturing; --subsystem, --level
 python $sim forward add 8080:80                    # host 127.0.0.1:8080 -> guest port 80
 python $sim forward list; python $sim forward remove 8080
 ```

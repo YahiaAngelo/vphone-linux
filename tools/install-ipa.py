@@ -4,7 +4,7 @@
     tools/install-ipa.py APP.ipa [--launch BUNDLE_ID] [--cid CID] [--vsock TARGET]
 
 The archive is uploaded with `PUT /v1/files/content` to the guest's cache directory, then
-`apps.install` signs it inside the guest (vphone's signer), registers it and deletes the upload.
+`apps.install` signs it inside the guest, registers it and deletes the upload.
 No Apple ID or host-side signing is needed, so an unsigned `xtool dev build --ipa` works.
 CID defaults to $CID or 3 (run-vphone.sh's default). The guest is reached over AF_VSOCK, or
 through QEMU's virtio-vsock-uds-pci when --vsock (default $VSOCK_UDS) names its host side, a

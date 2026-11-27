@@ -1,6 +1,6 @@
 <div align="center">
 
-# vphone for Windows
+# Warwin
 
 **A virtual iPhone that runs on a Windows PC. No Mac, no WSL, no admin rights.**
 
@@ -15,7 +15,7 @@
 
 ## What is this?
 
-This project runs a real copy of iOS in a window on your Windows PC. It is the actual iPhone
+Warwin runs a real copy of iOS in a window on your Windows PC. It is the actual iPhone
 operating system, the same software Apple ships to phones, running inside a virtual machine.
 
 It is built on [vphone-linux](https://github.com/YahiaAngelo/vphone-linux), which does the same on
@@ -55,28 +55,27 @@ Simulator. On a recent PC it is smooth enough to use and test apps.
 
 ## Getting started
 
-Get the code (the emulator and graphics parts come in as submodules):
+Warwin is not published yet.
 
-```powershell
-git clone https://github.com/jprocks101/vphone-windows.git
-cd vphone-windows
-git submodule update --init
-```
+To start a phone, open `D:\warwin\Warwin\Warwin.exe`. It opens in the Rio terminal, shows each
+step as it runs, and starts the phone in its own window. Your phones are stored in
+`D:\warwin\Warwin\phones`.
 
-All other commands run in PowerShell from this folder.
+For developers, `D:\warwin\dev` holds the tools and builds. Run the commands below in PowerShell
+from the source checkout, `D:\warwin\dev\warwin`.
 
 **Create a virtual iPhone** (downloads iOS from Apple, sets everything up, and boots it once):
 
 ```powershell
-python setup/create-vm-windows.py --name myphone
+python setup/create-phone.py --name myphone
 ```
 
-**Start it, stop it, list your phones:**
+**Start, stop, or list phones from the developer checkout:**
 
 ```powershell
-python setup/start-vm-windows.py myphone
-python setup/start-vm-windows.py myphone --stop
-python setup/start-vm-windows.py --list
+python setup/warwin.py myphone
+python setup/warwin.py myphone --stop
+python setup/warwin.py --list
 ```
 
 Starting takes about two minutes and leaves the phone unlocked on the Home Screen.
@@ -84,9 +83,9 @@ Starting takes about two minutes and leaves the phone unlocked on the Home Scree
 **Choose sharpness vs. smoothness:**
 
 ```powershell
-python setup/start-vm-windows.py myphone --scale 1 --align32   # smoothest (recommended)
-python setup/start-vm-windows.py myphone --scale 2             # sharper text, a bit slower
-python setup/start-vm-windows.py myphone --scale 3             # like a real iPhone, slowest
+python setup/warwin.py myphone --scale 1 --align32   # smoothest (recommended)
+python setup/warwin.py myphone --scale 2             # sharper text, a bit slower
+python setup/warwin.py myphone --scale 3             # like a real iPhone, slowest
 ```
 
 Step-by-step details: [docs/CREATE-ON-WINDOWS.md](docs/CREATE-ON-WINDOWS.md).
@@ -117,15 +116,15 @@ More controls and their current limits are in
   virtual iPhone, opens it and shows its logs. A sample app is in `examples/windows-swiftui-app/`.
   It needs the iPhone SDK, which `tools/ios-sdk-from-xip.py` takes from your own Xcode download.
 - **Objective-C apps without an Apple account:** see `examples/windows-objc-app/`.
-- **Simulator-style commands:** `tools/vphone-sim.py` installs and opens apps, takes screenshots,
+- **Simulator-style commands:** `tools/warwin-sim.py` installs and opens apps, takes screenshots,
   taps, types, reads the screen's buttons and labels, and shows logs, similar to Xcode's `simctl`.
-- **Debugging:** attach a debugger to your app with `tools/vphone-debug.py`.
+- **Debugging:** attach a debugger to your app with `tools/warwin-debug.py`.
 
 The full guide is [docs/APP-DEVELOPMENT-WINDOWS.md](docs/APP-DEVELOPMENT-WINDOWS.md).
 
 ## Using it with AI coding assistants
 
-`tools/vphone-mcp.py` lets AI assistants such as Claude Code or Codex drive the virtual iPhone:
+`tools/warwin-mcp.py` lets AI assistants such as Claude Code or Codex drive the virtual iPhone:
 see the screen, tap, type, install and open apps, and read logs. Setup takes one command; see
 [docs/MCP.md](docs/MCP.md).
 
@@ -166,7 +165,7 @@ flowchart LR
         Q["QEMU<br/>pretends to be iPhone hardware"]
         G["Graphics translator<br/>(reims-vgpu + metal2vulkan)"]
         GPU["Your graphics card"]
-        T["Tools and scripts<br/>(setup, vphone-sim, MCP)"]
+        T["Tools and scripts<br/>(setup, warwin-sim, MCP)"]
     end
     subgraph Phone["Virtual iPhone"]
         iOS["iOS 26"]
@@ -192,7 +191,7 @@ flowchart LR
 
 ### Making a virtual iPhone
 
-`setup/create-vm-windows.py` goes through these steps, and can pick up where it left off if it
+`setup/create-phone.py` goes through these steps, and can pick up where it left off if it
 is interrupted:
 
 1. **Check the PC** for the tools, disk space and the small startup programs (boot ROMs) the
@@ -263,10 +262,10 @@ documented too, in [docs/PERFORMANCE.md](docs/PERFORMANCE.md#windows-host-2026-1
 
 ### Making it work like a simulator
 
-- **`tools/vphone-sim.py`** gives Xcode-Simulator-style commands: install, open and close apps,
+- **`tools/warwin-sim.py`** gives Xcode-Simulator-style commands: install, open and close apps,
   screenshots, taps, swipes, typing, reading the on-screen buttons and labels, logs, crash
   reports and file transfer.
-- **`tools/vphone-mcp.py`** offers the same abilities to AI coding assistants through the Model
+- **`tools/warwin-mcp.py`** offers the same abilities to AI coding assistants through the Model
   Context Protocol (MCP), the standard way those assistants connect to tools.
 - **`tools/swift-ios-build.py`** builds a SwiftUI app with Apple's iPhone SDK (taken from your
   Xcode download), packages and signs it, installs it and opens it.
@@ -278,7 +277,7 @@ documented too, in [docs/PERFORMANCE.md](docs/PERFORMANCE.md#windows-host-2026-1
 
 | Folder | What's there |
 |---|---|
-| `setup/` | Create, start and stop a virtual iPhone (`*-windows.py` for Windows) |
+| `setup/` | Create a phone with `create-phone.py`; start or stop it with `warwin.py` |
 | `tools/` | The launcher, simulator commands, MCP server, app building, benchmarks and helpers |
 | `docs/` | Detailed guides; start with `CREATE-ON-WINDOWS.md` and `APP-DEVELOPMENT-WINDOWS.md` |
 | `examples/` | Sample apps (SwiftUI and Objective-C) |

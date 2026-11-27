@@ -37,7 +37,7 @@ Common arguments:
 |---|---|---|
 | `install-ipa.py` | `tools/install-ipa.py APP.ipa [--launch BUNDLE_ID] [--cid CID] [--vsock TARGET]` | Uploads an .ipa to the guest over vsock, installs it with `apps.install` (vphoned signs it in the guest) and optionally launches it. Works with an unsigned `xtool dev build --ipa`. `--vsock` (default `$VSOCK_UDS`) is a `virtio-vsock-uds-pci` host side, a Unix socket or `tcp:HOST:PORT`, as on Windows; on Linux the `uds` socket `$VSOCK_DIR/$CID.sock` is used when it exists. |
 | `app-logs.py` | `tools/app-logs.py PROCESS [--subsystem S] [--seconds N] [--cid CID] [--json]` | Prints an app's log lines from the running guest (vphoned `logs.syslog`), one per line; `--subsystem` keeps only the app's own `os.Logger` lines. See [APP-DEVELOPMENT.md](APP-DEVELOPMENT.md). |
-| `vphone-sim.py` | `tools/vphone-sim.py [--vm NAME\|PATH] [--vsock TARGET] COMMAND ...` | `xcrun simctl`-style control of the running guest through vphoned: `list`, `status`, `install`, `launch`, `terminate`, `uninstall`, `listapps`, `io screenshot`, `openurl`, `location`, `pbcopy`/`pbpaste`, `ui tap/swipe/type/button`, `logs`, and QEMU user-mode `forward` rules on Windows. `push` is refused (no remote-notification support). See [CREATE-ON-WINDOWS.md](CREATE-ON-WINDOWS.md#drive-the-vm-like-the-simulator). |
+| `warwin-sim.py` | `tools/warwin-sim.py [--vm NAME\|PATH] [--vsock TARGET] COMMAND ...` | `xcrun simctl`-style control of the running guest through vphoned: `list`, `status`, `install`, `launch`, `terminate`, `uninstall`, `listapps`, `io screenshot`, `openurl`, `location`, `pbcopy`/`pbpaste`, `ui tap/swipe/type/button`, `logs`, and QEMU user-mode `forward` rules on Windows. `push` is refused (no remote-notification support). See [CREATE-ON-WINDOWS.md](CREATE-ON-WINDOWS.md#drive-the-vm-like-the-simulator). |
 | `vphoned.sh` | `tools/vphoned.sh [-c CID] METHOD PATH [JSON]` | One HTTP request to vphoned, e.g. `GET /v1/health`, or `POST /v1/rpc '{"method":"screen.unlock","params":{},"id":1}'`. Uses AF_VSOCK with a 4 MiB socket buffer, or the `uds` socket when `$VSOCK_DIR/$CID.sock` exists. With `VSOCK_UDS=PATH` or `tcp:HOST:PORT` it goes through `vsock-uds-connect.py` instead of socat (also on Windows, MSYS2 bash). Keeps its write side open, as vphoned requires. `VPHONED_TIMEOUT` (default 300 s). |
 | `vsock-uds-connect.py` | `tools/vsock-uds-connect.py TARGET [--port 1339] [--timeout S] [--half-close]` | Connects to a guest vsock port through `virtio-vsock-uds-pci` (TARGET: its Unix socket or `tcp:HOST:PORT`) with `CONNECT <port>` / `OK <n>` and relays stdin/stdout. Exit 2 when the guest refuses. Works with Windows' Python, which has no `socket.AF_UNIX` (Winsock AF_UNIX via ctypes). `install-ipa.py` imports its `connect()`. |
 | `vphoned-update.sh` | `tools/vphoned-update.sh [-c CID] BINARY` | Replaces the guest's vphoned through its self-update: uploads to `/var/root/Library/Caches/vphoned.next`, then `agent.apply_update` with the SHA-256. The binary must be signed the way vphone-cli's `StageBundle.sh` signs it. Changes the VM's disk. |
@@ -92,7 +92,7 @@ the closed hinge but stays on the inner display.
 | `scroll-measure.sh` | `tools/scroll-measure.sh RUN CID` | On a running VM (booted with `REIMS_VGPU_STATS=1` and `-name vphone,debug-threads=on`): opens Settings, warms it, scrolls for about 15 s, and prints frames/s per second, the average, the worst gap and the vCPU load. |
 | `swipe-film.py` | `tools/swipe-film.py SOCK OUTDIR X0 Y0 X1 Y1 [SECONDS]` | Swipes and takes a PPM screendump every ~35-50 ms. Saves downscaled PNG frames and prints how much each differs from the previous and the last. Pair it with `VPHONE_TOUCH_TRACE=1`. |
 | `perf-apps.sh` | `tools/perf-apps.sh RUN CID [boot-test args]` | Boots, records `perf` on QEMU for 40 s while opening four apps (Home after each), shuts down, and prints the DSO and symbol breakdown of vCPU threads. Output in `$PERF_OUT` (default `$TMPDIR/perf-apps`). |
-| `vgpu-trace-analyze.py` | `tools/vgpu-trace-analyze.py TRACE [--bench BENCH.json] [--from S --to S] [--gap-ms 100] [--json OUT]` | Reads a `REIMS_VGPU_TRACE` file: frame cadence in 60 Hz vsyncs, latency of each hop (doorbell, FIFO wake, barrier waits, commit, submission, queue wait, completion, handler, guest reaction), host-busy vs host-idle time per second and per frame, every long present gap with the host work outstanding in it, time by kind. `--bench` analyzes each `vphone-bench.py` window (aligned by wall clock and per-second frame counts). Stdlib only; `--selftest` checks it. |
+| `vgpu-trace-analyze.py` | `tools/vgpu-trace-analyze.py TRACE [--bench BENCH.json] [--from S --to S] [--gap-ms 100] [--json OUT]` | Reads a `REIMS_VGPU_TRACE` file: frame cadence in 60 Hz vsyncs, latency of each hop (doorbell, FIFO wake, barrier waits, commit, submission, queue wait, completion, handler, guest reaction), host-busy vs host-idle time per second and per frame, every long present gap with the host work outstanding in it, time by kind. `--bench` analyzes each `warwin-bench.py` window (aligned by wall clock and per-second frame counts). Stdlib only; `--selftest` checks it. |
 
 ## Profiling helpers
 
@@ -132,10 +132,20 @@ LLB then enters recovery mode and presents the USB device.
 
 For the resumable native creator and first-boot workflow, see [Create the VM on Windows](CREATE-ON-WINDOWS.md).
 
+Warwin's Windows workspace is `D:\warwin\dev`. Build QEMU and the graphics libraries from
+`D:\warwin\dev\warwin` with the staged MSYS2 CLANG64 and Rust toolchain:
+
+```powershell
+& ../toolchain/python-3.14.10/python.exe -B tools/build-windows.py all -j 4
+```
+
+The default outputs are `D:\warwin\dev\build\qemu-pvg` and `D:\warwin\dev\build\reims-vgpu`.
+Phone bundles belong in `D:\warwin\Warwin\phones`, separate from the source and build outputs.
+
 - `python setup/lib/make-bundle.py VM-DIR iPhone17,3 3 --rom-dir ROM-DIR` creates a blank
   VM with a 64 GiB sparse disk and copies the OpenAVB and OpenSEP ROMs. It does not restore iOS.
 - With the staged CLANG64 runtime DLL directory on `PATH`, run
-  `python tools/run-vphone-windows.py VM-DIR --qemu QEMU-EXE --qmp-port 62271 --vusb-port 62272`.
+  `python tools/run-warwin.py VM-DIR --qemu QEMU-EXE --qmp-port 62271 --vusb-port 62272`.
   QEMU runs in the foreground and opens a Win32 Vulkan window; `--headless` keeps the GPU
   attached without a window, and `--no-gfx` omits the GPU as in the Linux stock restore
   workflow. QMP and VUSB bind only to loopback. Run
@@ -227,7 +237,8 @@ From the checkout in PowerShell, with the Windows QEMU, USB dependencies, restor
 firmware tooling staged as above:
 
 ```powershell
-$vm = "vms/myphone"
+$phones = 'D:/warwin/Warwin/phones'
+$vm = "$phones/myphone"
 $dfu = "runs/myphone-dfu"
 python tools/windows_vm.py start $vm $dfu --mode dfu
 python tools/windows_vm.py wait $dfu dfu
@@ -249,7 +260,7 @@ After building the SSH ramdisk from the **full** tree as above:
 
 ```powershell
 $ramdisk = "runs/myphone-ramdisk"
-python tools/restore-tree-mode.py vms myphone ssh
+python tools/restore-tree-mode.py $phones myphone ssh
 python tools/windows_vm.py start $vm $ramdisk --mode recovery
 python tools/restore-windows.py $ramdisk --boot-ramdisk
 python tools/ssh-ramdisk-windows-shell.py $ramdisk 'id; /sbin/mount'
@@ -257,9 +268,9 @@ python tools/ssh-ramdisk-windows-shell.py $ramdisk 'id; /sbin/mount'
 
 `restore-tree-mode.py` changes the ramdisk, trust cache, TXM, research restore kernel path, and
 manifest digests over the IM4Ps as sent. It saves the full-restore files once;
-`python tools/restore-tree-mode.py vms myphone full` restores them. `--vc 'PREFIX ...'` (or
+`python tools/restore-tree-mode.py $phones myphone full` restores them. `--vc 'PREFIX ...'` (or
 `VC`) supplies a quoted command prefix; the default calls the staged `vphone-cli.exe` through
-`toolchain/run-swift.py`. With `--boot-ramdisk`, the restore client uses `--no-restore`, and
+`../toolchain/run-swift.py`. With `--boot-ramdisk`, the restore client uses `--no-restore`, and
 the runner returns successfully only after RestoreOS appears and port 22 accepts a
 connection through usbmuxd. The shell uses Windows OpenSSH and the USB mux proxy as
 `root`/`alpine`. `VPHONE_SSH_ASKPASS` can select a different password helper.
@@ -283,14 +294,14 @@ launcher and QEMU build that support the userspace vsock device.
 ### Collect guest verification evidence
 
 Pass a running `windows_vm.py` run directory (with `state.json` and `launch.json`), or the
-bundle path when `start-vm-windows.py` manages its run under `.windows-runs`. From the checkout:
+bundle path when `setup/warwin.py` manages its run under `.windows-runs`. From the checkout:
 
 ```powershell
-$vm = "D:/vphone-windows/vms/myphone"
+$vm = "D:/warwin/Warwin/phones/myphone"
 python tools/windows-evidence.py $vm version
-python tools/windows-evidence.py $vm screenshot D:/vphone-windows/build/current-screen.png
-python tools/windows-evidence.py $vm all D:/vphone-windows/build/guest-evidence `
-  --ipa D:/vphone-windows/build/test-ipa/VPhoneMarker.ipa `
+python tools/windows-evidence.py $vm screenshot D:/warwin/dev/build/current-screen.png
+python tools/windows-evidence.py $vm all D:/warwin/dev/build/guest-evidence `
+  --ipa D:/warwin/dev/build/test-ipa/VPhoneMarker.ipa `
   --bundle-id com.vphone.windows.marker --marker VPHONE-WINDOWS-OK
 ```
 
@@ -324,7 +335,7 @@ run's `v.sock`. iOS may suspend background apps before debugserver can attach.
 
 ```powershell
 $env:VSOCK_UDS = 'D:/path/to/vm/.windows-runs/normal-1/v.sock'
-python tools/vphone-debug.py --bundle-id com.example.MyApp `
+python tools/warwin-debug.py --bundle-id com.example.MyApp `
   --lldb D:/path/to/llvm-mingw/bin/lldb.exe --executable D:/path/to/MyApp
 ```
 

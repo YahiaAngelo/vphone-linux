@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create and first-boot a vphone bundle with the staged native Windows tools."""
+"""Create and first-boot a Warwin phone bundle with the staged native Windows tools."""
 import argparse
 from contextlib import contextmanager
 import ctypes

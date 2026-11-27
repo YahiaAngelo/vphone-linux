@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Drive a running vphone guest like `xcrun simctl` (and idb) drive a Simulator, through vphoned.
+"""Drive a running Warwin phone like `xcrun simctl` (and idb) drive a Simulator, through vphoned.
 
     python tools/warwin-sim.py [--vm NAME|PATH] [--vsock TARGET] [--cid CID] [--json] COMMAND ...
 
-On Windows the running VM is found under the VM library (default D:/vphone-windows/vms, or
-$WARWIN_PHONES): the only one with an active run, or the one --vm (or $WARWIN_VM) names, as
+On Windows the phone library is D:/warwin/Warwin/phones (override with $WARWIN_PHONES). Select the
+only phone with an active run, or name one with --vm (or $WARWIN_VM), as
 a name, a bundle path or a run directory. Its vphoned socket is the run's v.sock. --vsock (default
 $VSOCK_UDS) names a socket directly. On Linux, the guest is reached by CID (default $CID or 3)
 over AF_VSOCK or $VSOCK_DIR/CID.sock, as tools/vphoned_client.py does.

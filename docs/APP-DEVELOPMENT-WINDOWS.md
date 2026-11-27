@@ -1,16 +1,16 @@
 # Developing Objective-C iOS apps on Windows without Xcode
 
-Build a UIKit app with native Windows LLVM and run it in a running vphone guest. This workflow
+Build a UIKit app with native Windows LLVM and run it in a Warwin guest. This workflow
 needs neither an Apple ID nor Apple headers: the linker uses `.tbd` stubs generated locally from
 your guest, and vphoned installs and signs the IPA in the guest. This is a VM development loop,
 not signing or distribution for physical devices.
 
 Use the staged Python and CLANG64 LLVM tools from [Create the VM on Windows](CREATE-ON-WINDOWS.md).
-Run the following in PowerShell from the `vphone-linux` checkout, with the VM already running:
+Run the following in PowerShell from `D:\warwin\dev\warwin`, with the phone already running:
 
 ```powershell
-$py = 'D:/vphone-windows/toolchain/python-3.14.10/python.exe'
-$sim = 'tools/vphone-sim.py'
+$py = 'D:/warwin/dev/toolchain/python-3.14.10/python.exe'
+$sim = 'tools/warwin-sim.py'
 $vm = 'final-1'
 & $py $sim --vm $vm status
 ```
@@ -21,7 +21,7 @@ $vm = 'final-1'
 & $py tools/ios-stubs/generate.py --vm $vm
 ```
 
-This creates `D:/vphone-windows/cache/ios-stubs/<build>/SDK`. The build's `manifest.json` records
+This creates `D:/warwin/dev/cache/ios-stubs/<build>/SDK`. The build's `manifest.json` records
 the iOS version, cache UUID and generated install names. Rerunning reuses the stubs for the
 same cache. For the example only, add `--framework UIKit --framework Foundation`; a later full
 run fills in the other frameworks. `--cache-dir` changes the cache root.
@@ -52,7 +52,7 @@ add APIs; the stubs know symbol names, **not** types, availability, or ownership
 ```
 
 This selects the SDK for the running guest's build, compiles `main.m` as `arm64-apple-ios17.0`,
-links with `ld64.lld`, and writes `D:/vphone-windows/build/windows-objc-app/VPhoneObjC.ipa`. Then
+links with `ld64.lld`, and writes `D:/warwin/dev/build/windows-objc-app/VPhoneObjC.ipa`. Then
 it installs or replaces the app, launches it, and follows the executable's unified log. Use
 Ctrl+C to stop following logs (the app stays open), or pass `--log-seconds 15` to exit after
 a bounded capture. Logs arrive in batches; there can be small gaps between captures, including
@@ -61,8 +61,8 @@ between the launch request and the first log window.
 To build and drive each step separately (substitute the build number printed by `status`):
 
 ```powershell
-$sdk = 'D:/vphone-windows/cache/ios-stubs/23G90/SDK'
-$out = 'D:/vphone-windows/build/windows-objc-app'
+$sdk = 'D:/warwin/dev/cache/ios-stubs/23G90/SDK'
+$out = 'D:/warwin/dev/build/windows-objc-app'
 $id = 'com.vphone.windows.objc'
 & $py examples/windows-objc-app/build.py --sdk $sdk
 & $py $sim --vm $vm install "$out/VPhoneObjC.ipa"
@@ -76,7 +76,7 @@ must accept `--sdk`, `--llvm-bin` and `--output-dir` and write `<CFBundleExecuta
 
 ## 3. Tap, inspect and uninstall
 
-In a second terminal, use the VM window or `vphone-sim.py` to tap **Tap me** and see **Taps: 1**.
+In a second terminal, use the VM window or `warwin-sim.py` to tap **Tap me** and see **Taps: 1**.
 `ui tap` takes screen **points** (430×932 on this guest), not screenshot pixels. The sample's
 views carry accessibility identifiers, so the agent-friendly way is to read the tree and tap
 by identifier or label:
@@ -135,16 +135,16 @@ in its log). The lock key is AL Terminal Lock, not the side button (Consumer Pow
 power`): SpringBoard takes a side-button press on the TCG guest as held and opens Siri's setup
 sheet (5 of 5 presses, USB or vphoned `input.hid`). iOS drops a Terminal Lock press shorter than
 about 0.1–0.2 s, so usb-kbd reports it held 300 ms. Rotation has no HID usage and stays with
-`vphone-sim.py` (`display.rotation`).
+`warwin-sim.py` (`display.rotation`).
 
 Verified on runs normal-26 and normal-27 (1x, 448x932) by messages posted to the window (evidence:
-`D:/vphone-windows/logs/controls/`, `results.json`): left click (opens a Settings row), left
+`D:/warwin/dev/logs/controls/`, `results.json`): left click (opens a Settings row), left
 drag and wheel (scroll Settings), WM_MOUSEHWHEEL (Home pages), Shift+wheel (Home page 1 to the
 Today view; the other direction did not page), right click (Home icon context menu), middle
 click, Ctrl+Shift+H, Ctrl+Shift+A (switcher), Ctrl+L (locks, 4 of 4), Ctrl+S. Ctrl+Up/Down
 reach SpringBoard (`RECEIVED volumeIncreasePress`), but it refuses the change: "SpringBoard can
 change the volume only if the current route has volume control" — the Windows launcher gives the
-guest no audio device; `vphone-sim.py ui button volume-up` sets the level through vphoned
+guest no audio device; `warwin-sim.py ui button volume-up` sets the level through vphoned
 instead. Not verified: Ctrl+wheel and Alt-drag pinch, Alt+Shift pan, and Ctrl+1/Ctrl+2 (at 1x on a
 1080-high screen both sizes are 448x932).
 
@@ -155,15 +155,15 @@ each SDL pump (SDL checks `GetKeyState`), so post it with each wheel event.
 
 ## Simulator commands
 
-`tools/vphone-sim.py` mirrors `xcrun simctl` (and idb's UI commands) for the running VM. Every
+`tools/warwin-sim.py` mirrors `xcrun simctl` (and idb's UI commands) for the running VM. Every
 command takes `--vm`, and `--json` for the raw result. What vphoned cannot do is left out
 rather than faked: there is no remote-notification (`push` refuses), privacy (TCC) or
 appearance (light/dark) method, and the guest has no `log` binary, so logs are collected from
 the moment of the call on.
 
-| simctl / idb | vphone-sim.py | Notes |
+| simctl / idb | warwin-sim.py | Notes |
 | --- | --- | --- |
-| `boot`, `shutdown` | `boot [--no-unlock] [--no-window]`, `shutdown [--dry-run]` | wrap `setup/start-vm-windows.py`; `boot` on a running VM only unlocks it |
+| `boot`, `shutdown` | `boot [--no-unlock] [--no-window]`, `shutdown [--dry-run]` | wrap `setup/warwin.py`; `boot` on a running VM only unlocks it |
 | `list`, `getenv`-like status | `list`, `status` | status: run, QEMU PID, iOS build, lock state, screen points, foreground app |
 | — | `unlock` | `screen.unlock`, then a swipe-up (see below) |
 | `install`, `uninstall`, `launch`, `terminate`, `listapps` | same names | `launch --wait-for-foreground` waits for RunningBoard's confirmation |
@@ -193,8 +193,8 @@ Text typed before a field has focus is lost: tap the field, wait for it, then `u
 
 `screen.unlock` lights the screen and presses Home until SpringBoard reports the Lock Screen
 gone. Its 10 s default is too short for the TCG guest: on run normal-13 (3 min after boot) the
-same call with `timeout_ms: 60000` unlocked in 20.6 s. `start-vm-windows.py` (and
-`vphone-sim.py unlock`) therefore give it 60 s and, if the guest is still locked, play the Lock
+same call with `timeout_ms: 60000` unlocked in 20.6 s. `warwin.py` (and
+`warwin-sim.py unlock`) therefore give it 60 s and, if the guest is still locked, play the Lock
 Screen's swipe-up: first through QMP `input-send-event` on the usb-touchscreen (the path the
 window's own drag takes, without the host cursor), then as vphoned bottom-edge touches, which
 unlike `input.swipe` do not need the display geometry a locked guest may lack. Lock state comes
@@ -205,7 +205,7 @@ Verified on normal-13: `ui button lock` then `unlock` returned unlocked in 13.1 
 `screen.unlock`. The swipe fallbacks are wired but not proven on a Lock Screen: both isolated
 attempts were covered by the Siri sheet the lock press had opened. A QMP touchscreen tap and a
 vphoned normalized tap each incremented the Tap Counter, so both input paths reach the guest.
-Evidence: `D:/vphone-windows/logs/sim/`.
+Evidence: `D:/warwin/dev/logs/sim/`.
 
 ## Verified on iOS 26.6.2 (23G90)
 
@@ -224,7 +224,7 @@ LLVM successfully extracted the UIKit `arm64e` and SwiftUI `arm64` slices from g
 stubs. The app template links for `arm64` against the same SDK.
 
 ```powershell
-$out = 'D:/vphone-windows/build/windows-objc-app'
+$out = 'D:/warwin/dev/build/windows-objc-app'
 # In the first terminal:
 & $py -B -u tools/ios-run.py --vm final-1 --log-seconds 35 --log-contains VPhoneObjC:
 # In a second terminal, after the launch PID appears:
@@ -249,12 +249,12 @@ On the same iOS build, with no Apple Account signed in:
 | [PPSSPP 1.20.4](https://github.com/hrydgard/ppsspp/releases/tag/v1.20.4) | Installed in 10.9 s. Launch returned PID 0 without foreground confirmation, and the screen remained on Home. |
 
 These were public publisher IPAs, not App Store downloads or builds from source.
-Full guest captures and install logs are in `D:/vphone-windows/build/ish-build-494/`
-and `D:/vphone-windows/build/ppsspp-v1.20.4/`.
+Full guest captures and install logs are in `D:/warwin/dev/build/ish-build-494/`
+and `D:/warwin/dev/build/ppsspp-v1.20.4/`.
 
 ## 4. Debug, network and services
 
-- Debug the running app with LLDB from Windows: `tools/vphone-debug.py`, see
+- Debug the running app with LLDB from Windows: `tools/warwin-debug.py`, see
   [Debug with LLDB from Windows](TOOLS.md#debug-with-lldb-from-windows).
 - Apps have internet access through the VM's NAT network (Safari and HTTPS verified); see
   [Guest network](CREATE-ON-WINDOWS.md#guest-network).
@@ -311,7 +311,7 @@ On this host the example's SwiftPM command took **112.97 s** with an empty scrat
 and **1.60 s** on the immediate unchanged build; signing and IPA packaging took **0.20 s**
 and **0.09 s**, respectively. The 65,796-byte IPA was installed and confirmed foreground on
 iOS 26.6.2 (23G90). The 1290×2796 list screenshot is in
-`D:/vphone-windows/logs/swift/field-guide.jpg`.
+`D:/warwin/dev/logs/swift/field-guide.jpg`.
 
 ## Limits
 

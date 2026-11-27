@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Expose one vphone RestoreOS or SSH ramdisk to libusbmuxd on loopback."""
+"""Expose one Warwin RestoreOS or SSH ramdisk to libusbmuxd on loopback."""
 
 import argparse
 from collections import deque
@@ -369,8 +369,8 @@ class Daemon(socketserver.ThreadingTCPServer):
 
 
 def serve_usb(server, port, wire):
-    # Use the 32 KiB AppleUSBDeviceMux transfer size of the vphone
-    # reference restore. The pinned Inferno backend defaults to 16 KiB.
+    # Use the 32 KiB AppleUSBDeviceMux transfer size of the vphone-cli reference restore.
+    # The pinned Inferno backend defaults to 16 KiB.
     wire.USB_MTU = RAMDISK_MUX_MTU
 
     class RamdiskDevice(wire.Device):

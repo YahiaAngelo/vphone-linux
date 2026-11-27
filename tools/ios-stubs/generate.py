@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a link-only iOS SDK from a running vphone's arm64e dyld cache."""
+"""Generate a link-only iOS SDK from a running Warwin phone's arm64e dyld cache."""
 
 import argparse
 from base64 import b64decode

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start, unlock, stop or change the service profile or display scale of a Windows vphone VM."""
+"""Start, unlock, stop or change the service profile or display scale of a Warwin phone."""
 import argparse
 import os
 from pathlib import Path

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start, inspect and stop a supervised native Windows vphone VM."""
+"""Start, inspect and stop a supervised Warwin VM on Windows."""
 
 import argparse
 from contextlib import ExitStack

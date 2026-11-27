@@ -5,7 +5,7 @@ build-nosdk.sh's build without a POSIX shell: clang and ld64.lld (default: the w
 CLANG64 LLVM, as examples/windows-objc-app/build.py uses) compile guestbench.c against nosdk/prelude.h
 and link it against the nosdk/*.tbd stubs; ld64.lld signs it ad hoc (-adhoc_codesign), which is all
 the guest asks of a binary run as root. With --sdk (an iPhoneOS.sdk directory, e.g. the staged
-D:/vphone-windows/cache/apple27/iPhoneOS.sdk) it compiles against the SDK's headers and links against
+D:/warwin/dev/cache/apple27/iPhoneOS.sdk) it compiles against the SDK's headers and links against
 its libSystem and CoreFoundation instead, like build.sh. Writes tools/guestbench/guestbench.
 """
 import argparse

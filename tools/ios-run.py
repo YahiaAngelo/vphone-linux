@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, install, launch and follow an SDK-free Objective-C app on a running vphone."""
+"""Build, install, launch and follow an SDK-free Objective-C app on a running Warwin phone."""
 
 import argparse
 from importlib import import_module

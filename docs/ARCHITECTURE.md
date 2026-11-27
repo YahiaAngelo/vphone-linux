@@ -25,6 +25,10 @@ Virtualization.framework presents to Apple's PCC research VMs. vphone-linux repl
 Virtualization.framework with QEMU and replaces Apple's ParavirtualizedGraphics host side with
 reims-vgpu. Everything the guest runs is unchanged from what vphone-cli prepared.
 
+Warwin adapts that stack to Windows. `setup/create-phone.py` builds a phone bundle through first
+boot; `setup/warwin.py` uses the supervisor in `tools/windows_vm.py` and the QEMU launcher in
+`tools/run-warwin.py` for normal boots. See [Create a Warwin phone on Windows](CREATE-ON-WINDOWS.md).
+
 ## QEMU: the `vresearch101` machine
 
 Source: `qemu/hw/vmapple/vresearch101.c` ([qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone), branch `vphone`).
@@ -127,7 +131,7 @@ transfer). See vphone-cli's `Research/vphoned_http_api.md`.
   update (CREDIT_REQUEST) when the credit runs out. Host EOF becomes SHUTDOWN(SEND). The guest's
   SHUTDOWN(SEND) half-closes the host socket. RST, or both sides shut down, closes it. Trace
   events: `virtio_vsock_uds_*`. The device can't be migrated. `VSOCK=uds` or `VSOCK=auto` selects
-  it in `run-vphone.sh`, and `run-vphone-windows.py --vsock-uds PATH` / `--vsock-tcp-port PORT`
+  it in `run-vphone.sh`, and `tools/run-warwin.py --vsock-uds PATH` / `--vsock-tcp-port PORT`
   on Windows. Host tools: `tools/vsock-uds-connect.py`, `VSOCK_UDS=` for `vphoned.sh` and
   `install-ipa.py`.
 
@@ -161,7 +165,7 @@ What the `vphone` branch adds:
   pipeline answers Metal's NSError; an unknown IOSurface texture answers nil; transfer buffers live 3 s
   past their release.
 - `REIMS_VGPU_DUMP_IR`, `REIMS_VGPU_WORK_COUNTS`, `REIMS_VGPU_WINDOW_TITLE` (the launcher sets
-  `vphone-linux`).
+  `vphone-linux` on Linux and `Warwin – <phone>` on Windows).
 - `Cargo.toml` `[patch]`: metal2vulkan from `../metal2vulkan`.
 
 **metal2vulkan** (`metal2vulkan/`, [YahiaAngelo/metal2vulkan](https://github.com/YahiaAngelo/metal2vulkan), branch `vphone`) compiles AIR (Metal's IR) to SPIR-V and maps the

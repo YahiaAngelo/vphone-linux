@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Erase-restore a managed Windows vphone, or just boot its SSH ramdisk."""
+"""Erase-restore a managed Warwin phone, or just boot its SSH ramdisk."""
 
 import argparse
 from importlib import import_module

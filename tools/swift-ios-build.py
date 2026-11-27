@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a SwiftPM executable as an arm64 iOS app and optionally run it in vphone."""
+"""Build a SwiftPM executable as an arm64 iOS app and optionally run it in Warwin."""
 
 import argparse
 import hashlib

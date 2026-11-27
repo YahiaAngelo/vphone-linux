@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MCP server (stdio, JSON-RPC 2.0, one message per line) that lets a coding agent drive a running
-vphone guest like an iOS Simulator: screenshots, the accessibility tree, touches, typing, buttons,
+Warwin phone like an iOS Simulator: screenshots, the accessibility tree, touches, typing, buttons,
 apps, URLs, logs, files, status, boot and shutdown. No third-party modules.
 
     python -B tools/warwin-mcp.py [--vm NAME|PATH] [--vsock TARGET] [--cid CID]
@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sim = importlib.import_module("warwin-sim")
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
-SERVER = {"name": "vphone", "title": "vphone iOS VM", "version": "1.0.0"}
+SERVER = {"name": "warwin", "title": "Warwin iOS VM", "version": "1.0.0"}
 INSTRUCTIONS = (
     "Drives an iOS 26 VM (iPhone, 430x932 points, 3x) like the iOS Simulator. Coordinates are screen points "
     "with the origin at the top left. Prefer describe_ui (labels, identifiers, frames) over guessing from "

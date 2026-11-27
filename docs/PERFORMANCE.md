@@ -160,7 +160,7 @@ overhead (lookups, TLB refills, helpers) rather than translated guest code.
 
 Ryzen 7 5800X (8 cores, 16 threads), RTX 3060 (driver 610.88), Windows 11, iPhone17,3 on iOS
 26.6.2 with 8 vCPUs and the `trimmed` service profile. One fresh boot per arm, measured with
-`tools/vphone-bench.py --runs 3 --ready-after 600 --guestbench 3` after 10 minutes, the window
+`tools/warwin-bench.py --runs 3 --ready-after 600 --guestbench 3` after 10 minutes, the window
 visible, and every build process on the host suspended. Medians of 3 runs; single runs vary by up
 to 2.5x (the first Settings scroll of a boot is the slowest), so read small differences as noise.
 
@@ -175,7 +175,7 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
 | H. D at 1x, width rounded to 32 (448x932) | **50.7** | **31.5** | 8.0 | 2.9 |
 
 - **The TCG switches** were exported only by `run-vphone.sh`; the Windows launcher and its
-  supervisor (`tools/windows_vm.py`) now share `run-vphone-windows.qemu_env()`, which sets them.
+  supervisor (`tools/windows_vm.py`) now share `qemu_env()` from `tools/run-warwin.py`, which sets them.
 - **Windows fixes in QEMU:** the stdio chardev's input thread retried zero-byte reads of `NUL`
   forever (0.4-0.8 of a host core; `chardev/char-win-stdio.c`); the main-loop thread runs above
   normal priority and opts out of power throttling (a 1 ms wait overshot by 12 ms on average under
@@ -195,7 +195,7 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
   source, as KVM's is; it would bring 3x closer to the 1x numbers.
 
 The Windows launcher now defaults to everything in arm H except the scale, which belongs to the VM:
-`setup/start-vm-windows.py VM --scale 1 --align32` (or `--scale 2`, sharper text in the window at
+`setup/warwin.py VM --scale 1 --align32` (or `--scale 2`, sharper text in the window at
 about 40 frames/s) changes it.
 
 ### GPU stack vphone-next4 (release check, 2026-11-09)
@@ -320,7 +320,7 @@ QEMU device and machine properties: `-M vresearch101,ecid=,serial=,sep-rom=,gfx-
 | `REIMS_VGPU_EXACT` | unset | Comma-separated device policies to make exact (`sampling`, `ycbcr_filter`, `float_maths`, `texel_conversion`, `half_rounding`, `nan_and_min_max`, ..., or `all`). Costs speed |
 | `REIMS_VGPU_DUMP_IR` | unset | Directory: write refused shader IR there |
 | `REIMS_VGPU_WINDOW` | on, when QEMU has `-display none` (the launcher sets `0` unless `WINDOW=1`) | Read by QEMU's `apple-gfx`: open reims-vgpu's window |
-| `REIMS_VGPU_WINDOW_TITLE` | `Reims vGPU` (launcher: `vphone-linux`) | Window title (vphone addition) |
+| `REIMS_VGPU_WINDOW_TITLE` | `Reims vGPU` (Linux launcher: `vphone-linux`; Warwin: `Warwin – <phone>`) | Window title |
 | `REIMS_VGPU_WINDOW_BORDERLESS` | off | Borderless window that fills its screen |
 | `REIMS_VGPU_WINDOW_SCREENS` | display i on screen i | Comma-separated host screen indices |
 | `REIMS_VGPU_WINDOW_REFRESH` | screen's highest | Refresh rate (Hz) of the modes offered to the guest |
@@ -424,15 +424,15 @@ Measurement tips:
 ### Benchmarking on Windows
 
 Both tools drive the guest through vphoned (the run's `v.sock`) and QMP only; neither moves the host
-mouse or takes keyboard focus. Python is `D:\vphone-windows\toolchain\python-3.14.10\python.exe -B`.
+mouse or takes keyboard focus. Python is `D:\warwin\dev\toolchain\python-3.14.10\python.exe -B`.
 
 - `tools/guestbench/build.py` builds guestbench without a POSIX shell: MSYS2 CLANG64 `clang` and
   `ld64.lld` against `nosdk/` (default) or `--sdk <iPhoneOS.sdk>` (e.g.
-  `D:\vphone-windows\cache\apple27\iPhoneOS.sdk`); `ld64.lld -adhoc_codesign` signs it, which the
+  `D:\warwin\dev\cache\apple27\iPhoneOS.sdk`); `ld64.lld -adhoc_codesign` signs it, which the
   guest runs as a root launchd job. `tools/guestbench/run.py --vm final-1 --runs 5` then runs it as
   on Linux, over the vsock UDS instead of `AF_VSOCK`, and first prints the run, QEMU PID and minutes
   since QEMU started.
-- `tools/vphone-bench.py --vm final-1 [--runs 3] [--ready-after 720] [--guestbench 5]` is the whole
+- `tools/warwin-bench.py --vm final-1 [--runs 3] [--ready-after 720] [--guestbench 5]` is the whole
   protocol in one command: it waits until the guest's vphoned has been up `--ready-after` seconds
   (the first boot after a service-profile change is busy for ~10 min), then per run measures a 5 s
   idle window on the Home Screen, 4 Settings swipes down and 4 up, and 3 Home Screen page-right/left
@@ -444,12 +444,12 @@ mouse or takes keyboard focus. Python is `D:\vphone-windows\toolchain\python-3.1
   CPU (`host_other_cores`, GetSystemTimes minus QEMU: builds beside the VM contaminate a run) and
   the guest's (`guest_busy_cores`, top processes, from `processes.list`). A window with no guest
   frame, or a Settings window without Settings in front, is `valid: false` and left out of the
-  medians. JSON goes to `<run>\vphone-bench-<time>.json`; a table to stdout.
+  medians. JSON goes to `<run>\warwin-bench-<time>.json`; a table to stdout.
 - vphoned point input (`input.swipe`, `input.tap`, `device.screen`) answers "Active point geometry is
   unavailable" when `display.layout`'s fresh FrontBoard monitor gets no initial layout within its
   1.2 s limit (`observation.state: initial_layout_deadline`): seen ~5 min after boot on the busy
   guest; at 20 min `input.swipe` worked. Normalized `input.touch_sequence` (`normalized: true`, 0..1)
-  is not bound to that geometry; vphone-bench.py falls back to it, then to QMP `input-send-event`
+  is not bound to that geometry; warwin-bench.py falls back to it, then to QMP `input-send-event`
   (abs 0..0x7fff and `btn left` on the usb-touchscreen). Lock state comes from `device.info`'s `lock`.
 - A cold Settings launch can exceed FrontBoard's ~16 s scene-create watchdog on a busy guest and be
-  killed (`0x8BADF00D` in `logs.crashes`); vphone-bench.py brings Settings forward warm unless `--cold`.
+  killed (`0x8BADF00D` in `logs.crashes`); warwin-bench.py brings Settings forward warm unless `--cold`.

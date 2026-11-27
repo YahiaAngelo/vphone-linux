@@ -4,6 +4,8 @@ vphone-linux runs inside WSL2 on Windows 11 with the same two steps as on a Linu
 (`./setup/setup.sh`, then `./setup/create-vm.sh`). The scripts detect WSL and adapt. This page lists
 what is different and what to set up once.
 
+To run Warwin natively on Windows without WSL, use the [Windows guide](CREATE-ON-WINDOWS.md) instead.
+
 ## What differs from a Linux PC
 
 | | Linux PC | WSL2 |
