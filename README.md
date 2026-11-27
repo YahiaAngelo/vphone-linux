@@ -63,8 +63,8 @@ The first time, Warwin sets everything up for you and shows each step as it goes
   none), about 60 GB of free disk space, and whether Apple's and GitHub's servers answer.
 - **Your first iPhone.** With no phone yet, it offers to set one up (and starts by itself after 15
   seconds): it downloads iOS 26.6.2 and cloudOS 26.4 from Apple into `downloads\` (about 12 GB,
-  resumable, checked by size and SHA-256), takes Apple's graphics driver from a one-time cloudOS
-  install, prepares and patches the firmware, installs iOS, adds Warwin's helpers and boots it.
+  resumable, checked by size and SHA-256), reads Apple's graphics driver out of the cloudOS image,
+  prepares and patches the firmware, installs iOS, adds Warwin's helpers and boots it.
   That takes 2–3 hours, mostly installing iOS inside the emulated iPhone (measured on a Ryzen 7
   5800X: installing iOS 31 min, adding Warwin's helpers 75 min). Press `q` or close the window at any time: the next start continues
   from the last finished step.
