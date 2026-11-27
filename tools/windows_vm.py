@@ -214,8 +214,11 @@ def _start_worker(run):
                     with (run / f"{key}.log").open("wb") as log:
                         for port_key in release:
                             reservations[port_key].close()
+                        # The supervisor is detached (no console), so each console child would
+                        # otherwise get a console of its own: a terminal window per boot.
                         children[key] = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                                         stdout=log, stderr=subprocess.STDOUT)
+                                                         stdout=log, stderr=subprocess.STDOUT,
+                                                         creationflags=subprocess.CREATE_NO_WINDOW)
 
                 _check_workers(run, children)
                 qemu_ports = ("qmp", "vusb") if opts.vusb_port else ("qmp",)
