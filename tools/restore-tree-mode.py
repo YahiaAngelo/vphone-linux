@@ -15,11 +15,10 @@ import sys
 # The embedded Windows Python ignores the script directory on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from windows_vm import python_tool, restore_tree
-from warwin_paths import SCRIPTS as REPO, WORKSPACE
+from warwin_paths import SCRIPTS as REPO, vphone_cli
 
 RAMDISK = REPO / "runs/sshramdisk"
-DEFAULT_VC = [sys.executable, "-B", WORKSPACE / "toolchain/run-swift.py",
-              WORKSPACE / "build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe"]
+DEFAULT_VC = list(vphone_cli((sys.executable, "-B")))
 TAGS = {
     "RestoreKernelCache": b"rkrn",
     "RestoreRamDisk": b"rdsk",

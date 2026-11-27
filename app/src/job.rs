@@ -3,11 +3,15 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
 
 pub enum Event {
     Out(String),
@@ -60,6 +64,21 @@ impl Job {
         pump(child.stdout.take().unwrap(), false, tx.clone());
         pump(child.stderr.take().unwrap(), true, tx);
         Ok(Job { child, rx, open: 2, log: log.clone(), done: false })
+    }
+
+    /// Like `spawn`, in a new console process group so that `interrupt` reaches it (and the
+    /// processes it starts) and not Warwin.
+    pub fn spawn_group(mut command: Command, log: &Log) -> std::io::Result<Job> {
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+        Job::spawn(command, log)
+    }
+
+    /// Sends Ctrl+Break to a `spawn_group` job's process group (Python: SIGBREAK).
+    pub fn interrupt(&self) {
+        if !self.done {
+            log_line(&self.log, "ctrl+break");
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.child.id()) };
+        }
     }
 
     /// The next event within `timeout`; `None` if there was none yet (or after `Exit`).

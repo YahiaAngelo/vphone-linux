@@ -20,10 +20,9 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 TOOLS = Path(__file__).resolve().parent
-from warwin_paths import DLL_DIR as CLANG64, QEMU, workspace_path
+from warwin_paths import DLL_DIR as CLANG64, INFERNO_MUX, QEMU
 
-# Restore and recovery (developer workspace only) serve usbmuxd through Inferno's mux.
-INFERNO_MUX = workspace_path("vendor/inferno-muxd")
+# Restore and recovery serve usbmuxd through Inferno's mux (INFERNO_MUX).
 STAGES = {"dfu": {0x1227}, "recovery": {0x1281}, "restoreos": {0x12AB, 0x12A8, 0x12AC}}
 DEVICE_RECORD = struct.Struct("!256s32sIIIHHHBBBBBB")
 

@@ -3,15 +3,26 @@
 
     D:\\warwin\\Warwin\\
       Warwin.exe              the launcher (app/, built here with the workspace's Rust)
+      README.txt              app/README.txt
       runtime\\qemu\\           qemu-system-aarch64.exe (llvm-strip'ed) and exactly the CLANG64 DLLs
                               it loads, found by walking the PE import tables
       runtime\\python\\         the embedded Python from toolchain\\python-3.14.10, minus unused parts
-      runtime\\warwin\\         setup\\warwin.py and the setup\\lib and tools\\ scripts it reaches
-      phones\\ screenshots\\ logs\\   the user's data; never touched here
+      runtime\\warwin\\         setup\\warwin.py, setup\\create-phone.py and the setup\\lib and tools\\
+                              scripts they reach
+      runtime\\create\\         what creating a phone runs (tools/warwin_paths.py names it):
+        vphone-cli\\          vphone-cli.exe and the Swift runtime and codec DLLs it loads
+        restore\\             idevicerestore.exe and its libimobiledevice and CLANG64 DLLs
+        bin\\                 7z.exe, rcodesign.exe, apfs-inject.exe, apfs-sftp-server.exe (+ DLLs)
+        roms\\                the pinned OpenAVB.bin and OpenSEP.bin builds
+        inferno-muxd\\        the usbmuxd used for restores
+        licenses\\            the licenses of everything above that is not Warwin's own
+      runtime\\rio\\            Warwin's Rio settings (and rio.exe when Warwin.exe installed it)
+      phones\\ screenshots\\ logs\\ downloads\\ cache\\   the user's data; never touched here
 
+No Apple software is packaged: creating a phone downloads Apple's firmware from Apple.
 Idempotent: unchanged files are not rewritten, and files this script no longer places are removed
-from runtime\\qemu, runtime\\python and runtime\\warwin (only there). QEMU must not be running from
-the folder being replaced.
+from runtime\\qemu, runtime\\python, runtime\\warwin and runtime\\create (only there). QEMU must not
+be running from the folder being replaced.
 """
 import argparse
 from importlib.util import module_from_spec, spec_from_file_location
@@ -26,14 +37,39 @@ TOOLS = Path(__file__).resolve().parent
 REPO = TOOLS.parent
 WORKSPACE = REPO.parent
 TOOLCHAIN = WORKSPACE / "toolchain"
-CLANG64 = TOOLCHAIN / "msys64/clang64/bin"
+MSYS2 = TOOLCHAIN / "msys64"
+CLANG64 = MSYS2 / "clang64/bin"
 PYTHON = TOOLCHAIN / "python-3.14.10"
 QEMU = WORKSPACE / "build/qemu-pvg/qemu-system-aarch64.exe"
 APP_BUILD = WORKSPACE / "build/app"
 # Embedded-Python parts the scripts never load (debugger attach, sqlite, sounds, GUI interpreter).
 PYTHON_SKIP = {"python.cat", "pythonw.exe", "_remote_debugging.pyd", "_sqlite3.pyd", "sqlite3.dll", "winsound.pyd"}
 # What the runtime runs: the launcher's entry points and the scripts they start by name.
-ENTRY = ["setup/warwin.py", "tools/warwin-sim.py", "tools/windows_vm.py", "tools/warwin_paths.py"]
+ENTRY = ["setup/warwin.py", "setup/create-phone.py", "setup/lib/make-bundle.py", "tools/warwin-sim.py",
+         "tools/windows_vm.py", "tools/warwin_paths.py", "tools/install-ipa.py"]
+# runtime\create: (folder, executable, DLL search folders in the order the developer setup loads them).
+CREATE_EXES = [
+    ("vphone-cli", WORKSPACE / "build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe",
+     [TOOLCHAIN / "swift/runtime", WORKSPACE / "build/windows-swift-deps/bin"]),
+    ("restore", WORKSPACE / "build/windows-restore/idevicerestore.exe",
+     [WORKSPACE / "build/windows-recovery", TOOLCHAIN / "restore/bin", CLANG64]),
+    ("bin", CLANG64 / "7z.exe", [CLANG64]),
+    ("bin", CLANG64 / "7z.dll", [CLANG64]),    # its formats (APFS among them), loaded at run time
+    ("bin", TOOLCHAIN / "rcodesign/bin/rcodesign.exe", [CLANG64]),
+    ("bin", REPO / ".build/windows-apfs/apfs-inject.exe", [CLANG64]),
+    ("bin", REPO / ".build/windows-apfs/apfs-sftp-server.exe", [CLANG64]),
+]
+CREATE_FILES = [
+    ("roms", WORKSPACE / "roms/pinned/OpenAVB.bin"),
+    ("roms", WORKSPACE / "roms/pinned/OpenSEP.bin"),
+    ("inferno-muxd", WORKSPACE / "vendor/inferno-muxd/muxd.py"),
+    ("inferno-muxd", WORKSPACE / "vendor/inferno-muxd/tcpusb.py"),
+    ("licenses/inferno-muxd", WORKSPACE / "vendor/inferno-muxd/LICENSE"),
+    ("licenses/OpenAVB", WORKSPACE / "vendor/OpenAVB/LICENSE"),
+    ("licenses/OpenSEP", WORKSPACE / "vendor/OpenSEP/LICENSE"),
+    ("licenses/libimobiledevice", WORKSPACE / "vendor/libimobiledevice-1.4.0/COPYING.LESSER"),
+    ("licenses/libtatsu", WORKSPACE / "vendor/libtatsu-1.1.1/COPYING"),
+]
 
 
 def build_windows():
@@ -91,17 +127,61 @@ def imports(exe):
     return re.findall(r"DLL Name: (\S+)", out)
 
 
-def dll_closure(exe):
-    """The CLANG64 DLLs exe loads, directly or through each other (system DLLs are not there)."""
-    available = {p.name.lower(): p for p in CLANG64.glob("*.dll")}
+def dll_closure(exe, dirs=(CLANG64,)):
+    """The DLLs exe loads from dirs (first match wins), directly or through each other. A DLL in
+    none of them must be Windows' own (System32 or an api set); packaging stops otherwise."""
+    available = {}
+    for folder in reversed(dirs):
+        available.update((p.name.lower(), p) for p in folder.glob("*.dll"))
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     found, queue = {}, [exe]
     while queue:
-        for name in imports(queue.pop()):
-            path = available.get(name.lower())
-            if path and name.lower() not in found:
-                found[name.lower()] = path
+        user = queue.pop()
+        for name in imports(user):
+            key = name.lower()
+            if key in found:
+                continue
+            if path := available.get(key):
+                found[key] = path
                 queue.append(path)
+            elif not (key.startswith(("api-ms-", "ext-ms-")) or (system / name).is_file()):
+                sys.exit(f"{user.name} loads {name}, which is in none of {[str(d) for d in dirs]}")
     return sorted(found.values())
+
+
+def msys2_licenses(files):
+    """{package: [license files]} of the MSYS2 packages that installed files (CLANG64 paths)."""
+    owners, licenses = {}, {}
+    for listing in (MSYS2 / "var/lib/pacman/local").glob("mingw-w64-clang-x86_64-*/files"):
+        entries = listing.read_text(encoding="utf-8").splitlines()
+        package = listing.parent.name
+        for entry in entries:
+            owners[entry.lower()] = package
+        licenses[package] = [MSYS2 / e for e in entries if e.startswith("clang64/share/licenses/") and not e.endswith("/")]
+    wanted = {}
+    for file in files:
+        rel = file.relative_to(MSYS2).as_posix().lower() if file.is_relative_to(MSYS2) else None
+        if package := owners.get(rel):
+            wanted[package] = licenses[package]
+    return wanted
+
+
+def package_create(dest, placed):
+    shipped = []
+    for folder, exe, dirs in CREATE_EXES:
+        place(exe, dest / folder / exe.name, placed)
+        shipped.append(exe)
+        for dll in dll_closure(exe, dirs):
+            place(dll, dest / folder / dll.name, placed)
+            shipped.append(dll)
+    for folder, src in CREATE_FILES:
+        place(src, dest / folder / src.name, placed)
+    for files in msys2_licenses(shipped).values():
+        for src in files:
+            place(src, dest / "licenses" / src.relative_to(MSYS2 / "clang64/share/licenses"), placed)
+    # The Swift runtime and Foundation DLLs (Apache-2.0 with the Runtime Library Exception).
+    for src in sorted((REPO / "app/licenses").glob("*.txt")):
+        place(src, dest / "licenses/swift" / src.name, placed)
 
 
 def package_qemu(qemu, dest, placed):
@@ -155,6 +235,8 @@ def package_scripts(dest, placed):
     for src in script_closure():
         place(src, dest / src.relative_to(REPO), placed)
     place(REPO / "LICENSE", dest / "LICENSE", placed)
+    # run-warwin.py gives the phone window this icon (REIMS_VGPU_WINDOW_ICON).
+    place(REPO / "app/assets/warwin.png", dest / "app/assets/warwin.png", placed)
 
 
 def qemu_running_from(folder):
@@ -180,14 +262,18 @@ def main():
     print(f"packaging into {app}")
     placed = set()
     place(launcher, app / "Warwin.exe", placed)
+    place(REPO / "app/README.txt", app / "README.txt", placed)
     parts = {"qemu": lambda d, p: package_qemu(options.qemu.resolve(strict=True), d, p),
-             "python": package_python, "warwin": package_scripts}
+             "python": package_python, "warwin": package_scripts, "create": package_create}
     for name, package in parts.items():
         placed = set()
         package(runtime / name, placed)
         prune(runtime / name, placed)
-    for name in ("phones", "screenshots", "logs"):
+    for name in ("phones", "screenshots", "logs", "downloads"):
         (app / name).mkdir(exist_ok=True)
+    for name in parts:
+        part = sum(f.stat().st_size for f in (runtime / name).rglob("*") if f.is_file())
+        print(f"  runtime\\{name}: {part / 2**20:.0f} MiB")
     size = sum(f.stat().st_size for f in runtime.rglob("*") if f.is_file()) + (app / "Warwin.exe").stat().st_size
     print(f"done: {app / 'Warwin.exe'} ({size / 2**20:.0f} MiB with runtime)")
 

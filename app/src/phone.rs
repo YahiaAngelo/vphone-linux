@@ -160,6 +160,59 @@ impl Translator {
     }
 }
 
+/// setup/create-phone.py's steps: (its name, the step line, what to expect).
+pub const CREATE_STEPS: [(&str, &str, &str); 9] = [
+    ("sanity", "Checking Warwin's tools and free space", ""),
+    ("bundle", "Making the phone's storage", ""),
+    ("firmware", "Downloading iOS 26.6.2 and cloudOS 26.4 from Apple", "about 12 GB"),
+    ("gpu-driver", "Getting Apple's GPU driver from cloudOS", "installs cloudOS once to read it; about an hour"),
+    ("prepare", "Preparing the iOS firmware", "a few minutes"),
+    ("patch", "Patching the firmware for the virtual iPhone", "a few minutes"),
+    ("restore", "Installing iOS on the phone", "about an hour"),
+    ("cfw", "Installing Warwin's helpers into iOS", "can take an hour"),
+    ("booted", "Starting iOS for the first time", "the first boot sets iOS up; 10-40 minutes"),
+];
+
+/// What to expect from a creation step line (empty if nothing to say).
+pub fn create_hint(label: &str) -> &'static str {
+    CREATE_STEPS.iter().find(|(_, l, _)| *l == label).map_or("", |(_, _, hint)| hint)
+}
+
+/// Follows create-phone.py: its `==> step` lines are the steps; what runs inside a step (QEMU
+/// starts, downloads, restores) is that step's detail.
+#[derive(Default)]
+pub struct Creation {
+    inner: Translator,
+}
+
+impl Creation {
+    pub fn line(&mut self, line: &str) -> Action {
+        let trimmed = line.trim();
+        if let Some(step) = trimmed.strip_prefix("==> ") {
+            let label = CREATE_STEPS.iter().find(|(s, ..)| *s == step).map_or(step, |(_, l, _)| l);
+            return Action::Step(label.to_string());
+        }
+        if let Some(rest) = trimmed.strip_prefix("download: ") {
+            return Action::Detail(rest.into());
+        }
+        if let Some(rest) = trimmed.strip_prefix("verify: ") {
+            return Action::Detail(format!("checking {rest}"));
+        }
+        if (trimmed.starts_with("[setup] ") && trimmed.ends_with("(already done)"))
+            || trimmed.starts_with("VM: ")
+            || trimmed.starts_with("Creation complete")
+            || trimmed.starts_with("Re-run the same command")
+        {
+            return Action::Ignore;
+        }
+        match self.inner.line(line) {
+            Action::Step(s) => Action::Detail(s),
+            Action::Ready(_) => Action::Ignore,
+            other => other,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,5 +251,18 @@ mod tests {
         assert!(matches!(t.line("warning: the guest NIC got no IPv4 address"), Action::Warn(_)));
         assert!(matches!(t.line(r"final-1: running; log: D:\vms\final-1\.windows-runs\normal-30\qemu.log"),
             Action::Ready(p) if p == Path::new(r"D:\vms\final-1\.windows-runs\normal-30")));
+    }
+
+    #[test]
+    fn creation() {
+        let mut c = Creation::default();
+        assert!(matches!(c.line("==> firmware"), Action::Step(s) if s.starts_with("Downloading iOS")));
+        assert_eq!(create_hint("Downloading iOS 26.6.2 and cloudOS 26.4 from Apple"), "about 12 GB");
+        assert!(matches!(c.line("download: cloudOS-26.4-23E5207q.ipsw 0.5 of 1.2 GB (41%), 30.1 MB/s, 24 s left"),
+            Action::Detail(d) if d.starts_with("cloudOS-26.4")));
+        assert!(matches!(c.line("  [setup] sanity (already done)"), Action::Ignore));
+        let start = r#"  [setup] D:\p\python.exe -B -u D:\w\tools\windows_vm.py start D:\vms\x D:\vms\x\.windows-runs\dfu-1 --mode dfu --no-gfx"#;
+        assert!(matches!(c.line(start), Action::Detail(s) if s.starts_with("Starting QEMU")));
+        assert!(matches!(c.line("error: restore failed: boom"), Action::Error(_)));
     }
 }

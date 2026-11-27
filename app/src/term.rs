@@ -122,7 +122,7 @@ impl Console {
             SetConsoleCtrlHandler(Some(on_control), 1);
         }
         let console = Console { input, output, saved_input, saved_output };
-        console.write("\x1b]0;Warwin\x07\x1b[?25l");
+        console.write(&format!("\x1b]0;{}\x07\x1b[?25l", crate::window::TITLE));
         console
     }
 

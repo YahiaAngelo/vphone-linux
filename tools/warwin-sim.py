@@ -30,6 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import zipfile
 
 # The embedded Windows Python ignores the script directory on sys.path.
 sys.dont_write_bytecode = True
@@ -594,8 +595,24 @@ def cmd_unlock(args):
     emit(args, result, f"unlocked: {json.dumps(result)}")
 
 
+def ipa_app(ipa):
+    """(bundle id, display name) from the .ipa's Payload/NAME.app/Info.plist."""
+    with zipfile.ZipFile(ipa) as z:
+        name = next((n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)), None)
+        if name is None:
+            raise ValueError(f"{ipa}: no Payload/*.app/Info.plist; not an iOS app archive")
+        info = plistlib.loads(z.read(name))
+    bundle_id = info["CFBundleIdentifier"]
+    return bundle_id, info.get("CFBundleDisplayName") or info.get("CFBundleName") or bundle_id
+
+
 def cmd_install(args):
-    print(install(resolve(args), args.ipa))
+    t = resolve(args)
+    bundle_id, name = ipa_app(args.ipa) if args.launch else (None, None)
+    print(install(t, args.ipa))
+    if args.launch:
+        launch(t, bundle_id)
+        print(f"launched {name} ({bundle_id})")
 
 
 def cmd_launch(args):
@@ -881,7 +898,9 @@ def main():
         "--dry-run", action="store_true", help="print what would run")
     command(commands, "unlock", cmd_unlock, "light the screen and dismiss the Lock Screen").add_argument(
         "--timeout", type=float, default=300)
-    command(commands, "install", cmd_install, "install an .ipa (tools/install-ipa.py)").add_argument("ipa", type=Path)
+    install_ = command(commands, "install", cmd_install, "install an .ipa (tools/install-ipa.py)")
+    install_.add_argument("ipa", type=Path)
+    install_.add_argument("--launch", action="store_true", help="open the app once it is installed")
     launch_ = command(commands, "launch", cmd_launch, "launch an app")
     launch_.add_argument("bundle_id")
     launch_.add_argument("--url", help="open this URL in the app instead of a plain launch")

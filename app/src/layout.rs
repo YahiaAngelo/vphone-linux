@@ -21,6 +21,8 @@ pub struct Paths {
     pub dlls: PathBuf,
     pub phones: PathBuf,
     pub app: PathBuf,
+    /// Where phone creation downloads Apple's firmware (Warwin\downloads, dev\firmware).
+    pub downloads: PathBuf,
 }
 
 fn checkout(dir: &Path) -> Option<PathBuf> {
@@ -88,7 +90,8 @@ impl Layout {
 
     pub fn paths(&self) -> Result<Paths, String> {
         const QUERY: &str = "import sys; sys.path.insert(0, sys.argv[1]); import warwin_paths as p; \
-            print(sys.version.split()[0]); print(p.QEMU); print(p.DLL_DIR); print(p.phones()); print(p.APP)";
+            print(sys.version.split()[0]); print(p.QEMU); print(p.DLL_DIR); print(p.phones()); print(p.APP); \
+            print(p.DOWNLOADS)";
         let output = Command::new(&self.python)
             .args(["-B", "-c", QUERY])
             .arg(self.scripts.join("tools"))
@@ -99,12 +102,13 @@ impl Layout {
         let text = String::from_utf8_lossy(&output.stdout);
         let lines: Vec<&str> = text.lines().map(str::trim).collect();
         match (output.status.success(), lines.as_slice()) {
-            (true, [version, qemu, dlls, phones, app, ..]) => Ok(Paths {
+            (true, [version, qemu, dlls, phones, app, downloads, ..]) => Ok(Paths {
                 python_version: version.to_string(),
                 qemu: qemu.into(),
                 dlls: dlls.into(),
                 phones: phones.into(),
                 app: app.into(),
+                downloads: downloads.into(),
             }),
             _ => Err(format!(
                 "tools/warwin_paths.py failed: {}",

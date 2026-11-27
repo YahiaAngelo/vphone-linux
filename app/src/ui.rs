@@ -67,6 +67,21 @@ pub enum Mark {
     Info,
     Warn,
     Fail,
+    /// A dim `[*]`: a fact worth one quiet line.
+    Quiet,
+}
+
+impl Mark {
+    /// The color and sign of the `[ ]` marker, and the text color.
+    pub fn style(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Mark::Done => (GREEN, "*", TEXT),
+            Mark::Info => (ACCENT, "i", TEXT),
+            Mark::Warn => (YELLOW, "!", TEXT),
+            Mark::Fail => (RED, "x", TEXT),
+            Mark::Quiet => (DIM, "*", DIM),
+        }
+    }
 }
 
 struct Active {
@@ -137,15 +152,10 @@ impl<'a> Steps<'a> {
 
     /// Prints a finished line above the active step.
     pub fn line(&mut self, mark: Mark, text: &str) {
-        let (color, sign) = match mark {
-            Mark::Done => (GREEN, "*"),
-            Mark::Info => (ACCENT, "i"),
-            Mark::Warn => (YELLOW, "!"),
-            Mark::Fail => (RED, "x"),
-        };
+        let (color, sign, text_color) = mark.style();
         let body = fit(text, self.console.columns().saturating_sub(8));
         let tail = self.active_line();
-        self.console.write(&format!("\r  {color}[{sign}]{RESET} {TEXT}{body}{RESET}\x1b[K\n{tail}\x1b[K"));
+        self.console.write(&format!("\r  {color}[{sign}]{RESET} {text_color}{body}{RESET}\x1b[K\n{tail}\x1b[K"));
     }
 
     /// Finishes the active step as done, with its time.

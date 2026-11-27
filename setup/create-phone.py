@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
-"""Create and first-boot a Warwin phone bundle with the staged native Windows tools."""
+"""Create and first-boot a Warwin phone bundle with the staged native Windows tools.
+
+Runs from the developer checkout or from the packaged app (Warwin.exe runs it for a new user):
+tools/warwin_paths.py says where the tools, downloads and caches are. Apple's firmware and the
+VPhone release are downloaded on demand into the downloads folder (resumable, size- and
+SHA-256-checked); a pinned file already there (e.g. copied in by hand) is verified and reused.
+Each finished step is recorded in the phone's .create-state; running again resumes."""
 import argparse
 from contextlib import contextmanager
 import ctypes
 import hashlib
-from importlib.util import find_spec
+import http.client
 import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
 import zipfile
@@ -22,18 +30,19 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from windows_setup import (Commands, DEVICES, PYTHON, REPO, SETUP, TOOLS, VM, command_text, read_steps)
 from windows_vm import CLANG64, INFERNO_MUX, QEMU, restore_tree
-from warwin_paths import WORKSPACE
-
-if WORKSPACE is None:
-    sys.exit("creating a phone needs the developer workspace (D:\\warwin\\dev): run dev\\warwin\\setup\\create-phone.py")
+from warwin_paths import (APFS_TOOLS, DOWNLOADS, PACKAGED, RCODESIGN, RESTORE_EXE, ROMS as ROM_DIR, SETUP_CACHE,
+                          SEVEN_ZIP, vphone_cli, workspace_path)
 
 DEVICE = "iPhone17,3"
 IOS = "26.6.2"
+# name, bytes, SHA-256, URL (Apple's CDN; the firmware is never redistributed, only downloaded).
 FIRMWARE = {
     "iphone": ("iPhone17,3_26.6.2_23G90_Restore.ipsw", 11254382122,
+               "8c730c684c00c0f149d6654cdbbdab29be2ace8dc3a79dac8582f098245aaae1",
                "https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/"
                "iPhone17,3_26.6.2_23G90_Restore.ipsw"),
     "cloudos": ("cloudOS-26.4-23E5207q.ipsw", 1199454323,
+                "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64",
                 "https://updates.cdn-apple.com/private-cloud-compute/"
                 "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64"),
 }
@@ -64,9 +73,112 @@ fi
 true'''
 
 
-def digest(path, algorithm):
+def digest(path, algorithm, label=None):
+    """The file's hex digest; with label, prints `verify: ...` progress lines while hashing."""
+    h = hashlib.new(algorithm)
+    meter = Meter("verify", label, path.stat().st_size) if label else None
     with path.open("rb") as f:
-        return hashlib.file_digest(f, algorithm).hexdigest()
+        while chunk := f.read(8 << 20):
+            h.update(chunk)
+            if meter:
+                meter.update(f.tell())
+    if meter:
+        meter.update(path.stat().st_size, final=True)
+    return h.hexdigest()
+
+
+def gb(n):
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{n / 1e6:.0f} MB"
+
+
+class Meter:
+    """`download: NAME 1.2 of 11.3 GB (10%), 24 MB/s, 7 min left` lines, at most every 2 s."""
+
+    def __init__(self, verb, label, total, done=0):
+        self.verb, self.label, self.total = verb, label, total
+        self.start, self.base, self.last = time.monotonic(), done, 0.0
+
+    def update(self, done, final=False):
+        now = time.monotonic()
+        if not final and now - self.last < 2:
+            return
+        self.last = now
+        rate = (done - self.base) / max(now - self.start, 1e-3)
+        text = f"{self.verb}: {self.label} {gb(done)}"
+        if self.total:
+            text += f" of {gb(self.total)} ({100 * done // self.total}%)"
+        if self.verb == "download" and rate > 0:
+            text += f", {rate / 1e6:.1f} MB/s"
+            if self.total and done < self.total:
+                left = (self.total - done) / rate
+                text += f", {left / 60:.0f} min left" if left >= 90 else f", {left:.0f} s left"
+        print(text, flush=True)
+
+
+def download(url, path, size, sha256, label):
+    """Downloads url to path through path.part, continuing a partial .part with an HTTP range
+    request and retrying network errors; the result must have `size` bytes and the SHA-256.
+    A .part that fails the check is deleted (the next run starts over)."""
+    part = path.with_name(path.name + ".part")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        # An interrupted copy continues; a full-size one is checked like a finished download.
+        if not part.exists() and path.stat().st_size <= size:
+            path.replace(part)
+        else:
+            print(f"  [setup] preserved a wrong-size {path.name}: {preserve(path)}", flush=True)
+    if part.is_file() and part.stat().st_size > size:
+        print(f"  [setup] preserved an oversized download: {preserve(part)}", flush=True)
+    host = urlsplit(url).hostname
+    failures = 0
+    while (done := part.stat().st_size if part.is_file() else 0) < size:
+        headers = {"User-Agent": "Warwin"}
+        if done:
+            headers["Range"] = f"bytes={done}-"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as reply:
+                if done and reply.status != 206:
+                    done = 0          # the server ignored the range: start over
+                if done:
+                    print(f"download: {label}: continuing at {gb(done)}", flush=True)
+                meter = Meter("download", label, size, done)
+                with part.open("r+b" if done else "wb") as out:
+                    out.seek(done)
+                    out.truncate()
+                    while chunk := reply.read(1 << 20):
+                        out.write(chunk)
+                        done += len(chunk)
+                        if done > size:
+                            raise ValueError(f"{url} sent more than the expected {size} bytes")
+                        meter.update(done)
+                        failures = 0
+                meter.update(done, final=True)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and done == size:
+                break
+            if exc.code < 500 and exc.code not in (408, 429):
+                raise RuntimeError(f"{host} refused the download of {label} (HTTP {exc.code})") from exc
+            failures += 1
+            reason = f"HTTP {exc.code}"
+        except (OSError, http.client.HTTPException) as exc:
+            failures += 1
+            reason = getattr(exc, "reason", None) or exc
+        else:
+            if done >= size:
+                continue
+            failures += 1
+            reason = "the connection closed early"
+        if failures > 8:
+            raise RuntimeError(f"cannot download {label} from {host} ({reason}); check the internet "
+                               "connection and run again: the download continues where it stopped")
+        delay = min(60, 5 * failures)
+        print(f"download: {label}: {reason}; retrying in {delay} s", flush=True)
+        time.sleep(delay)
+    if sha256 and digest(part, "sha256", label) != sha256:
+        part.unlink()
+        raise ValueError(f"the download of {label} is damaged (its SHA-256 differs from the pinned one); "
+                         "it was deleted, run again to download it again")
+    part.replace(path)
 
 
 def existing(path):
@@ -134,7 +246,7 @@ class Creator:
         self.state = self.path / ".create-state"
         self.steps = read_steps(self.path)
         self.roms = options.rom_dir
-        self.cli = SELF_CLI
+        self.cli = vphone_cli(PYTHON)
         self.release = self.cache / "vphone-release" / RELEASE
         self.resources = self.release / RESOURCE_DIR
         self.gpu_cache = self.cache / BUNDLE
@@ -142,7 +254,16 @@ class Creator:
         self.env["VPHONE_PYTHON"] = sys.executable
         self.env["VPHONE_LINUX_ROOT"] = str(REPO)
         self.env["VPHONE_ROOT"] = str(self.cache)
-        self.env.setdefault("VPHONE_RCODESIGN", str(WORKSPACE / "toolchain/rcodesign/bin/rcodesign.exe"))
+        self.env.setdefault("VPHONE_RCODESIGN", str(RCODESIGN))
+        self.env.setdefault("VPHONE_WINAPFS_BUILD", str(APFS_TOOLS))
+        self.env.setdefault("VPHONE_APFS_SFTP_SERVER", str(APFS_TOOLS / "apfs-sftp-server.exe"))
+        if PACKAGED:
+            # The packaged tools carry their DLLs beside them; temporary files stay in the cache.
+            self.env.setdefault("VPHONE_CLANG64_BIN", str(APFS_TOOLS))
+            tmp = self.cache / "tmp"
+            if not self.dry:
+                tmp.mkdir(parents=True, exist_ok=True)
+            self.env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp))
         self.work = self.path / ".cfw-work"
         self.inputs = {key: self.resolve_ipsw(key, getattr(options, key)) for key in FIRMWARE}
 
@@ -155,9 +276,7 @@ class Creator:
             if scales != {self.options.scale}:
                 raise ValueError(f"existing bundle display scale {sorted(scales)} does not match --scale "
                                  f"{self.options.scale}; pass the bundle's scale")
-        if self.options.through == "booted" and "booted" not in self.steps and self.options.scale == 1:
-            if not self.dry and find_spec("PIL") is None:
-                raise ValueError("the 1x boot-logo helper needs Pillow; use Python with Pillow or choose --scale 2 or 3")
+        # The 1x boot-logo helper (guest-1x-logo.py) needs no Pillow: it falls back to the stdlib.
         marker = self.path / ".patch-started"
         if "patch" not in self.steps and marker.is_file() and STEPS.index(self.options.through) >= STEPS.index("prepare"):
             self.cmd.note("earlier patch did not complete; rebuild its input first")
@@ -195,7 +314,8 @@ class Creator:
                 raise ValueError(f"{path}: ROM does not match pinned Windows build")
 
     def sanity(self):
-        for path in (*self.cli[3:], QEMU, self.options.restore_exe, INFERNO_MUX / "muxd.py"):
+        tools = [p for p in self.cli if isinstance(p, Path)]
+        for path in (*tools, QEMU, self.options.restore_exe, INFERNO_MUX / "muxd.py", SEVEN_ZIP):
             self.cmd.note(f"check staged tool {path}")
             if not self.dry and not path.is_file():
                 raise ValueError(f"staged Windows tool not found: {path}")
@@ -213,9 +333,11 @@ class Creator:
             raise ValueError("only the stock SSH ramdisk bootstrap is supported on Windows")
         ssh = Path(self.env.get("VPHONE_SSH") or
                    Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/OpenSSH/ssh.exe")
-        apfs = REPO / ".build/windows-apfs"
-        for path in (ssh, apfs / "apfs-inject.exe",
-                     Path(self.env.get("VPHONE_APFS_SFTP_SERVER") or apfs / "apfs-sftp-server.exe"),
+        self.cmd.note(f"check Windows' OpenSSH client {ssh}")
+        if not self.dry and not ssh.is_file():
+            raise ValueError(f"Windows' OpenSSH client is missing ({ssh}): add \"OpenSSH Client\" in Settings > "
+                             "System > Optional features, then run again")
+        for path in (APFS_TOOLS / "apfs-inject.exe", Path(self.env["VPHONE_APFS_SFTP_SERVER"]),
                      Path(self.env["VPHONE_RCODESIGN"])):
             self.cmd.note(f"check staged CFW tool {path}")
             if not self.dry and not path.is_file():
@@ -238,53 +360,46 @@ class Creator:
             (self.path / "cid").write_text(f"{self.vm.cid}\n", encoding="ascii", newline="\n")
 
     def resolve_ipsw(self, key, value):
-        name, size, pinned_url = FIRMWARE[key]
+        """(path, URL or None, bytes or None, SHA-256 or None) of one IPSW input."""
+        name, size, sha256, pinned_url = FIRMWARE[key]
         if value and urlsplit(value).scheme not in ("https", "http"):
             path = Path(value).resolve()
-            return path, None, size if path.name == name else None
+            return (path, None, *((size, sha256) if path.name == name else (None, None)))
         if value and value != pinned_url:
             remote_name = urlsplit(value).path.rsplit("/", 1)[-1]
             if not remote_name.lower().endswith(".ipsw"):
                 remote_name = f"{key}-{hashlib.sha256(value.encode()).hexdigest()[:12]}.ipsw"
-            return self.cache / "ipsws" / remote_name, value, size if remote_name == name else None
-        local = WORKSPACE / "firmware" / name
-        path = local if local.is_file() else self.cache / "ipsws" / name
-        return path, pinned_url, size
+            return (DOWNLOADS / remote_name, value, *((size, sha256) if remote_name == name else (None, None)))
+        return DOWNLOADS / name, pinned_url, size, sha256
 
-    def download(self, url, part):
-        self.cmd.run("curl.exe", "--location", "--fail", "--retry", "5", "--retry-all-errors",
-                     "--continue-at", "-", "--output", part, url)
-
-    def fetch_ipsw(self, path, url, wanted):
-        part = path.with_suffix(".ipsw.part")
-        if url and (self.dry or not existing(path) or (wanted is not None and path.stat().st_size != wanted)):
+    def fetch_ipsw(self, path, url, size, sha256):
+        if url and size is None and not self.dry:
+            # An unpinned URL: the server's length.
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=15) as reply:
+                    if reply.headers.get("Content-Length", "").isdigit():
+                        size = int(reply.headers["Content-Length"])
+            except OSError as exc:
+                raise RuntimeError(f"cannot reach {urlsplit(url).hostname}: {exc}") from exc
+            if size is None:
+                raise ValueError(f"{url} reports no size; download it yourself and pass its path")
+        complete = existing(path) and (size is None or path.stat().st_size == size)
+        if url and (self.dry or not complete):
+            self.cmd.note(f"download {url} into {path}")
             if not self.dry:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                if wanted is None:
-                    try:
-                        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=15) as reply:
-                            if reply.headers.get("Content-Length", "").isdigit():
-                                wanted = int(reply.headers["Content-Length"])
-                    except OSError:
-                        pass  # ZIP and BuildManifest validation still detect a truncated download.
-                if path.is_file():
-                    if not part.exists() and wanted and path.stat().st_size < wanted:
-                        path.rename(part)
-                    else:
-                        self.cmd.note(f"preserved incomplete firmware: {preserve(path)}")
-                if wanted and part.is_file() and part.stat().st_size > wanted:
-                    self.cmd.note(f"preserved oversized download: {preserve(part)}")
-            if self.dry or not (wanted and existing(part) and part.stat().st_size == wanted):
-                self.download(url, part)
-        candidate = path if existing(path) else part if url else path
-        self.cmd.note(f"verify IPSW {path} ({wanted or 'server'} bytes and readable ZIP BuildManifest)")
+                download(url, path, size, sha256, path.name)
+        elif sha256:
+            # A pinned file already in place (an earlier run's, or one copied in by hand).
+            self.cmd.note(f"verify SHA-256 {sha256}  {path}")
+            if not self.dry and complete and digest(path, "sha256", path.name) != sha256:
+                raise ValueError(f"{path} is not Apple's {path.name} (SHA-256 differs); delete it and run "
+                                 "again to download it")
+        self.cmd.note(f"verify IPSW {path} ({size or 'any'} bytes and readable ZIP BuildManifest)")
         if not self.dry:
-            if not existing(candidate) or (wanted is not None and candidate.stat().st_size != wanted):
-                raise ValueError(f"{candidate}: missing IPSW or wrong size (expected {wanted} bytes)")
-            with zipfile.ZipFile(candidate) as z:
+            if not existing(path) or (size is not None and path.stat().st_size != size):
+                raise ValueError(f"{path}: missing IPSW or wrong size (expected {size} bytes)")
+            with zipfile.ZipFile(path) as z:
                 plistlib.loads(z.read("BuildManifest.plist"))
-            if candidate != path:
-                candidate.replace(path)
 
     def firmware(self):
         for source in self.inputs.values():
@@ -297,8 +412,9 @@ class Creator:
         else:
             candidates = [self.gpu_cache, self.cache / "vphone-release" / BUNDLE]
             # Reuse the output of an existing native stock restore, not its restored disk.
-            candidates.extend(p / "drivers" / GPU_PATH for p in
-                              (WORKSPACE / "build").glob("windows-stock-cloudos-restore-*") if p.is_dir())
+            if build := workspace_path("build"):
+                candidates.extend(p / "drivers" / GPU_PATH for p in
+                                  build.glob("windows-stock-cloudos-restore-*") if p.is_dir())
         for path in candidates:
             if existing(path / MODULE) and digest(path / MODULE, "sha1").startswith("b5d95b38"):
                 return path
@@ -355,8 +471,7 @@ class Creator:
         finally:
             stock.stop(run)
         dest = work / "drivers"
-        seven_zip = CLANG64 / "7z.exe"
-        self.cmd.run(seven_zip, "x", stock.path / "Disk.img", f"-o{dest}", GPU_PATH.as_posix(), "-r", "-y")
+        self.cmd.run(SEVEN_ZIP, "x", stock.path / "Disk.img", f"-o{dest}", GPU_PATH.as_posix(), "-r", "-y")
         bundle = dest / GPU_PATH
         self.cmd.note(f"verify GPU SHA-1 starts with b5d95b38: {bundle / MODULE}")
         if not self.dry:
@@ -375,34 +490,41 @@ class Creator:
         if self.dry:
             self.extract_gpu(self.cache / "stock-cloudos-example")
         else:
+            self.drop_interrupted_extractions()
             min_space(self.cache)
-            if not (CLANG64 / "7z.exe").is_file():
-                raise ValueError(f"7-Zip APFS reader missing: {CLANG64 / '7z.exe'}")
             self.cache.mkdir(parents=True, exist_ok=True)
             self.extract_gpu(Path(tempfile.mkdtemp(prefix="stock-cloudos-", dir=self.cache)))
+
+    def drop_interrupted_extractions(self):
+        """An interrupted extraction leaves its temporary folder, and maybe its VM, behind."""
+        for old in self.cache.glob("stock-cloudos-*"):
+            if not old.is_dir():
+                continue
+            run = old / "dfu"
+            if (run / "state.json").is_file() and not (run / "stopped").exists():
+                self.cmd.tool("windows_vm.py", "stop", run)
+            self.cmd.note(f"remove an interrupted GPU-driver extraction: {old}")
+            shutil.rmtree(old)
 
     def ensure_resources(self):
         if all(existing(self.resources / name) for name in RESOURCES):
             self.cmd.note(f"using cached release resources: {self.resources}")
             return
-        archive = self.release.parent / RELEASE_ZIP
-        part = archive.with_suffix(".zip.part")
-        if not existing(archive) and not (existing(part) and part.stat().st_size == RELEASE_SIZE):
+        archive = DOWNLOADS / RELEASE_ZIP
+        if self.dry or not (existing(archive) and archive.stat().st_size == RELEASE_SIZE):
+            self.cmd.note(f"download {RELEASE_URL} into {archive}")
             if not self.dry:
-                archive.parent.mkdir(parents=True, exist_ok=True)
-                if part.exists() and part.stat().st_size > RELEASE_SIZE:
-                    self.cmd.note(f"preserved oversized download: {preserve(part)}")
-            self.download(RELEASE_URL, part)
-        self.cmd.note(f"verify SHA-256 {RELEASE_SHA256}  {archive}")
+                download(RELEASE_URL, archive, RELEASE_SIZE, RELEASE_SHA256, RELEASE_ZIP)
+        else:
+            self.cmd.note(f"verify SHA-256 {RELEASE_SHA256}  {archive}")
+            if digest(archive, "sha256") != RELEASE_SHA256:
+                raise ValueError(f"{archive}: SHA-256 differs from the official {RELEASE} asset; delete it and "
+                                 "run again to download it")
         self.cmd.note(f"extract {RESOURCE_DIR} from {archive} into {self.release}")
         if self.dry:
             return
-        candidate = archive if existing(archive) else part
-        if digest(candidate, "sha256") != RELEASE_SHA256:
-            raise ValueError(f"{candidate}: SHA-256 differs from the official {RELEASE} asset")
-        if candidate != archive:
-            candidate.replace(archive)
-        with tempfile.TemporaryDirectory(prefix="release-", dir=archive.parent) as tmp:
+        self.release.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="release-", dir=self.release.parent) as tmp:
             stage = Path(tmp) / RELEASE
             with zipfile.ZipFile(archive) as z:
                 # Unused Mac UI assets and licenses can exceed Windows MAX_PATH.
@@ -626,8 +748,8 @@ class Creator:
             self.vm.guest_tool(run, "guest-1x-logo.py", str(self.vm.cid))
 
 
-SELF_CLI = (*PYTHON, WORKSPACE / "toolchain/run-swift.py",
-            WORKSPACE / "build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe")
+def interrupted(*_):
+    raise KeyboardInterrupt
 
 
 def main():
@@ -644,11 +766,11 @@ def main():
     location.add_argument("--vm-dir", type=Path)
     parser.add_argument("--scale", type=int, choices=(1, 2, 3), default=os.environ.get("SCALE", "1"))
     parser.add_argument("--cid", type=int, default=os.environ.get("CID", "3"))
-    parser.add_argument("--cache", type=Path, default=Path(os.environ.get("VSETUP_CACHE", WORKSPACE / "cache")))
-    parser.add_argument("--rom-dir", type=Path, default=WORKSPACE / "roms/pinned")
+    parser.add_argument("--cache", type=Path, default=Path(os.environ.get("VSETUP_CACHE", SETUP_CACHE)))
+    parser.add_argument("--rom-dir", type=Path, default=ROM_DIR)
     parser.add_argument("--gpu-driver-bundle", type=Path, default=os.environ.get("GPU_DRIVER_BUNDLE"))
     parser.add_argument("--idevicerestore", dest="restore_exe", type=Path,
-                        default=os.environ.get("VPHONE_IDEVICERESTORE") or WORKSPACE / "build/windows-restore/idevicerestore.exe")
+                        default=os.environ.get("VPHONE_IDEVICERESTORE") or RESTORE_EXE)
     parser.add_argument("--through", choices=STEPS, default="booted", help="stop after recording this step")
     parser.add_argument("--keep-artifacts", action="store_true", help="retain the full restore tree after CFW")
     # An erase restore takes about 45 minutes on a TCG host (2717 s observed); keep twice that.
@@ -690,6 +812,9 @@ def main():
     if args.first_boot_check and not (Path(args.first_boot_check).is_absolute()
                                       and Path(args.first_boot_check).is_file()):
         parser.error("VPHONE_FIRST_BOOT_CHECK must name an absolute executable file")
+    # Warwin.exe stops a creation with Ctrl+Break: finish like Ctrl+C, stopping setup VMs on the way out.
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, interrupted)
     try:
         creator = Creator(args)
         print(f"VM: {args.vm} ({args.device}, iOS {args.ios}, scale {args.scale}x, CID {args.cid})", flush=True)

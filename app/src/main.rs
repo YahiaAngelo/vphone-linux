@@ -1,45 +1,88 @@
-//! Warwin.exe: opens itself in the Rio terminal, checks the runtime, lets you pick a phone and its
-//! display, boots it through setup/warwin.py with friendly progress, then shows live status with
-//! [s]creenshot, [r]estart, [d]etach and [q]uit.
+//! Warwin.exe: opens itself in the Rio terminal (installing Rio per-user when it is missing),
+//! checks the runtime and the GPU, sets up a first phone when there is none, lets you pick a phone
+//! and its display, boots it through setup/warwin.py with friendly progress, then shows live
+//! status with [s]creenshot, [i]nstall app, [r]estart, [d]etach and [q]uit.
 
+mod dialog;
 mod job;
 mod layout;
 mod phone;
+mod setup;
 mod status;
 mod term;
 mod ui;
+mod window;
 
 use std::collections::VecDeque;
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use job::{Event, Job, Log};
 use layout::{Layout, Paths};
-use phone::{Action, Phone, Translator};
+use phone::{Action, Creation, Phone, Translator};
 use term::{Console, Key};
-use ui::{ACCENT, BOLD, Choice, DIM, GREEN, Mark, RED, RESET, Steps, TEXT, YELLOW};
+use ui::{ACCENT, BOLD, Choice, DIM, GREEN, Mark, RESET, Steps, TEXT, YELLOW};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, SYSTEMTIME};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
 
-const USAGE: &str = "Warwin.exe [--here]\n\n\
-    Opens Warwin in the Rio terminal (C:\\Program Files\\Rio\\rio.exe, or $WARWIN_RIO), or in this\n\
-    console when Rio is missing or with --here.";
+const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
+    Opens Warwin in the Rio terminal, or in this console with --here. Rio is looked for in\n\
+    C:\\Program Files\\Rio, %LOCALAPPDATA%\\Programs\\Rio, PATH and Warwin's runtime\\rio; when it is\n\
+    missing, Warwin installs Rio's official portable build there (per-user, no administrator).\n\
+    WARWIN_RIO=PATH uses that rio.exe; WARWIN_RIO=none never uses Rio (this console instead);\n\
+    WARWIN_RIO=own uses only Warwin's own copy (installing it when missing).\n\
+    .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 
 const RIO_CONFIG: &str = include_str!("../res/rio.toml");
+/// The phone Warwin sets up when there is none.
+const NEW_PHONE: &str = "iPhone";
 
 fn in_rio() -> bool {
     env::var_os("WARWIN_IN_RIO").is_some() || env::var("TERM_PROGRAM").is_ok_and(|t| t.eq_ignore_ascii_case("rio"))
 }
 
+fn exe_dir() -> Option<PathBuf> {
+    env::current_exe().ok()?.parent().map(Path::to_path_buf)
+}
+
+/// Warwin's own folder beside Warwin.exe: `runtime\` in the app, the exe's folder otherwise.
+fn own_dir(dir: &Path) -> PathBuf {
+    if dir.join("runtime").is_dir() { dir.join("runtime") } else { dir.to_path_buf() }
+}
+
+/// Warwin's Rio folder: its settings, and rio.exe when Warwin installed it.
+fn rio_home(dir: &Path) -> PathBuf {
+    own_dir(dir).join("rio")
+}
+
+fn rio_setting() -> String {
+    env::var("WARWIN_RIO").unwrap_or_default()
+}
+
+fn rio_off() -> bool {
+    matches!(rio_setting().to_ascii_lowercase().as_str(), "none" | "off" | "0")
+}
+
+/// Rio as $WARWIN_RIO selects it (see USAGE).
 fn find_rio() -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = env::var_os("WARWIN_RIO").map(PathBuf::from).into_iter().collect();
+    let setting = rio_setting();
+    let own = exe_dir().map(|d| rio_home(&d).join("rio.exe"));
+    if rio_off() {
+        return None;
+    }
+    if setting.eq_ignore_ascii_case("own") {
+        return own.filter(|p| p.is_file());
+    }
+    let mut candidates: Vec<PathBuf> = (!setting.is_empty()).then(|| PathBuf::from(&setting)).into_iter().collect();
     for (var, sub) in [("ProgramFiles", r"Rio\rio.exe"), ("LOCALAPPDATA", r"Programs\Rio\rio.exe")] {
         if let Some(base) = env::var_os(var) {
             candidates.push(Path::new(&base).join(sub));
@@ -48,32 +91,65 @@ fn find_rio() -> Option<PathBuf> {
     if let Some(path) = env::var_os("PATH") {
         candidates.extend(env::split_paths(&path).map(|d| d.join("rio.exe")));
     }
+    candidates.extend(own);
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Starts `rio -e Warwin.exe ...` with Warwin's own Rio settings; false if Rio is missing or failed.
-fn relaunch_in_rio(args: &[String]) -> bool {
-    let (Some(rio), Ok(exe)) = (find_rio(), env::current_exe()) else { return false };
-    let Some(dir) = exe.parent() else { return false };
+/// Starts `rio -e Warwin.exe ...` with Warwin's own Rio settings; false if it failed.
+/// `installed`: Warwin has just installed this Rio (the new window says so).
+fn relaunch_in_rio(rio: &Path, args: &[String], installed: bool) -> bool {
+    let (Ok(exe), Some(dir)) = (env::current_exe(), exe_dir()) else { return false };
     // Rio reads (and writes its shell integration into) RIO_CONFIG_HOME instead of %LOCALAPPDATA%\rio.
-    let config = if dir.join("runtime").is_dir() { dir.join("runtime/rio") } else { dir.join("rio") };
+    let config = rio_home(&dir);
     let file = config.join("config.toml");
     if fs::read_to_string(&file).ok().as_deref() != Some(RIO_CONFIG) {
         let _ = fs::create_dir_all(&config).and_then(|_| fs::write(&file, RIO_CONFIG));
     }
     Command::new(rio)
-        .args(["--title-placeholder", "Warwin", "-w"])
-        .arg(dir)
+        .args(["--title-placeholder", window::TITLE, "-w"])
+        .arg(&dir)
         .arg("-e")
         .arg(&exe)
         .args(args)
         .env("WARWIN_IN_RIO", "1")
+        .envs(installed.then(|| ("WARWIN_RIO_INSTALLED", rio.as_os_str())))
         .env("RIO_CONFIG_HOME", &config)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .is_ok()
+}
+
+/// What the window Warwin runs in is, for the start-up list.
+enum Terminal {
+    Rio,
+    /// --here: this console, as asked.
+    Here,
+    /// This console, and why not Rio.
+    Console(String, Mark),
+}
+
+/// .ipa files handed to a second Warwin.exe (dropped on it) wait here for the running one.
+fn install_queue() -> Option<PathBuf> {
+    exe_dir().map(|d| own_dir(&d).join("install-queue.txt"))
+}
+
+fn queue_installs(files: &[PathBuf]) {
+    if let (Some(queue), false) = (install_queue(), files.is_empty()) {
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(queue) {
+            for file in files {
+                let _ = writeln!(f, "{}", file.display());
+            }
+        }
+    }
+}
+
+fn take_queued_installs() -> Vec<PathBuf> {
+    let Some(queue) = install_queue() else { return Vec::new() };
+    let Ok(text) = fs::read_to_string(&queue) else { return Vec::new() };
+    let _ = fs::remove_file(&queue);
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).collect()
 }
 
 fn local_time() -> SYSTEMTIME {
@@ -105,7 +181,7 @@ fn raise_existing() -> bool {
         return false;
     }
     unsafe { CloseHandle(mutex) };
-    let title: Vec<u16> = "Warwin\0".encode_utf16().collect();
+    let title: Vec<u16> = window::TITLE.encode_utf16().chain([0]).collect();
     let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
     if window.is_null() {
         return false;
@@ -119,24 +195,70 @@ fn raise_existing() -> bool {
     true
 }
 
+fn is_ipa(arg: &str) -> bool {
+    arg.to_ascii_lowercase().ends_with(".ipa")
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help" || a == "/?") {
         if term::attached() {
             println!("{USAGE}");
         }
         return ExitCode::SUCCESS;
     }
+    // .ipa files (dropped on Warwin.exe) as absolute paths: Rio starts Warwin in its own folder.
+    for arg in args.iter_mut().filter(|a| is_ipa(a)) {
+        if let Ok(path) = std::path::absolute(&*arg) {
+            *arg = path.display().to_string();
+        }
+    }
+    let ipas: Vec<PathBuf> = args.iter().filter(|a| is_ipa(a)).map(PathBuf::from).collect();
     let here = args.iter().any(|a| a == "--here");
-    if !here && !in_rio() && (raise_existing() || relaunch_in_rio(&args)) {
-        return ExitCode::SUCCESS;
+    let mut console = None;
+    let mut terminal = if here { Terminal::Here } else { Terminal::Rio };
+    if !here && !in_rio() {
+        if raise_existing() {
+            queue_installs(&ipas);
+            return ExitCode::SUCCESS;
+        }
+        terminal = match find_rio() {
+            Some(rio) if relaunch_in_rio(&rio, &args, false) => return ExitCode::SUCCESS,
+            Some(rio) => Terminal::Console(format!("Windows console ({} did not start)", rio.display()), Mark::Warn),
+            None if rio_off() => Terminal::Console("Windows console (Rio is off: WARWIN_RIO=none)".into(), Mark::Quiet),
+            None => {
+                // A new user: install Rio for this user, then reopen in it.
+                let console = console.insert(Console::open());
+                ui::banner(console);
+                let mut steps = Steps::new(console);
+                steps.begin(format!("Installing the Rio terminal {} (for this user, no administrator)", setup::RIO_VERSION));
+                let installed = exe_dir()
+                    .ok_or_else(|| "Warwin.exe has no folder".to_string())
+                    .and_then(|dir| setup::install_rio(&rio_home(&dir), &mut steps));
+                match installed {
+                    Ok(rio) => {
+                        steps.done();
+                        if relaunch_in_rio(&rio, &args, true) {
+                            return ExitCode::SUCCESS;
+                        }
+                        Terminal::Console("Windows console (the installed Rio did not start)".into(), Mark::Warn)
+                    }
+                    Err(why) => {
+                        steps.fail("");
+                        Terminal::Console(format!("Windows console (Rio could not be installed: {why})"), Mark::Warn)
+                    }
+                }
+            }
+        };
     }
     std::panic::set_hook(Box::new(|info| {
         eprintln!("\x1b[0m\x1b[?25h\nWarwin crashed: {info}");
         thread::sleep(Duration::from_secs(30));
     }));
-    let console = Console::open();
-    let code = App::start(&console).map_or(ExitCode::FAILURE, |app| app.run());
+    let bannered = console.is_some();
+    let console = console.unwrap_or_else(Console::open);
+    window::brand(in_rio());
+    let code = App::start(&console, terminal, bannered, ipas).map_or(ExitCode::FAILURE, |app| app.run());
     drop(console);
     code
 }
@@ -146,6 +268,9 @@ struct App<'a> {
     layout: Layout,
     paths: Paths,
     log: Log,
+    log_path: Option<PathBuf>,
+    /// .ipa files waiting to be installed into the running phone.
+    installs: Mutex<VecDeque<PathBuf>>,
 }
 
 enum Boot {
@@ -188,34 +313,11 @@ fn qemu_version(paths: &Paths) -> Result<String, String> {
     }
 }
 
-/// The NVIDIA GPU from nvidia-smi, else whether a Vulkan loader is installed.
-fn gpu() -> Result<String, String> {
-    let smi = Command::new("nvidia-smi")
-        .args(["--query-gpu=name,driver_version,memory.total", "--format=csv,noheader"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    if let Some(out) = smi.ok().filter(|o| o.status.success()) {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if let Some(line) = text.lines().next() {
-            let parts: Vec<&str> = line.split(',').map(str::trim).collect();
-            if let [name, driver, memory] = parts.as_slice() {
-                let gb = memory.trim_end_matches(" MiB").parse::<f64>().map(|m| format!(" · {:.0} GB", m / 1024.0));
-                return Ok(format!("{name} · driver {driver}{}", gb.unwrap_or_default()));
-            }
-        }
-    }
-    let system = env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| r"C:\Windows".into());
-    if system.join(r"System32\vulkan-1.dll").is_file() {
-        Ok("Vulkan runtime installed".into())
-    } else {
-        Err("no Vulkan runtime (vulkan-1.dll); install your GPU driver".into())
-    }
-}
-
 impl App<'_> {
-    fn start(console: &Console) -> Option<App<'_>> {
-        ui::banner(console);
+    fn start(console: &Console, terminal: Terminal, bannered: bool, ipas: Vec<PathBuf>) -> Option<App<'_>> {
+        if !bannered {
+            ui::banner(console);
+        }
         let mut steps = Steps::new(console);
         if !single_instance() {
             steps.line(Mark::Warn, "Warwin is already open in another window.");
@@ -237,7 +339,7 @@ impl App<'_> {
             let qemu = paths.as_ref().ok().map(qemu_version);
             *found2.lock().unwrap() = Some((paths, qemu));
         });
-        let gpu_check = thread::spawn(gpu);
+        let gpu_check = thread::spawn(setup::vulkan);
         let started = Instant::now();
         let mut dots = 0;
         while !checks.is_finished() || !gpu_check.is_finished() || dots < 4 {
@@ -263,6 +365,19 @@ impl App<'_> {
             Some(r) => row(&mut steps, Mark::Done, "Runtime", &format!("packaged · {}", r.display())),
             None => row(&mut steps, Mark::Done, "Runtime", &format!("developer checkout · {}", layout.scripts.display())),
         }
+        match terminal {
+            Terminal::Rio => match env::var("WARWIN_RIO_INSTALLED") {
+                Ok(path) => row(
+                    &mut steps,
+                    Mark::Done,
+                    "Terminal",
+                    &format!("Rio {} · installed for this user: {path}", setup::RIO_VERSION),
+                ),
+                Err(_) => row(&mut steps, Mark::Quiet, "Terminal", "Rio"),
+            },
+            Terminal::Here => {}
+            Terminal::Console(text, mark) => row(&mut steps, mark, "Terminal", &text),
+        }
         let paths = match paths {
             Ok(p) => p,
             Err(e) => {
@@ -280,14 +395,25 @@ impl App<'_> {
         }
         match &gpu {
             Ok(g) => row(&mut steps, Mark::Done, "GPU", g),
-            Err(e) => row(&mut steps, Mark::Warn, "GPU", e),
+            Err(e) => {
+                fail_and_wait(console, &mut steps, e);
+                return None;
+            }
         }
         let logs = paths.app.join("logs");
+        let log_path = logs.join(format!("warwin-{}.log", stamp()));
         let log_file = fs::create_dir_all(&logs).ok().and_then(|_| {
             prune(&logs, "warwin-", 10);
-            fs::File::create(logs.join(format!("warwin-{}.log", stamp()))).ok()
+            fs::File::create(&log_path).ok()
         });
-        Some(App { console, layout, paths, log: Arc::new(Mutex::new(log_file)) })
+        Some(App {
+            console,
+            layout,
+            paths,
+            log_path: log_file.is_some().then_some(log_path),
+            log: Arc::new(Mutex::new(log_file)),
+            installs: Mutex::new(ipas.into()),
+        })
     }
 
     fn phone_dir(&self, name: &str) -> PathBuf {
@@ -319,8 +445,12 @@ impl App<'_> {
             let (name, extra): (String, &[&str]) = match again.take() {
                 Some(name) => (name, &[]),
                 None => {
-                    let Some(name) = self.pick_phone(&mut steps) else { return ExitCode::SUCCESS };
-                    let Some(extra) = self.pick_display(&name) else { return ExitCode::SUCCESS };
+                    let Some((name, created)) = self.pick_phone(&mut steps) else { return ExitCode::SUCCESS };
+                    // A phone just set up is running already, at the display it was made with.
+                    let extra = if created { &[][..] } else {
+                        let Some(extra) = self.pick_display(&name) else { return ExitCode::SUCCESS };
+                        extra
+                    };
                     (name, extra)
                 }
             };
@@ -377,7 +507,8 @@ impl App<'_> {
         }
     }
 
-    fn pick_phone(&self, steps: &mut Steps) -> Option<String> {
+    /// The phone to start, and whether it was just set up (then it is running already).
+    fn pick_phone(&self, steps: &mut Steps) -> Option<(String, bool)> {
         let phones = match self.list() {
             Ok(p) => p,
             Err(e) => {
@@ -387,15 +518,7 @@ impl App<'_> {
             }
         };
         if phones.is_empty() {
-            steps.line(Mark::Warn, &format!("No phones yet in {}", self.paths.phones.display()));
-            let create = self.layout.scripts.join("setup/create-phone.py");
-            let hint = match &self.layout.runtime {
-                None => format!("Create one:  {} {} --name myphone", self.layout.python.display(), create.display()),
-                Some(_) => "Create one with setup\\create-phone.py --name myphone in the developer workspace (D:\\warwin\\dev\\warwin)".into(),
-            };
-            steps.line(Mark::Info, &hint);
-            ui::pause(self.console, "Press any key to close.");
-            return None;
+            return self.first_phone(steps).map(|name| (name, true));
         }
         let describe = |p: &Phone| match &p.mode {
             None => "stopped".to_string(),
@@ -404,14 +527,192 @@ impl App<'_> {
         };
         if let [only] = phones.as_slice() {
             steps.line(Mark::Done, &format!("Phone    {} · {}", only.name, describe(only)));
-            return Some(only.name.clone());
+            return Some((only.name.clone(), false));
         }
         let items: Vec<(String, String)> = phones.iter().map(|p| (p.name.clone(), describe(p))).collect();
         let default = phones.iter().position(|p| p.mode.is_some()).unwrap_or(0);
         match ui::menu(self.console, "Phone", &items, default, None, Some(8)) {
-            Choice::Picked(i) => Some(phones[i].name.clone()),
+            Choice::Picked(i) => Some((phones[i].name.clone(), false)),
             Choice::Quit => None,
         }
+    }
+
+    /// No phone yet: checks this PC, then sets one up with setup/create-phone.py (which resumes
+    /// an interrupted setup). Returns its name once it runs.
+    fn first_phone(&self, steps: &mut Steps) -> Option<String> {
+        let resuming = self.phone_dir(NEW_PHONE).join(".create-state").is_file();
+        if resuming {
+            steps.line(Mark::Info, "Setting up your iPhone was interrupted; Warwin continues where it stopped.");
+        } else {
+            steps.line(Mark::Info, &format!("No phone yet in {}. Warwin sets one up for you:", self.paths.phones.display()));
+            steps.line(Mark::Info, "iOS 26.6.2 (iPhone17,3), downloaded from Apple (about 12 GB) and installed;");
+            steps.line(Mark::Info, "it takes about 3 hours. Close Warwin any time: it continues where it stopped.");
+        }
+        let items = [
+            ("Set up my iPhone".to_string(), "download iOS, install it, start it".to_string()),
+            ("Quit".to_string(), String::new()),
+        ];
+        let title = if resuming { "Continue" } else { "First phone" };
+        if !matches!(ui::menu(self.console, title, &items, 0, None, Some(15)), Choice::Picked(0)) {
+            return None;
+        }
+        loop {
+            if !self.creation_checks(steps, resuming) {
+                ui::pause(self.console, "Press any key to close.");
+                return None;
+            }
+            match self.create(steps) {
+                Boot::Ready(_) => return Some(NEW_PHONE.to_string()),
+                Boot::Cancelled => return None,
+                Boot::Failed => {
+                    if !self.ask(" Enter: try again · q: quit ") {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Free disk space (fails below what a setup needs) and internet reachability (a warning:
+    /// the downloads may be complete already).
+    fn creation_checks(&self, steps: &mut Steps, resuming: bool) -> bool {
+        const GB: u64 = 1_000_000_000;
+        let downloaded = setup::folder_bytes(&self.paths.downloads);
+        let need = if resuming { 25 * GB } else { (60 * GB).saturating_sub(downloaded).max(25 * GB) };
+        let drive = self.paths.phones.ancestors().last().unwrap_or(&self.paths.phones).display().to_string();
+        match setup::free_bytes(&self.paths.phones) {
+            Some(free) if free < need => {
+                steps.line(Mark::Fail, &format!("Disk     {} GB free on {drive}; your iPhone needs about {} GB.", free / GB, need / GB));
+                steps.line(Mark::Info, "Free up space (or move the Warwin folder to a drive with more room), then open Warwin again.");
+                return false;
+            }
+            Some(free) => steps.line(Mark::Done, &format!("Disk     {} GB free on {drive} (needs about {} GB)", free / GB, need / GB)),
+            None => steps.line(Mark::Warn, &format!("Disk     cannot read the free space on {drive}")),
+        }
+        steps.begin("Internet");
+        let check = thread::spawn(|| {
+            ["updates.cdn-apple.com", "github.com"].into_iter().filter(|h| !setup::reachable(h)).collect::<Vec<_>>()
+        });
+        while !check.is_finished() {
+            steps.tick();
+            thread::sleep(Duration::from_millis(50));
+        }
+        let unreachable = check.join().unwrap_or_default();
+        if unreachable.is_empty() {
+            steps.detail("Apple's and GitHub's download servers answer");
+            steps.done();
+        } else {
+            steps.fail("");
+            steps.line(
+                Mark::Warn,
+                &format!("Internet: cannot reach {}; downloads wait until this PC is online", unreachable.join(", ")),
+            );
+        }
+        true
+    }
+
+    /// Runs setup/create-phone.py for NEW_PHONE as steps. q (or Ctrl+C) stops it safely: Ctrl+Break
+    /// lets it stop its setup VM; the next run continues from its last finished step.
+    fn create(&self, steps: &mut Steps) -> Boot {
+        let console = self.console;
+        let mut command = self.layout.python(&self.layout.scripts.join("setup/create-phone.py"));
+        command.args(["--name", NEW_PHONE, "--library"]).arg(&self.paths.phones).env("VPHONE_PROGRESS", "lines");
+        if env::var_os("REIMS_VGPU_STATS").is_none() {
+            command.env("REIMS_VGPU_STATS", "1");
+        }
+        steps.line(Mark::Quiet, "Press q to stop; Warwin continues where it stopped next time.");
+        let started = Instant::now();
+        let mut job = match Job::spawn_group(command, &self.log) {
+            Ok(j) => j,
+            Err(e) => {
+                steps.line(Mark::Fail, &format!("cannot run {}: {e}", self.layout.python.display()));
+                return Boot::Failed;
+            }
+        };
+        let mut creation = Creation::default();
+        let mut error = None;
+        let mut tail: VecDeque<String> = VecDeque::new();
+        let mut stopping: Option<Instant> = None;
+        console.drain();
+        loop {
+            while let Some(event) = job.next(Duration::ZERO) {
+                let line = match event {
+                    Event::Out(l) | Event::Err(l) => l,
+                    Event::Exit(code) => {
+                        if stopping.is_some() {
+                            self.after_stop(steps);
+                            return Boot::Cancelled;
+                        }
+                        if code == Some(0) {
+                            steps.done();
+                            steps.line(Mark::Done, &format!("Your iPhone is ready  ·  set up in {}", ui::elapsed(started.elapsed())));
+                            return Boot::Ready(PathBuf::new());
+                        }
+                        let why = error.take().unwrap_or_else(|| {
+                            tail.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join("\n")
+                        });
+                        steps.fail(&why);
+                        let log = self.log_path.as_ref().map(|p| format!(" Details: {}", p.display())).unwrap_or_default();
+                        steps.line(Mark::Info, &format!("Open Warwin again to continue where it stopped.{log}"));
+                        return Boot::Failed;
+                    }
+                };
+                if !line.trim().is_empty() {
+                    tail.push_back(line.trim().to_string());
+                    if tail.len() > 12 {
+                        tail.pop_front();
+                    }
+                }
+                if stopping.is_some() {
+                    continue;
+                }
+                match creation.line(&line) {
+                    Action::Step(label) => {
+                        let hint = phone::create_hint(&label);
+                        steps.begin(label);
+                        if !hint.is_empty() {
+                            steps.detail(hint);
+                        }
+                    }
+                    Action::Detail(d) => steps.detail(d),
+                    Action::Info(t) => steps.line(Mark::Info, &t),
+                    Action::Warn(t) => steps.line(Mark::Warn, &t),
+                    Action::Error(t) => error = Some(t),
+                    Action::Run(_) | Action::Ready(_) | Action::Ignore => {}
+                }
+            }
+            steps.tick();
+            match stopping {
+                Some(since) if since.elapsed() > Duration::from_secs(180) => {
+                    job.kill();
+                    self.after_stop(steps);
+                    return Boot::Cancelled;
+                }
+                Some(_) => thread::sleep(Duration::from_millis(50)),
+                None => {
+                    if let Some(Key::Char('q') | Key::Interrupt) = console.key(Duration::from_millis(50)) {
+                        stopping = Some(Instant::now());
+                        job.interrupt();
+                        steps.begin("Stopping safely");
+                        steps.detail("stopping the setup's VM; this can take a minute");
+                    }
+                }
+            }
+        }
+    }
+
+    /// After a stopped setup: a VM it left running is shut down (iOS) or powered off (setup modes).
+    fn after_stop(&self, steps: &mut Steps) {
+        if let Some(run) = phone::active_run(&self.phone_dir(NEW_PHONE)).filter(|r| status::alive(r)) {
+            let normal = run.file_name().is_some_and(|n| n.to_string_lossy().starts_with("normal-"));
+            if normal {
+                self.stop(steps, NEW_PHONE, Some(&run));
+            } else {
+                self.power_off(steps, &run);
+            }
+        }
+        steps.done();
+        steps.line(Mark::Info, "Stopped. Open Warwin again to continue setting up your iPhone.");
     }
 
     /// The display menu; returns warwin.py's extra arguments (none when the scale stays).
@@ -568,26 +869,25 @@ impl App<'_> {
         let console = self.console;
         let display = phone::display(&self.phone_dir(name)).map(|(s, size)| format!("{s}x {size}")).unwrap_or_default();
         console.write(&format!(
-            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[r]{RESET} restart   {ACCENT}[d]{RESET} detach   \
-             {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
+            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   {ACCENT}[r]{RESET} restart   \
+             {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
         ));
         let mut watch = status::Watch::new(run);
         let mut shot: Option<(Job, PathBuf, String)> = None;
+        // The .ipa being installed: its job, file, last output line and the app it opened.
+        let mut install: Option<(Job, PathBuf, String, Option<String>)> = None;
+        let mut picking: Option<Receiver<Vec<PathBuf>>> = None;
         let mut status = String::new();
         let mut next = Instant::now();
         let say = |status: &str, mark: Mark, text: &str| {
-            let (color, sign) = match mark {
-                Mark::Done => (GREEN, "*"),
-                Mark::Warn => (YELLOW, "!"),
-                Mark::Fail => (RED, "x"),
-                Mark::Info => (ACCENT, "i"),
-            };
+            let (color, sign, text_color) = mark.style();
             let text = ui::fit(text, console.columns().saturating_sub(8));
-            console.write(&format!("\r  {color}[{sign}]{RESET} {TEXT}{text}{RESET}\x1b[K\n{status}"));
+            console.write(&format!("\r  {color}[{sign}]{RESET} {text_color}{text}{RESET}\x1b[K\n{status}"));
         };
         loop {
             if Instant::now() >= next {
                 next = (next + Duration::from_secs(1)).max(Instant::now());
+                self.installs.lock().unwrap().extend(take_queued_installs());
                 if !watch.alive() {
                     console.write("\r\x1b[K");
                     return End::Stopped;
@@ -615,9 +915,58 @@ impl App<'_> {
                     }
                 }
             }
-            // Sleep to the next status update; poll a running screenshot more often.
+            if let Some(files) = picking.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                picking = None;
+                if files.is_empty() {
+                    say(&status, Mark::Quiet, "No app chosen.");
+                }
+                self.installs.lock().unwrap().extend(files);
+            }
+            if install.is_none() {
+                if let Some(ipa) = self.installs.lock().unwrap().pop_front() {
+                    let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
+                    command.arg("install").arg(&ipa).arg("--launch").arg("--vm").arg(run);
+                    let file = ipa.file_name().map_or_else(|| ipa.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    match Job::spawn(command, &self.log) {
+                        Ok(job) => {
+                            say(&status, Mark::Info, &format!("Installing {file} ..."));
+                            install = Some((job, ipa, String::new(), None));
+                        }
+                        Err(e) => say(&status, Mark::Fail, &format!("Installing {file}: {e}")),
+                    }
+                }
+            }
+            if let Some((job, ipa, last, opened)) = &mut install {
+                let file = ipa.file_name().map_or_else(|| ipa.display().to_string(), |n| n.to_string_lossy().into_owned());
+                while let Some(event) = job.next(Duration::ZERO) {
+                    match event {
+                        Event::Out(line) | Event::Err(line) if !line.trim().is_empty() => {
+                            if let Some(app) = line.trim().strip_prefix("launched ") {
+                                *opened = Some(app.to_string());
+                            }
+                            *last = line.trim().trim_start_matches("error: ").to_string();
+                        }
+                        Event::Exit(Some(0)) => {
+                            let text = match opened {
+                                Some(app) => format!("Installed {file} and opened {app}"),
+                                None => format!("Installed {file}"),
+                            };
+                            say(&status, Mark::Done, &text);
+                            install = None;
+                            break;
+                        }
+                        Event::Exit(_) => {
+                            say(&status, Mark::Warn, &format!("Could not install {file}: {last}"));
+                            install = None;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            // Sleep to the next status update; poll running jobs and the Open dialog more often.
             let mut wait = next.saturating_duration_since(Instant::now());
-            if shot.is_some() {
+            if shot.is_some() || install.is_some() || picking.is_some() {
                 wait = wait.min(Duration::from_millis(250));
             }
             match console.key(wait) {
@@ -634,6 +983,10 @@ impl App<'_> {
                         }
                         Err(e) => say(&status, Mark::Fail, &format!("Screenshot: {e}")),
                     }
+                }
+                Some(Key::Char('i')) if picking.is_none() => {
+                    say(&status, Mark::Info, "Choose .ipa files in the Open window ...");
+                    picking = Some(dialog::pick_ipas());
                 }
                 Some(Key::Char('r')) => {
                     console.write("\r\x1b[K");
