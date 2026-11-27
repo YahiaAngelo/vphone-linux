@@ -367,16 +367,12 @@ impl Bridge {
         self.kick(i, ep, now)
     }
 
-    fn guest_ready(&mut self) -> io::Result<bool> {
+    fn guest_ready(&mut self) -> io::Result<()> {
         self.guest.flush()?;
         // Bound one drain pass so a hot producer cannot starve clients and timers.
         for _ in 0..128 {
             let size = if let Some(size) = self.guest_length { size } else {
-                match self.guest.read(4) {
-                    Ok(true) => (), Ok(false) => return Ok(true),
-                    Err(e) if e.kind() == io::ErrorKind::UnexpectedEof && self.listener.is_some() => return Ok(false),
-                    Err(e) => return Err(e),
-                }
+                if !self.guest.read(4)? { return Ok(()); }
                 let size = u32::from_le_bytes(self.guest.incoming[..4].try_into().unwrap()) as usize;
                 self.guest.reset();
                 if size == 0 { continue; }
@@ -384,7 +380,7 @@ impl Bridge {
                 self.guest_length = Some(size);
                 size
             };
-            if !self.guest.read(size)? { return Ok(true); }
+            if !self.guest.read(size)? { return Ok(()); }
             self.guest_length = None;
             // Keep the guest's receive buffer between transfers.
             let data = self.guest.take(Vec::new());
@@ -412,7 +408,7 @@ impl Bridge {
             self.guest.incoming = data;
             self.guest.reset();
         }
-        Ok(true)
+        Ok(())
     }
 
     fn unlink(&mut self, command: &[u8], now: Instant) -> io::Result<()> {
@@ -589,7 +585,15 @@ impl Bridge {
                 }
             }
             wire::poll(&mut sockets, timeout)?;
-            if sockets[0].revents != 0 && !self.guest_ready()? { return Ok(()); }
+            if sockets[0].revents != 0 {
+                match self.guest_ready() {
+                    Ok(()) => (),
+                    Err(e) if self.listener.is_some() && matches!(e.kind(),
+                        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset |
+                        io::ErrorKind::ConnectionAborted | io::ErrorKind::BrokenPipe) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
             let now = Instant::now();
             for (&i, p) in client_slots.iter().zip(&sockets[client_index..]) {
                 if p.revents != 0 && self.clients[i].is_some() { self.service_client(i, now)?; }

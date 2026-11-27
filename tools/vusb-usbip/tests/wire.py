@@ -198,11 +198,17 @@ class WireTests(unittest.TestCase):
         self.assertIsNone(self.devlist())
         with self.client() as unavailable:
             self.assertEqual(op(unavailable, 3, BUSID), 1)
+        self.discover(pid=0x1281)
+        second_recovery, _ = self.devlist()
+        self.assertEqual(struct.unpack("!IIIHH", second_recovery[288:304]), (1, 3, 3, 0x05AC, 0x1281))
+        with self.import_device(second_recovery) as sock:
+            self.guest_reply(6, 0)
+            self.assertEqual(sock.recv(1), b"")
         self.expect_guest(2, 0)
         self.guest_reply(6, 0)  # a new controller reset while discovery is pending
         self.discover(pid=0x12AC, nak=True, reset_address=0x81)
         restoreos, _ = self.devlist()
-        self.assertEqual(struct.unpack("!IIIHH", restoreos[288:304]), (1, 3, 3, 0x05AC, 0x12AC))
+        self.assertEqual(struct.unpack("!IIIHH", restoreos[288:304]), (1, 4, 3, 0x05AC, 0x12AC))
         with self.client() as wrong_bus:
             self.assertEqual(op(wrong_bus, 3, b"1-2".ljust(32, b"\0")), 1)
         with self.import_device(restoreos) as sock:
@@ -275,6 +281,15 @@ class WireTests(unittest.TestCase):
         with self.import_device(record) as sock:
             sock.sendall(submit(1, 0, 1, 1, b"x"))
             self.submit_reply(sock, 1, 0, 1, 0, status=-5)
+
+    def test_guest_disconnect_while_reading_a_frame(self):
+        self.discover()
+        record, _ = self.devlist()
+        with self.import_device(record) as sock:
+            self.guest.sendall(struct.pack("<I", 4) + b"\x01")
+            self.guest.shutdown(socket.SHUT_WR)
+            self.assertEqual(sock.recv(1), b"")
+        self.assertEqual(self.proc.wait(timeout=5), 0)
 
 
 if __name__ == "__main__":
