@@ -316,6 +316,19 @@ boot-time gain. Do not disable more jobs by default: the
 document launchd retry storms, broken widgets, and failed app launches after disabling some
 dependencies.
 
+Measured 2026-11-27, packaged QEMU, final-1 at 1x, three cold starts per arm, interleaved
+(`D:\warwin\dev\tmp\bootfast\boot-timing.py`, logs `dev\logs\perf\bootfast\`):
+
+| Arm | vphoned up (s) | unlock (s) | whole launcher (s) |
+|---|---|---|---|
+| Home presses first (before) | 73.7 / 70.1 / 70.8 | 66.8 / 42.8 / 88.1 | 143.8 / 114.7 / 343.1 |
+| Edge swipe first (after) | 82.9 / 65.7 / 58.2 | 34.5 / 64.5 / 74.5 | 119.1 / 131.9 / 134.6 |
+
+The change did not measurably shorten unlocking (medians 66.8 vs 64.5 s): the minute after
+vphoned is up is SpringBoard still starting inside the guest, not the launcher's input path.
+One "before" start spent 182 s in the network check (an outlier not seen again). A start
+takes about 2 min either way, half of it booting iOS to vphoned.
+
 **Do not attempt `savevm` or migration on a normal phone.** QEMU's `apple-gfx.c` registers an
 explicit migration blocker for the reims-vgpu display; the live renderer and guest GPU object
 state have no checkpoint here. `virtio-vsock-uds.c` marks userspace vsock unmigratable because
