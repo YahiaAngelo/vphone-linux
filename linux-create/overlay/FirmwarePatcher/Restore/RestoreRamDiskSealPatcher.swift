@@ -3,6 +3,9 @@
 import VLCryptoKit
 import Foundation
 import VPhonePatchKit
+#if os(Windows)
+import VPhoneCoreKit
+#endif
 
 // MARK: - Shared State
 
@@ -424,6 +427,14 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
             throw error
         }
         return (loopPath, mount)
+#elseif os(Windows)
+        // vphone-windows: writing apfs_sealvolume needs the restore ramdisk
+        // mounted read-write (hdiutil on macOS, linux-apfs-rw as root on
+        // Linux). Windows has no APFS driver, so the seal patch refuses.
+        throw VPhoneWindowsUnsupported(
+            "mounting \(image.lastPathComponent) read-write",
+            "Windows has no APFS file system driver; run the restore ramdisk seal patch on macOS or Linux",
+        )
 #else
         let output = try run(
             "/usr/bin/hdiutil",
@@ -450,6 +461,8 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
             _ = try run("/usr/bin/umount", ["-l", device])
         }
         _ = try? run("/usr/sbin/losetup", ["-d", device])
+#elseif os(Windows)
+        throw VPhoneWindowsUnsupported("detaching \(device)", "Windows never attaches an APFS image")
 #else
         _ = try run("/usr/bin/hdiutil", ["detach", device])
 #endif

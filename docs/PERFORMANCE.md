@@ -130,6 +130,22 @@ Open on the GPU side:
 - **Shader compiles.** iOS's Metal binary archives have no AIR slice for the paravirtual GPU, so
   shaders are compiled on first use in each boot: 12-113 ms each. They are cached within a boot.
 
+On a Windows host (RTX 3060, driver 610.88, measured 2026-11-26):
+
+- metal2vulkan's in-place check of textures over host pages had no Windows path, so every such
+  texture was a shadow (copied in and out on each use), whatever its row pitch. The check now maps
+  its pages with `VirtualAlloc`; it passes for pages imported by pointer (reads, renders, shader
+  writes) in 0.26 s. NVIDIA's Windows linear images lay rows 128 bytes apart and Windows has no
+  DRM-modifier images: at 3x, the guest's 1290-pixel `RGBA16Float` surfaces (rows 10368 bytes, seen in
+  the log) go in place, and `BGRA8` ones padded as those are (5184 bytes) stay shadows: the
+  driver's rows are 5248. A width that is a multiple of 32 pixels (`1344x2796`, 448 points) puts
+  both in place.
+- Without locked clocks the GPU stays at P5 (300-870 MHz graphics, 810 MHz memory, PCIe gen 2)
+  while the guest draws 10 frames/s. `REIMS_VGPU_LOW_LATENCY_BOOST=1` asks the driver for higher
+  clocks without admin rights (below).
+- The shader cache and pipeline records live under `$HOME/.cache`, or `%LOCALAPPDATA%` where `HOME`
+  is unset: launch from one environment, or each boot starts with a cold cache.
+
 ### Current state
 
 Settings scrolling now runs at about 60-68 frames/s on average (about 37 before the TCG work above),
@@ -139,6 +155,48 @@ Where vCPU time goes while scrolling Settings (per guest process, from the recip
 [Per-process profiles](#per-process-profiles)): the Settings app about 35%, backboardd about 23%,
 SpringBoard about 6%, MTLCompilerService about 4%. In every process roughly half of the time is QEMU
 overhead (lookups, TLB refills, helpers) rather than translated guest code.
+
+### Windows host (2026-11-27)
+
+Ryzen 7 5800X (8 cores, 16 threads), RTX 3060 (driver 610.88), Windows 11, iPhone17,3 on iOS
+26.6.2 with 8 vCPUs and the `trimmed` service profile. One fresh boot per arm, measured with
+`tools/vphone-bench.py --runs 3 --ready-after 600 --guestbench 3` after 10 minutes, the window
+visible, and every build process on the host suspended. Medians of 3 runs; single runs vary by up
+to 2.5x (the first Settings scroll of a boot is the slowest), so read small differences as noise.
+
+| Arm | Settings scroll (frames/s) | Home paging (frames/s) | guestbench (s) | vCPU cores, scrolling |
+|---|---|---|---|---|
+| A. Old Windows launcher, 3x | 8.8 | 6.3 | 13.7 | 5.8 |
+| B. + the TCG switches `run-vphone.sh` sets (they had never reached QEMU on Windows), 3x | 29.5 | 21.9 | 10.7 | 3.7 |
+| C. + Windows fixes below + metal2vulkan in-place textures on Windows, 3x | 23.1 | 19.1 | 7.9 | 2.3 |
+| D. C + `REIMS_VGPU_LOW_LATENCY_BOOST=1`, 3x | 24.4 | 24.5 | 7.6 | 2.5 |
+| E. D on a `-march=x86-64-v3` ThinLTO build | 24.5 | 23.5 | 7.7 (1 clean run) | 2.3 |
+| G. D at 2x (860x1864) | 40.6 | 28.4 | 8.1 | 2.6 |
+| H. D at 1x, width rounded to 32 (448x932) | **50.7** | **31.5** | 8.0 | 2.9 |
+
+- **The TCG switches** were exported only by `run-vphone.sh`; the Windows launcher and its
+  supervisor (`tools/windows_vm.py`) now share `run-vphone-windows.qemu_env()`, which sets them.
+- **Windows fixes in QEMU:** the stdio chardev's input thread retried zero-byte reads of `NUL`
+  forever (0.4-0.8 of a host core; `chardev/char-win-stdio.c`); the main-loop thread runs above
+  normal priority and opts out of power throttling (a 1 ms wait overshot by 12 ms on average under
+  load, 0.4 ms after; `os-win32.c`, `VPHONE_MAIN_LOOP_PRIORITY=0` reverts); `get_clock()`
+  multiplies instead of a 128-bit division on QPC's 10 MHz (`include/qemu/timer.h`). Idle QEMU
+  CPU fell from about 3 cores (A) to 0.3-0.5.
+- **From 3x on, the frame rate was bound by the GPU reading guest memory.** A trace
+  (`REIMS_VGPU_TRACE`, `tools/vgpu-trace-analyze.py`) of a warm Settings scroll at 3x: about 10
+  command buffers per frame on one serial queue, busy 70% of the time, while every present imports
+  the 28.9 MB 1290x2796 RGBA16F frame surface from guest memory; `nvidia-smi dmon` showed the SMs
+  66% busy with device memory at 5-9% and 6.7 GB/s of PCIe reads. Host thread wakes (1-40 µs) and
+  the BQL (1.7 µs average wait) were not the limit. Fewer pixels moved it: 2x and 1x above.
+- **The compiler build did not matter:** E matched D. The remaining 0.5-0.7 s gaps in every run
+  are guest-side (the host idle for most of each gap).
+- **Not done:** keeping guest surfaces in VRAM under TCG. The guest sends almost no PVG coherence
+  commands, so this needs QEMU's dirty-page log (`memory_region_set_log`) fed to reims-vgpu's dirty
+  source, as KVM's is; it would bring 3x closer to the 1x numbers.
+
+The Windows launcher now defaults to everything in arm H except the scale, which belongs to the VM:
+`setup/start-vm-windows.py VM --scale 1 --align32` (or `--scale 2`, sharper text in the window at
+about 40 frames/s) changes it.
 
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
@@ -254,7 +312,7 @@ QEMU device and machine properties: `-M vresearch101,ecid=,serial=,sep-rom=,gfx-
 |---|---|---|
 | `REIMS_VGPU_LOG` | unset (silent) | Log to stderr: a level (`off`, `error`, `warn`, `info`, `debug`, `trace`), optionally followed by `,target=level` pairs |
 | `REIMS_VGPU_STATS` | off | Every second, per display: guest frames/s and longest gap, window frames/s, window GPU time (`reims-vgpu stats: ...` on stderr) |
-| `REIMS_VGPU_TRACE` | unset | File for a timeline of the device's work (`<ns> <thread> <kind> <values>`): command-buffer commit (`cbdone`), submit start and end, GPU start and end |
+| `REIMS_VGPU_TRACE` | unset | File for a timeline of the device's work (`<ns> <thread> <kind> <values>`): doorbells, FIFO commands and barriers, command-buffer commit and completion (`cbdone`: commit, submit start and end, GPU start and end), stamps, interrupts, presents. `tools/vgpu-trace-analyze.py` reads it. On Windows `ls`/Explorer show the file as 0 bytes while QEMU holds it open; the data is there |
 | `REIMS_VGPU_TRACE_DEGRADE` | off | With `REIMS_VGPU_TRACE`: write every occurrence of every degradation to the trace |
 | `REIMS_VGPU_WORK_COUNTS` | off | vphone diagnostic: each second, the metal2vulkan work counters that changed, per device (`reims-vgpu work ...`) |
 | `REIMS_VGPU_CENSUS_DIR` | unset (launcher: `runs/census`) | Census mode: degradations on reims-vgpu's fatal list are recorded in `<dir>/census-<pid>.json` and relayed instead of killing the process. The run is then not faithful to Metal |
@@ -266,6 +324,9 @@ QEMU device and machine properties: `-M vresearch101,ecid=,serial=,sep-rom=,gfx-
 | `REIMS_VGPU_WINDOW_BORDERLESS` | off | Borderless window that fills its screen |
 | `REIMS_VGPU_WINDOW_SCREENS` | display i on screen i | Comma-separated host screen indices |
 | `REIMS_VGPU_WINDOW_REFRESH` | screen's highest | Refresh rate (Hz) of the modes offered to the guest |
+| `REIMS_VGPU_LOW_LATENCY_BOOST` | off | Windows only, NVIDIA: `1` asks the driver to keep the GPU's clocks up for the window's swapchain (`VK_NV_low_latency2`'s `lowLatencyBoost`, no low-latency mode). Without admin rights, unlike locking clocks |
+| `REIMS_VGPU_GPU_TIMESTAMPS` | off | vphone diagnostic: `1` writes GPU timestamps, so `cbdone`'s GPU start/end and the stats' window GPU time are the GPU's own execution time. Off: they are the host's (submission end to completion seen), which includes the completion's latency |
+| `VPHONE_GPU_THREAD_PRIORITY` | on (Windows) | Windows only: reims-vgpu's threads and metal2vulkan's commit-to-handler threads run at `THREAD_PRIORITY_ABOVE_NORMAL`; `0` keeps NORMAL |
 
 reims-vgpu's own documentation (`reims-vgpu/docs/`) describes its other variables, which are used by
 its tests and by `reims-ctl`.
@@ -359,3 +420,36 @@ Measurement tips:
 - Wait a few minutes after boot before measuring. Post-boot work (indexing, first-launch daemons) runs
   for minutes.
 - Use one VM at a time, and note the host load.
+
+### Benchmarking on Windows
+
+Both tools drive the guest through vphoned (the run's `v.sock`) and QMP only; neither moves the host
+mouse or takes keyboard focus. Python is `D:\vphone-windows\toolchain\python-3.14.10\python.exe -B`.
+
+- `tools/guestbench/build.py` builds guestbench without a POSIX shell: MSYS2 CLANG64 `clang` and
+  `ld64.lld` against `nosdk/` (default) or `--sdk <iPhoneOS.sdk>` (e.g.
+  `D:\vphone-windows\cache\apple27\iPhoneOS.sdk`); `ld64.lld -adhoc_codesign` signs it, which the
+  guest runs as a root launchd job. `tools/guestbench/run.py --vm final-1 --runs 5` then runs it as
+  on Linux, over the vsock UDS instead of `AF_VSOCK`, and first prints the run, QEMU PID and minutes
+  since QEMU started.
+- `tools/vphone-bench.py --vm final-1 [--runs 3] [--ready-after 720] [--guestbench 5]` is the whole
+  protocol in one command: it waits until the guest's vphoned has been up `--ready-after` seconds
+  (the first boot after a service-profile change is busy for ~10 min), then per run measures a 5 s
+  idle window on the Home Screen, 4 Settings swipes down and 4 up, and 3 Home Screen page-right/left
+  pairs, then optionally guestbench. Per window it reports guest frames/s (mean, median over the
+  `REIMS_VGPU_STATS` seconds inside the window, stamped as they appear in `qemu.log`), the p95 and
+  max of the per-second longest frame gap, window GPU ms, QEMU and vCPU-thread CPU (Win32 thread
+  times; vCPUs = the cpuCount+1 busiest threads, APs plus SEP, as QEMU on Windows names no threads
+  without `-name debug-threads=on`), the `info jit` change (TB flushes), the host's other processes'
+  CPU (`host_other_cores`, GetSystemTimes minus QEMU: builds beside the VM contaminate a run) and
+  the guest's (`guest_busy_cores`, top processes, from `processes.list`). A window with no guest
+  frame, or a Settings window without Settings in front, is `valid: false` and left out of the
+  medians. JSON goes to `<run>\vphone-bench-<time>.json`; a table to stdout.
+- vphoned point input (`input.swipe`, `input.tap`, `device.screen`) answers "Active point geometry is
+  unavailable" when `display.layout`'s fresh FrontBoard monitor gets no initial layout within its
+  1.2 s limit (`observation.state: initial_layout_deadline`): seen ~5 min after boot on the busy
+  guest; at 20 min `input.swipe` worked. Normalized `input.touch_sequence` (`normalized: true`, 0..1)
+  is not bound to that geometry; vphone-bench.py falls back to it, then to QMP `input-send-event`
+  (abs 0..0x7fff and `btn left` on the usb-touchscreen). Lock state comes from `device.info`'s `lock`.
+- A cold Settings launch can exceed FrontBoard's ~16 s scene-create watchdog on a busy guest and be
+  killed (`0x8BADF00D` in `logs.crashes`); vphone-bench.py brings Settings forward warm unless `--cold`.

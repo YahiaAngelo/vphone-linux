@@ -115,36 +115,29 @@ class USBStartupTests(unittest.TestCase):
             snapshot = {}
             test = self
 
-            async def connect(_path):
+            async def connect(_host, _port):
                 self.connections += 1
                 return reader, self.wire
 
-            class Server:
-                async def __aenter__(self):
-                    return self
+            real_start_server = asyncio.start_server
 
-                async def __aexit__(self, *_args):
-                    return False
-
-                async def serve_forever(self):
-                    await asyncio.sleep(0)
-                    test.assertIsNotNone(self.bridge.device_record)
-                    snapshot.update(
-                        pid=self.bridge.pid,
-                        interfaces=self.bridge.interfaces[:],
-                        endpoints=dict(self.bridge.endpoint_sizes),
-                        pci_stage=self.bridge.pci_stage,
-                        detached=self.bridge.usb.detached.is_set(),
-                    )
-
-            async def start_server(handler, *_args):
+            async def start_server(handler, *args):
                 self.server_calls += 1
-                server = Server()
-                server.bridge = handler.__self__
+                bridge = handler.__self__
+                test.assertIsNotNone(bridge.device_record)
+                snapshot.update(
+                    pid=bridge.pid,
+                    interfaces=bridge.interfaces[:],
+                    endpoints=dict(bridge.endpoint_sizes),
+                    pci_stage=bridge.pci_stage,
+                    detached=bridge.usb.detached.is_set(),
+                )
+                server = await real_start_server(handler, *args)
+                reader.feed_eof()
                 return server
 
-            args = types.SimpleNamespace(chardev="unused", host="127.0.0.1", port=0)
-            with patch.object(vusb_usbip.asyncio, "open_unix_connection", connect), \
+            args = types.SimpleNamespace(chardev="tcp:4321", host="127.0.0.1", port=0)
+            with patch.object(vusb_usbip.asyncio, "open_connection", connect), \
                  patch.object(vusb_usbip.asyncio, "start_server", start_server), \
                  patch.object(vusb_usbip, "USB_TRACE", False), \
                  patch.object(vusb_usbip, "log") as messages:
@@ -252,11 +245,13 @@ class USBIPTests(unittest.TestCase):
                 self.assertEqual(record["event"], "usb.discover.complete")
                 self.assertEqual(record["product_id"], "12ac")
                 self.assertNotIn("payload", record)
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-
-                path.chmod(0o644)
-                vusb_usbip.usb_trace("usb.detach.complete", reason="test")
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                # The exporter enforces 0600 on POSIX; Windows inherits the
+                # parent directory ACL and stat() doesn't expose that ACL.
+                if os.name != "nt":
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    path.chmod(0o644)
+                    vusb_usbip.usb_trace("usb.detach.complete", reason="test")
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             finally:
                 (vusb_usbip.USB_TRACE,
                  vusb_usbip.USB_TRACE_FILE,
@@ -291,7 +286,7 @@ class USBIPTests(unittest.TestCase):
                 "!IIIIIi24x", writer.data[import_reply_length:import_reply_length + 48],
             )
             self.assertEqual(reply, (
-                vusb_usbip.RET_UNLINK, 3, 0, 0, 0, -errno.ECONNRESET,
+                vusb_usbip.RET_UNLINK, 3, 0, 0, 0, -104,  # USB/IP uses Linux errno
             ))
             self.assertEqual(usb.aborts, [(1, True)])
 

@@ -1,0 +1,320 @@
+# Developing Objective-C iOS apps on Windows without Xcode
+
+Build a UIKit app with native Windows LLVM and run it in a running vphone guest. This workflow
+needs neither an Apple ID nor Apple headers: the linker uses `.tbd` stubs generated locally from
+your guest, and vphoned installs and signs the IPA in the guest. This is a VM development loop,
+not signing or distribution for physical devices.
+
+Use the staged Python and CLANG64 LLVM tools from [Create the VM on Windows](CREATE-ON-WINDOWS.md).
+Run the following in PowerShell from the `vphone-linux` checkout, with the VM already running:
+
+```powershell
+$py = 'D:/vphone-windows/toolchain/python-3.14.10/python.exe'
+$sim = 'tools/vphone-sim.py'
+$vm = 'final-1'
+& $py $sim --vm $vm status
+```
+
+## 1. Generate the link-only SDK
+
+```powershell
+& $py tools/ios-stubs/generate.py --vm $vm
+```
+
+This creates `D:/vphone-windows/cache/ios-stubs/<build>/SDK`. The build's `manifest.json` records
+the iOS version, cache UUID and generated install names. Rerunning reuses the stubs for the
+same cache. For the example only, add `--framework UIKit --framework Foundation`; a later full
+run fills in the other frameworks. `--cache-dir` changes the cache root.
+
+The generator reads the guest's cache mapping and image tables, each selected Mach-O's load
+commands, and its dynamic export trie with bounded `files.read` requests. It does not copy the
+full cache, executable sections, or the local/debug `.symbols` subcache. It emits TAPI v4 for
+`arm64-ios` and `arm64e-ios` under the normal framework and library paths, including the private
+or `libSystem` sublibraries required by whole-library reexports. Current and compatibility
+versions, exported Objective-C class pairs, weak and thread-local symbols, and reexports come
+from the guest binaries. The two targets describe the same observed device-cache exports, not
+separately extracted arm64 and arm64e SDK slices.
+
+The framework inventory is filesystem-based (`/System/Library/Frameworks`); it is **not** a list
+of supported SDK APIs. A cache export can be private or only work on this guest OS. Do not
+redistribute the generated SDK; regenerate it locally from the guest you intend to use.
+
+## 2. Edit, build, install and launch
+
+The [Tap Counter example](../examples/windows-objc-app) uses `-fobjc-arc`, a UIKit window scene,
+and a button that updates a label and logs the count. `UIKitLite.h` declares only the Objective-C
+interfaces and Darwin ABI types this example uses. `Info.plist` supplies the bundle identifier,
+scene configuration, and minimum deployment version (iOS 17). Change the declarations when you
+add APIs; the stubs know symbol names, **not** types, availability, or ownership annotations.
+
+```powershell
+& $py tools/ios-run.py --vm $vm --log-contains VPhoneObjC:
+```
+
+This selects the SDK for the running guest's build, compiles `main.m` as `arm64-apple-ios17.0`,
+links with `ld64.lld`, and writes `D:/vphone-windows/build/windows-objc-app/VPhoneObjC.ipa`. Then
+it installs or replaces the app, launches it, and follows the executable's unified log. Use
+Ctrl+C to stop following logs (the app stays open), or pass `--log-seconds 15` to exit after
+a bounded capture. Logs arrive in batches; there can be small gaps between captures, including
+between the launch request and the first log window.
+
+To build and drive each step separately (substitute the build number printed by `status`):
+
+```powershell
+$sdk = 'D:/vphone-windows/cache/ios-stubs/23G90/SDK'
+$out = 'D:/vphone-windows/build/windows-objc-app'
+$id = 'com.vphone.windows.objc'
+& $py examples/windows-objc-app/build.py --sdk $sdk
+& $py $sim --vm $vm install "$out/VPhoneObjC.ipa"
+& $py $sim --vm $vm launch $id --wait-for-foreground
+& $py $sim --vm $vm logs VPhoneObjC --follow --seconds 2 --contains VPhoneObjC:
+```
+
+To copy the example, pass `--project <directory>` to `ios-run.py`. That directory's `build.py`
+must accept `--sdk`, `--llvm-bin` and `--output-dir` and write `<CFBundleExecutable>.ipa` under
+`--output-dir`; `ios-run.py` reads the bundle ID and executable from its `Info.plist`.
+
+## 3. Tap, inspect and uninstall
+
+In a second terminal, use the VM window or `vphone-sim.py` to tap **Tap me** and see **Taps: 1**.
+`ui tap` takes screen **points** (430×932 on this guest), not screenshot pixels. The sample's
+views carry accessibility identifiers, so the agent-friendly way is to read the tree and tap
+by identifier or label:
+
+```powershell
+& $py $sim --vm $vm ui describe
+& $py $sim --vm $vm ui tap-element --id tap-button
+& $py $sim --vm $vm ui wait 'Taps: 1'
+& $py $sim --vm $vm io screenshot "$out/objc-after.jpg"
+& $py $sim --vm $vm terminate $id
+& $py $sim --vm $vm uninstall $id
+```
+
+`ui describe` printed, on 23G90:
+
+```text
+frontmost app pid 593: 2 visible elements; points: frame x,y wxh, tap x,y
+[text] "Taps: 0" id=tap-count frame 75,404 280x48 tap 215,428
+[button] "Tap me" id=tap-button frame 125,474 180x56 tap 215,502.2 clickable
+```
+
+The JPEG is the guest's screenshot. Use `.png` for conversion or `--desktop` for an additional
+Windows desktop capture. Uninstall also removes the app's data. A coding agent can do all of
+this through the MCP server, see [MCP](MCP.md).
+
+## Window controls
+
+The VM window (`REIMS_VGPU_WINDOW=1`) takes the mouse and keyboard like Xcode's Simulator. It
+is on by default on Windows. Set `REIMS_VGPU_SIM_CONTROLS=0` for the plain pointer path (a
+left drag is the touchscreen's finger, the wheel does nothing); `1` turns it on on Linux. The
+title bar lists the shortcuts.
+
+| Input | Guest |
+| --- | --- |
+| left click / drag | one finger |
+| wheel, touchpad scroll | a finger dragged from the pointer, eased; a notch moves 1/24 of the screen. Slow scrolls stop where they end; fast ones lift while moving, so lists fling. Shift+wheel scrolls horizontally |
+| Ctrl+wheel | two-finger pinch around the pointer (wheel up zooms in) |
+| Alt+drag, Alt+Shift+drag | pinch mirrored about the screen centre; two-finger pan |
+| right click | long press (held at least 650 ms, longer while the button is held; drag to move) |
+| middle click | Home (as Ctrl+Shift+H) |
+| Ctrl+Shift+H | Home button (Consumer Menu): goes Home, wakes and unlocks a guest without passcode, dismisses Siri |
+| Ctrl+Shift+A | app switcher (Consumer Menu pressed twice) |
+| Ctrl+L | lock button (Consumer AL Terminal Lock): locks. The Ctrl press already wakes a dark guest, so Ctrl+L there wakes and locks again; wake with Ctrl+Shift+H |
+| Ctrl+Up, Ctrl+Down | volume up, down (Consumer Volume Increment/Decrement) |
+| Ctrl+S | PNG of the screen in `<run>/screenshots/` (`$VPHONE_SCREENSHOT_DIR` overrides), logged in `qemu.log` |
+| Ctrl+1, Ctrl+2 | window at the guest's pixels 1:1, or fitted to the screen again (the default) |
+
+Other keys go to the guest's USB keyboard by position while the window has focus. A shortcut's
+key never reaches the guest. The window keeps the screen's aspect ratio when resized and shows
+the host arrow over the image.
+
+Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
+buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on
+Windows, `0` off) of consumer keys, which SpringBoard takes as built-in buttons (`source:builtin`
+in its log). The lock key is AL Terminal Lock, not the side button (Consumer Power, `sendkey
+power`): SpringBoard takes a side-button press on the TCG guest as held and opens Siri's setup
+sheet (5 of 5 presses, USB or vphoned `input.hid`). iOS drops a Terminal Lock press shorter than
+about 0.1–0.2 s, so usb-kbd reports it held 300 ms. Rotation has no HID usage and stays with
+`vphone-sim.py` (`display.rotation`).
+
+Verified on runs normal-26 and normal-27 (1x, 448x932) by messages posted to the window (evidence:
+`D:/vphone-windows/logs/controls/`, `results.json`): left click (opens a Settings row), left
+drag and wheel (scroll Settings), WM_MOUSEHWHEEL (Home pages), Shift+wheel (Home page 1 to the
+Today view; the other direction did not page), right click (Home icon context menu), middle
+click, Ctrl+Shift+H, Ctrl+Shift+A (switcher), Ctrl+L (locks, 4 of 4), Ctrl+S. Ctrl+Up/Down
+reach SpringBoard (`RECEIVED volumeIncreasePress`), but it refuses the change: "SpringBoard can
+change the volume only if the current route has volume control" — the Windows launcher gives the
+guest no audio device; `vphone-sim.py ui button volume-up` sets the level through vphoned
+instead. Not verified: Ctrl+wheel and Alt-drag pinch, Alt+Shift pan, and Ctrl+1/Ctrl+2 (at 1x on a
+1080-high screen both sizes are 448x932).
+
+`REIMS_VGPU_SIM_TEST_FOCUS=1` (Windows, a test switch, off by default) lets a test drive the
+window with `PostMessage` without taking focus or the cursor: the window acts as focused, takes
+keys SDL gives no window, and SDL is not told the pointer left. Posted Shift still drops after
+each SDL pump (SDL checks `GetKeyState`), so post it with each wheel event.
+
+## Simulator commands
+
+`tools/vphone-sim.py` mirrors `xcrun simctl` (and idb's UI commands) for the running VM. Every
+command takes `--vm`, and `--json` for the raw result. What vphoned cannot do is left out
+rather than faked: there is no remote-notification (`push` refuses), privacy (TCC) or
+appearance (light/dark) method, and the guest has no `log` binary, so logs are collected from
+the moment of the call on.
+
+| simctl / idb | vphone-sim.py | Notes |
+| --- | --- | --- |
+| `boot`, `shutdown` | `boot [--no-unlock] [--no-window]`, `shutdown [--dry-run]` | wrap `setup/start-vm-windows.py`; `boot` on a running VM only unlocks it |
+| `list`, `getenv`-like status | `list`, `status` | status: run, QEMU PID, iOS build, lock state, screen points, foreground app |
+| — | `unlock` | `screen.unlock`, then a swipe-up (see below) |
+| `install`, `uninstall`, `launch`, `terminate`, `listapps` | same names | `launch --wait-for-foreground` waits for RunningBoard's confirmation |
+| `get_app_container ID [app\|data]` | same | `apps.info`, `apps.data_dir` |
+| `openurl` | `openurl URL` | |
+| `io screenshot` | `io screenshot FILE\|- [--max-dimension N]` | `-` writes the guest JPEG to stdout |
+| `io recordVideo` | `io recordVideo FILE.mp4 [--fps 4] [--seconds S]` | screenshots at up to `--fps`; mp4 when `ffmpeg` is on PATH or `$FFMPEG`, else `FILE-frames/` with an ffconcat list of real frame times |
+| `spawn log stream` | `logs [PROCESS] [--bundle ID] [--follow] [--contains T]` | `logs.syslog`, ≤60 s per capture |
+| crash logs | `crashes [ID]`, `crashes --show PATH [--out FILE]` | termination reason and crashed thread |
+| `pbcopy`, `pbpaste`, `location` | same | |
+| idb `ui describe-all`, `describe-point` | `ui describe [--clickable-only]`, `ui element-at X Y` | flat `ui.tree`: role, label, id, value, frame |
+| idb `ui tap`, `swipe`, `text`, `key`, `button` | `ui tap`, `double-tap`, `long-press`, `swipe`, `type [--paste]`, `key`, `button` | buttons: home, lock, power, volume-up/down, mute, wake, app-switcher |
+| tap by label | `ui tap-element TEXT\|--id ID [--role button]`, `ui wait TEXT [--gone]` | `ui.tap_element`, `ui.wait` |
+| `file` push/pull | `file push\|pull\|ls\|rm PATH [--app ID]` | `--app` makes PATH relative to the data container; pushed files are chowned to mobile |
+| port forward | `forward add\|remove\|list` | QEMU slirp host forwards |
+
+`lock` checks that the screen really went off; on the TCG guest the side-button press is often
+seen as held, so it fails (4 of 7 presses on normal-13) or leaves Siri's setup sheet over the
+Lock Screen. `app-switcher` is a swipe up from the bottom edge that rests before lifting, sent
+as vphoned edge touches: from the plain touchscreen SpringBoard starts no system gesture.
+`screen.screenshot` reads black for a few seconds while the switcher animates.
+Text typed before a field has focus is lost: tap the field, wait for it, then `ui type` (or
+`--paste`). Right after an app launches, `ui describe` can fail with `AX element query failed
+(-25216)` for a few seconds; retry.
+
+### Unlock on Windows boots
+
+`screen.unlock` lights the screen and presses Home until SpringBoard reports the Lock Screen
+gone. Its 10 s default is too short for the TCG guest: on run normal-13 (3 min after boot) the
+same call with `timeout_ms: 60000` unlocked in 20.6 s. `start-vm-windows.py` (and
+`vphone-sim.py unlock`) therefore give it 60 s and, if the guest is still locked, play the Lock
+Screen's swipe-up: first through QMP `input-send-event` on the usb-touchscreen (the path the
+window's own drag takes, without the host cursor), then as vphoned bottom-edge touches, which
+unlike `input.swipe` do not need the display geometry a locked guest may lack. Lock state comes
+from `device.snapshot`, because `device.screen` fails with "Active point geometry is
+unavailable" while the guest settles.
+
+Verified on normal-13: `ui button lock` then `unlock` returned unlocked in 13.1 s through
+`screen.unlock`. The swipe fallbacks are wired but not proven on a Lock Screen: both isolated
+attempts were covered by the Siri sheet the lock press had opened. A QMP touchscreen tap and a
+vphoned normalized tap each incremented the Tap Counter, so both input paths reach the guest.
+Evidence: `D:/vphone-windows/logs/sim/`.
+
+## Verified on iOS 26.6.2 (23G90)
+
+```powershell
+& $py -B -u tools/ios-stubs/generate.py --vm final-1 --framework UIKit --framework Foundation
+& $py -B -u tools/ios-stubs/generate.py --vm final-1 --jobs 6
+```
+
+```text
+51 link paths (51 generated), 2,637,590 raw bytes in 191 range requests
+368 link paths (317 generated), 17,502,574 raw bytes in 778 range requests
+```
+
+The two passes transferred about 20 MB of raw cache data and produced 368 stubs (~30 MB).
+LLVM successfully extracted the UIKit `arm64e` and SwiftUI `arm64` slices from generated
+stubs. The app template links for `arm64` against the same SDK.
+
+```powershell
+$out = 'D:/vphone-windows/build/windows-objc-app'
+# In the first terminal:
+& $py -B -u tools/ios-run.py --vm final-1 --log-seconds 35 --log-contains VPhoneObjC:
+# In a second terminal, after the launch PID appears:
+& $py -B -u $sim --vm final-1 io screenshot "$out/counter-before-23G90.jpg"
+& $py -B -u $sim --vm final-1 ui tap 215 502
+& $py -B -u $sim --vm final-1 io screenshot "$out/counter-after-23G90.jpg"
+```
+
+The runner uploaded 6,822 bytes, installed in 14.2 s, and reported
+`com.vphone.windows.objc: 745`. vphoned's `apps.foreground` independently returned PID 745,
+`source: runningboard`, `verified: true`. The tap returned `{"x": 215, "y": 502}`; the two
+1290×2796 screenshots showed **Taps: 0** and **Taps: 1**, respectively. The captured guest log
+contained `20:17:49 notice : VPhoneObjC: tapped 1`.
+
+### Third-party IPAs
+
+On the same iOS build, with no Apple Account signed in:
+
+| Publisher release | Observed result |
+| --- | --- |
+| [iSH 1.3.2 (494)](https://github.com/ish-app/ish/releases/tag/builds/494) | Installed in 12.2 s. RunningBoard confirmed it in the foreground; the initially blank terminal later showed the Alpine welcome message and shell prompt. |
+| [PPSSPP 1.20.4](https://github.com/hrydgard/ppsspp/releases/tag/v1.20.4) | Installed in 10.9 s. Launch returned PID 0 without foreground confirmation, and the screen remained on Home. |
+
+These were public publisher IPAs, not App Store downloads or builds from source.
+Full guest captures and install logs are in `D:/vphone-windows/build/ish-build-494/`
+and `D:/vphone-windows/build/ppsspp-v1.20.4/`.
+
+## 4. Debug, network and services
+
+- Debug the running app with LLDB from Windows: `tools/vphone-debug.py`, see
+  [Debug with LLDB from Windows](TOOLS.md#debug-with-lldb-from-windows).
+- Apps have internet access through the VM's NAT network (Safari and HTTPS verified); see
+  [Guest network](CREATE-ON-WINDOWS.md#guest-network).
+- The App Store app launches, but its storefront shows **Cannot Connect**. Guest logs show
+  Anisette error `-45061` and Mescal context establishment failures; these do not establish
+  the root cause. Apple Account and iCloud sign-in were not tested. Use a real device for
+  development that depends on these services.
+
+## SwiftUI with Apple's SDK
+
+The link-only SDK above cannot compile SwiftUI. This workflow uses the staged Windows x64
+Swift 6.4.1 launcher (`../toolchain/run-swift.py`), CLANG64's `ld64.lld` and `llvm-libtool-darwin`,
+and `rcodesign` from the [Windows toolchain](CREATE-ON-WINDOWS.md#before-you-start).
+Download your own `Xcode_27.1.xip` from [Apple Developer Downloads](https://developer.apple.com/download/all/?q=xcode)
+(Apple Account required). Keep the SDK local; it is not part of this checkout.
+
+From the checkout in PowerShell, stage the SDK once:
+
+```powershell
+$sdk = '../cache/apple27'
+& $py -B tools/ios-sdk-from-xip.py 'D:/path/to/Xcode_27.1.xip' $sdk
+```
+
+The tool streams only into `iPhoneOS.sdk`, `swift/iphoneos` and `clang` on NTFS; it does not
+write a full unpacked Xcode or CPIO. Re-run the same command to resume an interrupted
+`<output>.partial`, or to verify a completed tree against its SHA-256 manifest. `--cpio`
+accepts an already unpacked `Content.cpio` instead. An already staged SDK with that layout
+can be used directly.
+
+With the guest running and unlocked, build, sign, install, launch and follow logs in one command:
+
+```powershell
+& $py -B -u tools/swift-ios-build.py examples/windows-swiftui-app --sdk $sdk `
+  --run --vm $vm --log-contains VPhoneSwiftUI:
+```
+
+Open **Northern Ridge** and tap **Mark visited** to see the state change and emit a log.
+Ctrl+C stops the log stream without closing the app; `--log-seconds` bounds collection.
+Omit `--run` to build without a VM. The default output is `../build/windows-swiftui-app/`
+with `VPhoneSwiftUI.app`, `VPhoneSwiftUI.ipa` and reusable `swiftpm/` scratch data.
+The host signs ad hoc and vphoned prepares the IPA for the guest; this does not provision
+an app for a physical iPhone.
+
+For your own package, use a SwiftPM executable product with a SwiftUI `App` entry point.
+An optional `Info.plist` in the package root overrides bundle metadata; set a unique
+`CFBundleIdentifier`, and keep `MinimumOSVersion` (default `17.0`) consistent with `Package.swift`.
+Set `CFBundleExecutable` or pass `--product` if there is more than one executable.
+SwiftPM copyable resources are included and can be read through `Bundle.module`.
+Xcode projects, Apple host macro plugins and `.xcassets` compilation are not supported.
+For state with SDK 27, use `ObservableObject` with `@StateObject`, as in the example:
+the SDK's `@State` macro requires an Apple host plugin.
+
+On this host the example's SwiftPM command took **112.97 s** with an empty scratch directory
+and **1.60 s** on the immediate unchanged build; signing and IPA packaging took **0.20 s**
+and **0.09 s**, respectively. The 65,796-byte IPA was installed and confirmed foreground on
+iOS 26.6.2 (23G90). The 1290×2796 list screenshot is in
+`D:/vphone-windows/logs/swift/field-guide.jpg`.
+
+## Limits
+
+- The linker stubs do not supply Apple headers, Clang or Swift modules, asset compilers,
+  provisioning, simulator slices, or guarantees about running on older iOS releases.
+- For the xtool workflow, see [iOS app development on Linux](APP-DEVELOPMENT.md).

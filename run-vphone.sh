@@ -194,8 +194,9 @@ args+=(-display none)
 #              only sends a credit update once its 512 KiB window is nearly full, so a
 #              host-to-guest stream stalls after 256 KiB unless the host socket's
 #              SO_VM_SOCKETS_BUFFER_SIZE is >= 512 KiB (vphoned-update.sh sets it).
-# Default: vhost (63 MB/s uploads vs 26 for uds, and plain AF_VSOCK/socat work). VSOCK=auto
-# picks uds when this QEMU has the device (qemu branch vsock-uds).
+# Default: vhost (63 MB/s uploads vs 26 for the earlier vsock-uds branch, and plain
+# AF_VSOCK/socat work). VSOCK=auto picks uds when this QEMU has the device
+# (qemu/hw/virtio/virtio-vsock-uds.c).
 CID=${CID:-3}
 VSOCK=${VSOCK:-vhost}
 VSOCK_DIR=${VSOCK_DIR:-/tmp/vphone-vsock}

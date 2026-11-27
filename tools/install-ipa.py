@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Install an .ipa into the running guest through vphoned, and optionally launch it.
 
-    tools/install-ipa.py APP.ipa [--launch BUNDLE_ID] [--cid CID]
+    tools/install-ipa.py APP.ipa [--launch BUNDLE_ID] [--cid CID] [--vsock TARGET]
 
 The archive is uploaded with `PUT /v1/files/content` to the guest's cache directory, then
 `apps.install` signs it inside the guest (vphone's signer), registers it and deletes the upload.
 No Apple ID or host-side signing is needed, so an unsigned `xtool dev build --ipa` works.
-CID defaults to $CID or 3 (run-vphone.sh's default).
+CID defaults to $CID or 3 (run-vphone.sh's default). The guest is reached over AF_VSOCK, or
+through QEMU's virtio-vsock-uds-pci when --vsock (default $VSOCK_UDS) names its host side, a
+Unix socket or tcp:HOST:PORT; that is the only way on Windows (run-vphone-windows.py
+--vsock-uds / --vsock-tcp-port). On Linux, $VSOCK_DIR/$CID.sock is used when it exists.
 """
 import argparse
 import json
@@ -18,7 +21,23 @@ import time
 PORT = 1339
 
 
+def vsock_uds():
+    """tools/vsock-uds-connect.py as a module (its name is not importable)."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vsock-uds-connect.py")
+    spec = importlib.util.spec_from_file_location("vsock_uds_connect", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def connect(cid):
+    """cid: a guest CID for AF_VSOCK, or the host side of virtio-vsock-uds-pci (a str)."""
+    if isinstance(cid, str):
+        try:
+            return vsock_uds().connect(cid, PORT, timeout=600)
+        except OSError as error:
+            sys.exit(f"{cid}: {error}")
     s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     # Linux caps the send credit at this socket's buffer (256 KiB by default) and iOS sends a
     # credit update only when its 512 KiB window is nearly full: a bigger body would stall.
@@ -66,7 +85,17 @@ def main():
     ap.add_argument("ipa")
     ap.add_argument("--launch", metavar="BUNDLE_ID", help="launch this app after installing it")
     ap.add_argument("--cid", type=int, default=int(os.environ.get("CID", "3")))
+    ap.add_argument("--vsock", metavar="TARGET", default=os.environ.get("VSOCK_UDS"),
+                    help="virtio-vsock-uds-pci host side: Unix socket path or tcp:HOST:PORT")
     args = ap.parse_args()
+    if not args.vsock:
+        uds = f"{os.environ.get('VSOCK_DIR', '/tmp/vphone-vsock')}/{args.cid}.sock"
+        if os.path.exists(uds):  # a VSOCK=uds VM
+            args.vsock = uds
+        elif not hasattr(socket, "AF_VSOCK"):
+            ap.error("this host has no AF_VSOCK: pass --vsock (the VM's virtio-vsock-uds-pci socket)")
+    if args.vsock:
+        args.cid = args.vsock
 
     data = open(args.ipa, "rb").read()
     guest_path = f"/var/root/Library/Caches/{os.path.basename(args.ipa)}"

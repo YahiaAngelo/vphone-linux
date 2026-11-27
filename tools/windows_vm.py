@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Start, inspect and stop a supervised native Windows vphone VM."""
+
+import argparse
+from contextlib import ExitStack
+from importlib import import_module
+import json
+import math
+import os
+from pathlib import Path
+import plistlib
+import socket
+import struct
+import subprocess
+import sys
+import time
+import uuid
+
+# The embedded Windows Python ignores the script directory on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+TOOLS = Path(__file__).resolve().parent
+REPO = TOOLS.parent
+WORKSPACE = REPO.parent
+CLANG64 = WORKSPACE / "toolchain/msys64/clang64/bin"
+# VPHONE_QEMU selects another build (e.g. a variant under build/variants) for every boot,
+# including the ones setup/start-vm-windows.py makes.
+QEMU = Path(os.environ.get("VPHONE_QEMU") or WORKSPACE / "build/qemu-pvg/qemu-system-aarch64.exe")
+INFERNO_MUX = WORKSPACE / "vendor/inferno-muxd"
+STAGES = {"dfu": {0x1227}, "recovery": {0x1281}, "restoreos": {0x12AB, 0x12A8, 0x12AC}}
+DEVICE_RECORD = struct.Struct("!256s32sIIIHHHBBBBBB")
+
+
+def port(value):
+    number = int(value)
+    if not 1 <= number <= 65535:
+        raise argparse.ArgumentTypeError("port must be between 1 and 65535")
+    return number
+
+
+def positive_seconds(value):
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("duration must be finite and positive")
+    return seconds
+
+
+def restore_tree(vm):
+    trees = sorted(p for p in Path(vm).glob("*_Restore") if p.is_dir())
+    if len(trees) != 1:
+        raise ValueError(f"expected one *_Restore directory in {vm}; found {len(trees)}")
+    return trees[0]
+
+
+def python_tool(name, *args):
+    return [sys.executable, "-B", "-u", TOOLS / name, *map(str, args)]
+
+
+def read_state(run):
+    path = Path(run).resolve() / "state.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"no running VM state in {path.parent}; see supervisor.log") from exc
+
+
+def usb_device(usbip_port, timeout=0.5):
+    """Return (vendor, product) from a USB/IP devlist without importing the device."""
+    with socket.create_connection(("127.0.0.1", usbip_port), timeout) as sock, sock.makefile("rb") as stream:
+        sock.sendall(struct.pack("!HHI", 0x0111, 0x8005, 0))
+        version, code, status, count = struct.unpack("!HHII", stream.read(12))
+        if (version, code, status) != (0x0111, 5, 0) or count > 1:
+            raise ValueError("unexpected USB/IP devlist reply")
+        if count:
+            record = DEVICE_RECORD.unpack(stream.read(DEVICE_RECORD.size))
+            return record[5], record[6]
+    return None
+
+
+def stage_matches(device, stage):
+    return device is not None and device[0] == 0x05AC and device[1] in STAGES[stage]
+
+
+def usb_label(device):
+    return "%04x:%04x" % device if device else "detached"
+
+
+def wait_for_stage(run, stage, timeout=180):
+    state = read_state(run)
+    usbip_port = state["ports"].get("usbip")
+    if usbip_port is None:
+        raise ValueError("this VM was started without USB/IP")
+    return _wait_usb(usbip_port, stage, time.monotonic() + timeout, lambda: read_state(run))
+
+
+def _wait_usb(usbip_port, stage, deadline, check):
+    device = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        check()
+        try:
+            device = usb_device(usbip_port, min(0.5, remaining))
+        except (OSError, struct.error):
+            device = None
+        if stage_matches(device, stage):
+            return device
+        time.sleep(0.15)
+    raise TimeoutError(f"timed out waiting for {stage}; last USB stage: {usb_label(device)}")
+
+
+def _write_json(path, data):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def _reserve_ports(requested, stack):
+    sockets = {}
+    # Hold the explicitly requested ports first; an automatic port cannot take one.
+    for purpose, number in sorted(requested.items(), key=lambda pair: pair[1] is None):
+        sock = stack.enter_context(socket.socket())
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind(("127.0.0.1", number or 0))
+        sockets[purpose] = sock
+    return sockets
+
+
+def _qmp(ports, name, *, quit_vm=False):
+    with socket.create_connection(("127.0.0.1", ports["qmp"]), 1) as sock, sock.makefile("rb") as stream:
+        def reply(request_id):
+            while line := stream.readline():
+                message = json.loads(line)
+                if request_id is None and "QMP" in message:
+                    return message
+                if request_id is not None and message.get("id") == request_id:
+                    if "return" not in message:
+                        raise RuntimeError(f"QMP {request_id}: {message}")
+                    return message["return"]
+            raise ConnectionError("QMP closed the connection")
+
+        def execute(command):
+            sock.sendall(json.dumps({"execute": command, "id": command}).encode() + b"\n")
+            return reply(command)
+
+        reply(None)
+        execute("qmp_capabilities")
+        if execute("query-name").get("name") != name:
+            raise RuntimeError("the QMP listener is not this VM")
+        if quit_vm:
+            execute("quit")
+
+
+def terminate(process):
+    if process is not None and process.poll() is None:
+        process.terminate()
+        process.wait(8)
+
+
+def _check_workers(run, children):
+    if (run / "stop").exists():
+        raise InterruptedError("stop requested")
+    for name, child in children.items():
+        if (status := child.poll()) is not None:
+            raise RuntimeError(f"{name} exited with status {status}; see {run / (name + '.log')}")
+
+
+def _wait_listening(run, children, worker, marker, deadline):
+    log = run / f"{worker}.log"
+    while True:
+        _check_workers(run, children)
+        if marker in log.read_bytes():
+            return
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"{worker} did not become ready; see {log}")
+        time.sleep(0.1)
+
+
+def _start_worker(run):
+    import msvcrt
+
+    launch = json.loads((run / "launch.json").read_text(encoding="utf-8"))
+    vm = Path(launch["vm"])
+    mode = launch["mode"]
+    name = launch["name"]
+    deadline = time.monotonic() + launch["timeout"]
+    children = {}
+    ports = {}
+    try:
+        with ExitStack() as resources, (vm / ".windows-qemu.lock").open("a+b") as lock:
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError(f"bundle locked by another launcher: {vm}") from exc
+            try:
+                reservations = _reserve_ports(launch["ports"], resources)
+                ports = {key: sock.getsockname()[1] for key, sock in reservations.items()}
+                launcher = import_module("run-vphone-windows")
+                opts = argparse.Namespace(vm=vm, qemu=Path(launch["qemu"]), qmp_port=ports["qmp"],
+                                          vusb_port=ports.get("vusb"), no_gfx=launch["no_gfx"],
+                                          headless=launch["headless"], cid=launch.get("cid", 3), vsock_tcp_port=None,
+                                          vsock_uds=Path(launch["vsock_uds"]) if launch["vsock_uds"] else None)
+                if opts.vsock_uds:
+                    opts.vsock_uds.parent.mkdir(parents=True, exist_ok=True)
+                command = launcher.qemu_command(opts) + ["-name", name]
+                if mode != "dfu":
+                    config = plistlib.loads((vm / "config.plist").read_bytes())
+                    nvram = vm / config["nvramStorage"]
+                    subprocess.run(python_tool("nvram-autoboot.py", nvram, "--auto-boot",
+                                               "false" if mode == "recovery" else "true"), check=True)
+                ecid = int((vm / "ecid").read_text(encoding="ascii").strip(), 16)
+                env = launcher.qemu_env(opts, os.environ)
+                env["PATH"] = os.pathsep.join((str(CLANG64), env.get("PATH", "")))
+                if env.get("VPHONE_USB_TRACE") == "1":
+                    env.setdefault("VPHONE_USB_TRACE_FILE", str(run / "usb-trace.jsonl"))
+
+                def spawn(key, argv, cwd, *release):
+                    with (run / f"{key}.log").open("wb") as log:
+                        for port_key in release:
+                            reservations[port_key].close()
+                        children[key] = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                                         stdout=log, stderr=subprocess.STDOUT)
+
+                _check_workers(run, children)
+                qemu_ports = ("qmp", "vusb") if opts.vusb_port else ("qmp",)
+                spawn("qemu", command, vm, *qemu_ports)
+                while True:
+                    _check_workers(run, children)
+                    try:
+                        _qmp(ports, name)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("QMP did not become ready") from None
+                        time.sleep(0.1)
+                device = None
+                if "usbip" in ports:
+                    spawn("usbip", python_tool("vusb-usbip.py", f"tcp:{ports['vusb']}", "--port", ports["usbip"]),
+                          run, "usbip")
+                    _wait_listening(run, children, "usbip", b"USB/IP listening on ", deadline)
+                    device = _wait_usb(ports["usbip"], mode, deadline, lambda: _check_workers(run, children))
+                if "mux" in ports:
+                    spawn("mux", python_tool("vusb-muxd.py", "--usbip-port", ports["usbip"],
+                                             "--port", ports["mux"], "--inferno-mux", launch["inferno_mux"]),
+                          run, "mux")
+                    _wait_listening(run, children, "mux", b"usbmuxd listening on ", deadline)
+                _write_json(run / "state.json", {
+                    "vm": str(vm), "run": str(run), "mode": mode, "ports": ports, "ecid": f"0x{ecid:016x}",
+                    "initial_usb": usb_label(device) if "usbip" in ports else None,
+                    "pids": {key: child.pid for key, child in children.items()},
+                })
+                while children["qemu"].poll() is None and not (run / "stop").exists():
+                    _check_workers(run, children)
+                    time.sleep(0.2)
+            finally:
+                try:
+                    qemu = children.get("qemu")
+                    if qemu is not None and qemu.poll() is None:
+                        try:
+                            _qmp(ports, name, quit_vm=True)
+                            qemu.wait(8)
+                        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                            print(f"QMP quit failed ({exc}); terminating owned QEMU", flush=True)
+                            terminate(qemu)
+                finally:
+                    try:
+                        terminate(children.get("mux"))
+                    finally:
+                        terminate(children.get("usbip"))
+    except InterruptedError:
+        pass
+    finally:
+        (run / "state.json").unlink(missing_ok=True)
+        (run / "stopped").touch()
+
+
+def start(options):
+    """Launch a detached supervisor and return its state once QMP and USB are ready."""
+    vm = options.vm.resolve(strict=True)
+    qemu = options.qemu.resolve(strict=True)
+    run = options.run.resolve()
+    mode = options.mode
+    if mode == "normal" and any((options.vusb_port, options.usbip_port, options.mux_port)):
+        raise ValueError("the normal boot path does not start restore USB services")
+    if options.no_mux and options.mux_port:
+        raise ValueError("--no-mux cannot be used with --mux-port")
+    if options.vsock_uds:
+        help_text = subprocess.check_output(python_tool("run-vphone-windows.py", "--help"), text=True)
+        if "--vsock-uds" not in help_text:
+            raise ValueError("run-vphone-windows.py does not support --vsock-uds")
+    ports = {"qmp": options.qmp_port}
+    if mode != "normal":
+        ports.update(vusb=options.vusb_port, usbip=options.usbip_port)
+        if not options.no_mux:
+            ports["mux"] = options.mux_port
+    explicit = [n for n in ports.values() if n is not None]
+    if len(explicit) != len(set(explicit)):
+        raise ValueError("QMP, VUSB, USB/IP and mux must use distinct ports")
+    launch = {
+        "vm": str(vm), "qemu": str(qemu), "name": "vphone-" + uuid.uuid4().hex,
+        "ports": ports, "mode": mode, "timeout": options.timeout,
+        "no_gfx": options.no_gfx or not (options.gfx or options.headless or mode == "normal"),
+        "headless": options.headless,
+        "inferno_mux": str(options.inferno_mux.resolve()),
+        "cid": getattr(options, "cid", 3),
+        "vsock_uds": str(options.vsock_uds.resolve()) if options.vsock_uds else None,
+    }
+    run.mkdir(parents=True)
+    _write_json(run / "launch.json", launch)
+    with (run / "supervisor.log").open("wb") as log:
+        worker = subprocess.Popen(python_tool("windows_vm.py", "_supervise", run), cwd=run,
+                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                  creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    try:
+        while worker.poll() is None:
+            try:
+                return read_state(run)
+            except RuntimeError:
+                time.sleep(0.15)
+    except KeyboardInterrupt:
+        stop(run)
+        raise
+    raise RuntimeError(f"VM startup failed; see {run / 'supervisor.log'}")
+
+
+def stop(run):
+    """Ask the run's supervisor to QMP quit and reap only its own children."""
+    run = Path(run).resolve()
+    if not (run / "launch.json").is_file():
+        raise ValueError(f"not a Windows VM run: {run}")
+    if not (run / "stopped").exists():
+        (run / "stop").touch()
+        deadline = time.monotonic() + 40
+        while not (run / "stopped").exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"VM supervisor did not finish stopping; see {run / 'supervisor.log'}")
+            time.sleep(0.1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    boot = commands.add_parser("start", help="start a VM with a new directory for state and logs")
+    boot.add_argument("vm", type=Path)
+    boot.add_argument("run", type=Path)
+    boot.add_argument("--mode", choices=("dfu", "recovery", "normal"), default="dfu")
+    boot.add_argument("--qemu", type=Path, default=QEMU)
+    for key in ("qmp", "vusb", "usbip", "mux"):
+        boot.add_argument(f"--{key}-port", type=port)
+    boot.add_argument("--no-mux", action="store_true", help="skip the mux daemon (USB probing only)")
+    boot.add_argument("--inferno-mux", type=Path, default=INFERNO_MUX)
+    boot.add_argument("--cid", type=int, default=3, help="guest CID for userspace vsock")
+    boot.add_argument("--vsock-uds", type=Path)
+    boot.add_argument("--timeout", type=positive_seconds, default=180, help="startup timeout in seconds")
+    graphics = boot.add_mutually_exclusive_group()
+    graphics.add_argument("--gfx", action="store_true", help="attach the GPU and open a window")
+    graphics.add_argument("--headless", action="store_true", help="attach the GPU without a window")
+    graphics.add_argument("--no-gfx", action="store_true", help="omit the GPU (default in DFU and recovery)")
+    wait = commands.add_parser("wait", help="wait for a USB stage without importing the device")
+    wait.add_argument("run", type=Path)
+    wait.add_argument("stage", choices=STAGES)
+    wait.add_argument("--timeout", type=positive_seconds, default=180)
+    commands.add_parser("stop", help="stop the VM and its USB helpers").add_argument("run", type=Path)
+    if len(sys.argv) == 3 and sys.argv[1] == "_supervise":
+        _start_worker(Path(sys.argv[2]))
+        return
+    options = parser.parse_args()
+    if options.command == "start" and not 3 <= options.cid < (1 << 32) - 1:
+        parser.error("--cid must be between 3 and 4294967294")
+    if sys.platform != "win32":
+        parser.error("native Windows is required")
+    try:
+        if options.command == "start":
+            print(json.dumps(start(options), indent=2))
+        elif options.command == "wait":
+            print(usb_label(wait_for_stage(options.run, options.stage, options.timeout)))
+        else:
+            stop(options.run)
+    except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"error: {exc}\n")
+    except KeyboardInterrupt:
+        parser.exit(130, "interrupted\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,202 @@
+# Create the VM on Windows
+
+`setup/create-vm-windows.py` creates a bundle and takes it through first boot on a native
+Windows x64 host. It follows the [Linux flow](CREATE-ON-LINUX.md), but QEMU and the restore client
+use loopback USB/IP and usbmuxd emulation. No administrator access, WSL, host USB driver, or
+APFS mount is needed. Normal boot uses QEMU's userspace vsock device, not the restore USB stack.
+
+## Before you start
+
+This assumes the native builds described in [Windows host bring-up](TOOLS.md#windows-host-bring-up)
+are staged. From the `vphone-linux` checkout, the default paths are:
+
+- QEMU: `../build/qemu-pvg/qemu-system-aarch64.exe`; Swift CLI:
+  `../build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe` through
+  `../toolchain/run-swift.py`.
+- `../build/windows-restore/idevicerestore.exe`, the staged CLANG64 and restore DLLs, and
+  `../vendor/inferno-muxd` for restore. 7-Zip from CLANG64 is only needed on a GPU cache miss.
+- `.build/windows-apfs/apfs-inject.exe` and `apfs-sftp-server.exe`, Windows OpenSSH and rcodesign
+  for CFW. Pillow is used by the optional 1x boot-logo helper. Use Python 3.11 or newer.
+- `../roms/pinned/OpenAVB.bin` and `OpenSEP.bin`: native CLANG64 builds for `aarch64-none-elf`,
+  emitted by LLVM objcopy. The workspace's `logs/build-OpenAVB-aarch64elf.log`,
+  `logs/build-OpenSEP-aarch64elf.log` and `logs/pinned-roms-sha256.txt` record their provenance.
+  Creation verifies those pinned hashes rather than rebuilding the ROMs. `--rom-dir` can point
+  to another copy of the pinned files.
+
+Use an NTFS volume with about 60 GiB free if you need to cache firmware as well as create the VM.
+The bundle's 64 GiB `Disk.img` is sparse. Keep at least 25 GiB free on the VM volume for restore.
+
+## Make, restore, and boot a new VM
+
+In PowerShell, from the checkout:
+
+```powershell
+python setup/create-vm-windows.py --name myphone --dry-run
+python setup/create-vm-windows.py --name myphone
+```
+
+This defaults to **iPhone17,3 / iOS 26.6.2 (23G90)** with **cloudOS 26.4 (23E5207q)**, scale 1x,
+and vsock CID 3. Run with `--list` to see the pinned pairing. Other inputs are not verified on
+Windows; a different `--device` or `--ios` requires `--iphone`. `--scale` accepts 1, 2 or 3;
+iOS 27 is raised to 2x if 1x is requested. Use `--no-window` to keep graphics attached without a
+window, or `--trim` to apply the optional trimmed service profile at first boot.
+
+Boots with graphics use a 2 GiB QEMU translation cache and the TCG switches of the Linux launcher
+(16 KiB target pages, checked cross-page links, return prefetch, barrier TLB flushes), keep the
+NVIDIA GPU at working clocks while the window draws (`REIMS_VGPU_LOW_LATENCY_BOOST=1`, about 17 W
+more; set it to `0` to save power), and record unsupported Metal corners in `VM/.windows-census`
+instead of stopping the VM. Set `$env:TB_SIZE = '0'` before launching to use QEMU's automatic
+cache sizing on hosts with less memory; set any switch before launching to override it. The
+measured effect of each is in [PERFORMANCE.md](PERFORMANCE.md#windows-host-2026-11-27).
+
+The display scale decides smoothness most: at 3x every frame moves a 28.9 MB surface across PCIe.
+`python setup/start-vm-windows.py myphone --scale 1 --align32` (448x932, about 51 frames/s scrolling
+Settings on a Ryzen 7 5800X with an RTX 3060) or `--scale 2` (860x1864, about 41) changes a running
+or stopped VM; it restarts the guest once. `start-vm-windows.py` also raises FrontBoard's launch
+watchdog to 10x once (cold launches under emulation can pass its 15 s limit), restarting
+SpringBoard that one time.
+
+To profile a run, set `$env:REIMS_VGPU_STATS = '1'` before starting it. Its `qemu.log` reports
+guest frame rate, window frame rate, maximum frame gaps, and window GPU time separately;
+`tools/vphone-bench.py` measures a fixed Settings and Home Screen workload from them.
+
+`--name` selects a bundle in `../vms`; use `--library` to change the library or `--vm-dir` for
+an exact path. `--cache` defaults to `../cache`. Keep paths short: Winsock limits the complete
+vsock socket path to 107 bytes. If you already have both IPSWs, give their paths and avoid a
+second download:
+
+```powershell
+python setup/create-vm-windows.py --name myphone --through patch `
+  --iphone ../firmware/iPhone17,3_26.6.2_23G90_Restore.ipsw `
+  --cloudos ../firmware/cloudOS-26.4-23E5207q.ipsw
+```
+
+Both options also accept HTTP(S) URLs. The defaults reuse `../firmware` or download from
+[Apple's iOS CDN](https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/iPhone17,3_26.6.2_23G90_Restore.ipsw)
+and [Apple's cloudOS CDN](https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64)
+into `../cache/ipsws`. Downloads use resumable `.part` files and are checked for size and a
+readable `BuildManifest.plist` before being promoted. On a cold release cache the creator
+verifies the official [VPhone 2.17.1 release ZIP](https://github.com/Lakr233/vphone-cli/releases/tag/2.17.1)
+against its published SHA-256 and extracts the guest resources, patch presets and recipes
+under `VPhone.bundle/Contents/Resources`. The Mac executables in the ZIP are not run.
+
+`--through STEP` stops after the named step. The creator writes each successful step to
+`VM/.create-state`; repeat the original command (without `--through` to finish, and with the
+same firmware and display options). An existing bundle's display scale must match `--scale`;
+the creator refuses a mismatch. A dry run follows the recorded state and skips completed
+steps, so use a new name for the full plan. It does not create the VM or start QEMU.
+
+| Step | What it does |
+|---|---|
+| `sanity` | Checks staged host tools, pinned ROM hashes, and disk space. |
+| `bundle` | Uses `setup/lib/make-bundle.py` to create the sparse disk, blank NVRAM and SEP storage, ROM copies, configuration, and random ECID. |
+| `firmware` | Resolves and verifies the iOS and cloudOS IPSWs. |
+| `gpu-driver` | Verifies the cached `AppleParavirtGPUMetalIOGPUFamily.bundle` by module SHA-1 (`b5d95b38…`). Use `--gpu-driver-bundle` or `GPU_DRIVER_BUNDLE` for a known copy. On a cache miss it restores stock cloudOS in a disposable VM **using the default Production identity**, reads the driver from APFS with 7-Zip, and deletes the temporary restore after caching the driver. Research panics in AppleSEPXART; do not force that identity. |
+| `prepare` / `patch` | Calls `vphone-cli fw prepare` with both IPSWs, the verified GPU driver, and the release resources; then patches all boot-chain components. An interrupted patch re-prepares its input on resume. |
+| `restore` | Starts DFU via `tools/windows_vm.py`, calls `tools/restore-windows.py` to **erase** the VM disk, and requires the guest's `Restore Finished` marker. An interrupted erase retry resets the bundle's sparse storage, NVRAM, and SEP storage; do not use an existing guest as a target. |
+| `cfw` | Stages and builds stock SSHRD, switches the tree to `ssh`, sets `auto-boot=false` and starts recovery. It boots the ramdisk with `restore-windows.py --boot-ramdisk` and waits for SSH over this VM's mux port. It repairs the gigalocker name if needed, mounts the guest volumes, calls the Windows `cfw install` SFTP backend, syncs and unmounts, and stops that recovery run. Offline, it flips the System snapshot, restores `auto-boot=true`, returns the tree to `full` mode and patches the LLB display scale. The full restore tree is removed by default after this; set `--keep-artifacts` to retain it. |
+| `booted` | Starts normal mode with graphics and a per-run vsock socket. After vphoned is healthy and `setup.status` reports `data_migration_done`, it skips Setup Assistant, unlocks the screen and sets Auto-Lock to Never. For lower scales it checks the guest device tree and the running scale; when a restart is required it shuts down and waits for the supervisor to exit before restarting. At 1x it generates the boot logo using the guest's own images. |
+
+At first boot the Apple logo can show a progress bar for a long time while iOS migrates data.
+`VPHONE_MIGRATION_TIMEOUT` is unlimited by default (`0`); boot and shutdown have separate limits
+(`VPHONE_FIRST_BOOT_TIMEOUT`, `VPHONE_SHUTDOWN_TIMEOUT`). A caller may supply an absolute
+executable in `VPHONE_FIRST_BOOT_CHECK`, which is called with the VM directory and CID only after
+migration, before setup is skipped. It also receives `VSOCK_UDS`; a failure leaves the VM running
+for inspection without recording `booted`.
+
+A guest kernel panic (`panic(cpu …)` in `qemu.log`) ends the wait at once: the creator stops
+the VM and reports the panic string. On a slow host the first boot can hit iOS's
+`userspace panic: datamigrator plugin SpringBoard.migrator hang` watchdog; repeat the command,
+and the next boot resumes the migration.
+
+`panic-full-*.ips` timestamps are when DumpPanic saves the report, not necessarily when
+the guest panicked. Compare `Boot session UUID` and `Epoch Time: Calendar` in `panicString`
+with the serial log before treating a report as a new crash. Older Windows builds ignored
+the AUX drive's discard request, so the same saved panic could be reported on every boot.
+The updated launcher enables discard for AUX, and QEMU's Windows file backend zeros the
+discarded range. The first boot after upgrading can report the old panic once more, then
+later boots should stop copying it. Existing reports are preserved.
+
+## Start, stop, and inspect
+
+```powershell
+python setup/start-vm-windows.py --list
+python setup/start-vm-windows.py myphone
+python setup/start-vm-windows.py --stop myphone
+```
+
+Pass a name or bundle path, or omit it to select a completed VM. `--no-window` runs headless,
+`--no-unlock` returns as soon as QEMU starts, and `--trim`/`--untrim` apply the service profile
+and restart. `--stop` asks the normal guest to shut down through vphoned. If an unresponsive
+VM or recovery VM must be stopped, use `python tools/windows_vm.py stop RUN` with its exact
+run directory. These scripts do not stop other VMs or manage VMs launched in external run
+directories.
+
+Look under `VM/.windows-runs/` for each launch's `qemu.log` and `supervisor.log`. A restore has
+a `restore-*/restore.log` and a ramdisk run has `boot-ramdisk.log`. Only an active run has
+`state.json`; the normal socket path is `RUN/v.sock`:
+
+```powershell
+$env:VSOCK_UDS = 'D:/path/to/myphone/.windows-runs/normal-1/v.sock'
+python tools/vphoned_client.py health
+python tools/install-ipa.py app.ipa --vsock $env:VSOCK_UDS
+```
+
+For manual DFU, SSH ramdisk, and recovery commands, see [Managed restore and SSH ramdisk](TOOLS.md#managed-restore-and-ssh-ramdisk).
+
+### Guest network
+
+A normal boot gives iOS internet access through QEMU's user-mode NAT (guest address
+`10.0.2.15`, router `10.0.2.2`). The NIC is `vresearch-virtio-net-pci`: a standard modern
+virtio NIC (`1af4:1041`, MSI-X, no option ROM), the device Virtualization.framework presents
+and the guest's `AppleVirtIONetwork` driver binds. The launcher saves a random, locally
+administered MAC in `config.plist` (`networkConfig.macAddress`) on first use, as vphone-cli does,
+so the guest keeps one interface across launches; `networkConfig.mode = "off"` leaves the NIC
+out. DFU, restore and SSH-ramdisk boots have no NIC.
+
+The virtio NIC is marked built-in, and iOS creates network services on its own only for
+non-built-in adapters. So after vphoned is up, `create-vm-windows.py` (booted step) and
+`start-vm-windows.py` check `device.network`; if no `en*` interface has an IPv4 address they run
+the guest's `/usr/sbin/addNetworkInterface` once (through vphoned `script.eval`), which saves a
+DHCP service, and wait for the address. Later boots find the address and skip this.
+
+## Drive the VM like the Simulator
+
+To build and run a UIKit IPA on Windows without Xcode or an Apple ID, see
+[Developing Objective-C iOS apps on Windows](APP-DEVELOPMENT-WINDOWS.md).
+
+`tools/vphone-sim.py` mirrors `xcrun simctl` over vphoned. It finds the one running VM under
+`D:/vphone-windows/vms` (`--vm NAME|PATH|RUN` or `$VPHONE_VM` picks another; `--vsock`/`$VSOCK_UDS`
+names a socket directly), and `--json` prints raw results:
+
+```powershell
+$sim = 'tools/vphone-sim.py'
+python $sim list                                   # VMs, Booted/Shutdown, iOS version and build
+python $sim status                                 # vphoned health, capabilities, foreground app
+python $sim install app.ipa                        # tools/install-ipa.py: upload, sign in the guest
+python $sim launch com.example.app --wait-for-foreground
+python $sim terminate com.example.app
+python $sim uninstall com.example.app
+python $sim listapps --filter user
+python $sim io screenshot shot.png --desktop       # guest screen, plus shot-desktop.png of Windows
+python $sim openurl https://example.com
+python $sim location services on                  # location set refuses while they are off
+python $sim location set 47.3769 8.5417            # location get reads it back; clear stops it
+python $sim pbcopy "hello"; python $sim pbpaste
+python $sim ui tap 200 400                         # screen points
+python $sim ui swipe 200 700 200 200 --seconds 0.4
+python $sim ui type "hello"                        # into the focused field
+python $sim ui button home                         # power, lock, volume-up, volume-down, mute, wake
+python $sim logs VPhoneMarker --seconds 20         # --follow keeps capturing; --subsystem, --level
+python $sim forward add 8080:80                    # host 127.0.0.1:8080 -> guest port 80
+python $sim forward list; python $sim forward remove 8080
+```
+
+A guest screenshot arrives from vphoned as JPEG; a `.png` name converts it through
+`tools/windows-screen-capture.ps1`, which also does the `--desktop` capture. `logs` collects
+in windows of at most 60 s (`logs.syslog`), so `--follow` can miss lines between two windows.
+`forward` adds QEMU user-mode (`hostfwd_add`) rules through the run's QMP; they need a slirp
+netdev, are gone when the VM stops, and fail with an explicit error otherwise. `ui button lock`
+presses power and fails unless vphoned then reports the screen locked or off; on the Windows
+guest the press has opened Siri instead of locking. `push` always fails: vphoned cannot
+simulate remote notifications (`notify.post` is a Darwin notification).

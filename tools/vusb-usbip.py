@@ -9,6 +9,9 @@ Example:
   usbip list -r 127.0.0.1
   sudo usbip attach -r 127.0.0.1 -b 1-1
 
+On Windows, replace QEMU's path= option with host=127.0.0.1,port=PORT
+and pass tcp:PORT instead of the socket path to vusb-usbip.py.
+
 Initial discovery waits at most five minutes for the guest's USB descriptors,
 including retries after a guest-driver reset on the same chardev connection.
 A closed chardev or invalid protocol response stops the exporter. USB/IP listens
@@ -33,6 +36,16 @@ OP_REQ_DEVLIST = 0x8005
 OP_REP_DEVLIST = 0x0005
 CMD_SUBMIT, CMD_UNLINK = 1, 2
 RET_SUBMIT, RET_UNLINK = 3, 4
+# USB/IP returns Linux errno values even when the exporter runs on Windows.
+USBIP_EIO, USBIP_EPIPE, USBIP_ECONNRESET, USBIP_ETIMEDOUT = -5, -32, -104, -110
+USBIP_OS_ERROR = {
+    errno.ENODEV: -19,
+    errno.EINVAL: -22,
+    errno.EPIPE: USBIP_EPIPE,
+    errno.EPROTO: -71,
+    errno.ECONNRESET: USBIP_ECONNRESET,
+    errno.ETIMEDOUT: USBIP_ETIMEDOUT,
+}
 USB_SPEED_HIGH = 3
 BUSID = b"1-1"
 DEVICE_PATH = b"/sys/devices/platform/vusb/usb1/1-1"
@@ -95,7 +108,8 @@ def usb_trace(event, **fields):
     try:
         descriptor = os.open(USB_TRACE_FILE, flags, 0o600)
         try:
-            os.fchmod(descriptor, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(descriptor, 0o600)
             if os.write(descriptor, data) != len(data):
                 raise OSError("short trace write")
         finally:
@@ -348,7 +362,7 @@ class VUSB:
             pass
 
 
-def get_device_record(device, config):
+def get_device_record(device, config, device_number):
     """Return the USB/IP fixed-size device record and interface records."""
     if len(device) < 18 or device[1] != 1:
         raise ValueError("guest returned an invalid USB device descriptor")
@@ -381,7 +395,7 @@ def get_device_record(device, config):
 
     record = struct.pack(
         "!256s32sIIIHHHBBBBBB",
-        DEVICE_PATH, BUSID, 1, 1, USB_SPEED_HIGH,
+        DEVICE_PATH, BUSID, 1, device_number, USB_SPEED_HIGH,
         int.from_bytes(device[8:10], "little"),
         int.from_bytes(device[10:12], "little"),
         int.from_bytes(device[12:14], "little"),
@@ -410,6 +424,8 @@ class USBIPBridge:
         self.urb_locks = collections.defaultdict(asyncio.Lock)
         self.pending = {}
         self.clients = set()
+        self.connections = set()
+        self.closing = False
         self.stage_id = 0
         self.discover_attempt = 0
         self.attempt_id = None
@@ -433,6 +449,11 @@ class USBIPBridge:
                 setup(0x0100, 18), trace_attempt=attempt_id, descriptor="device"
             )
             device = device[:18]
+            if len(device) < 18 or device[1] != 1:
+                raise ValueError("guest returned an invalid USB device descriptor")
+            vendor_id, product_id = struct.unpack_from("<HH", device, 8)
+            usb_trace("usb.discover.device", stage_id=self.stage_id, attempt_id=attempt_id,
+                      vendor_id=f"{vendor_id:04x}", product_id=f"{product_id:04x}")
             config_head = await self.usb.control(
                 setup(0x0200, 9), trace_attempt=attempt_id, descriptor="config_header"
             )
@@ -447,10 +468,11 @@ class USBIPBridge:
             if len(config) < total:
                 raise ValueError(f"short USB configuration: got {len(config)}, expected {total}")
             self.device_record, self.interfaces, self.endpoint_sizes = get_device_record(
-                device, config[:total]
+                # Keep the import bus ID stable; polling clients can still detect
+                # a same-product reattach if they missed the interval with no device.
+                device, config[:total], 1 + self.stage_id % 127
             )
-            vendor_id = int.from_bytes(device[8:10], "little")
-            self.pid = int.from_bytes(device[10:12], "little")
+            self.pid = product_id
             # Both the RestoreOS (12ac) and the SSH ramdisk (12a8) use
             # AppleUSBDeviceMux with 32 KiB buffers: one whole mux packet per
             # USB transfer.  Only the DFU/recovery MMIO controller needs splitting.
@@ -493,7 +515,7 @@ class USBIPBridge:
         await self.write(writer, struct.pack("!HHI", USBIP_VERSION, code, status))
 
     async def handle_devlist(self, writer):
-        state = (0, None) if self.device_record is None else (1, self.pid)
+        state = (0, None, None) if self.device_record is None else (1, self.pid, self.stage_id)
         if state != self.last_devlist_state:
             self.last_devlist_state = state
             usb_trace(
@@ -541,6 +563,10 @@ class USBIPBridge:
         return True
 
     async def handle_connection(self, reader, writer):
+        if self.closing:
+            writer.close()
+            return
+        self.connections.add(writer)
         tasks = set()
         imported = False
         try:
@@ -596,6 +622,7 @@ class USBIPBridge:
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
             writer.close()
+            self.connections.discard(writer)
             try:
                 await writer.wait_closed()
             except (ConnectionError, OSError):
@@ -673,17 +700,17 @@ class USBIPBridge:
         except asyncio.TimeoutError:
             if DEBUG:
                 log(f"USB/IP URB {seqnum} timed out after {URB_TIMEOUT:g}s")
-            status = -errno.ETIMEDOUT
+            status = USBIP_ETIMEDOUT
         except OSError as e:
-            status = -(e.errno or errno.EIO)
+            status = USBIP_OS_ERROR.get(e.errno, USBIP_EIO)
         except Stall:
-            status = -errno.EPIPE
+            status = USBIP_EPIPE
         except asyncio.CancelledError:
             # A successful RET_UNLINK completes the canceled URB by itself.
             return
         except Exception as e:
             log(f"USB/IP URB {seqnum} failed: {e}")
-            status = -errno.EIO
+            status = USBIP_EIO
         await self._send_submit_reply(writer, seqnum, devid, direction, ep,
                                       status, data, actual if status == 0 else 0,
                                       start_frame, packets)
@@ -702,6 +729,10 @@ class USBIPBridge:
             return
         log(f"URB {seqnum}: mux {tag} proto {proto} len {plen} "
             f"tx {tx} rx {rx} (transfer {len(data)})")
+        if proto == 6 and len(data) >= 36:
+            sport, dport, seq, ack, _, flags, window = struct.unpack_from("!HHIIBBH", data, 16)
+            log(f"URB {seqnum}: mux TCP {sport}->{dport} seq={seq} ack={ack} "
+                f"flags={flags:#x} window={window << 8} payload={plen - 36}")
 
     async def _send_submit_reply(self, writer, seqnum, devid, direction, ep,
                                  status, data, actual, start_frame, packets):
@@ -718,7 +749,7 @@ class USBIPBridge:
         active = task is not None and not task.done()
         if active:
             task.cancel()
-        status = -errno.ECONNRESET if active else 0
+        status = USBIP_ECONNRESET if active else 0
         await self.write(writer, struct.pack("!IIIIIi24x", RET_UNLINK, seqnum,
                                             0, 0, 0, status))
         if active:
@@ -760,7 +791,11 @@ class USBIPBridge:
 
 
 async def main_async(args):
-    reader, writer = await asyncio.open_unix_connection(args.chardev)
+    if args.chardev.startswith("tcp:"):
+        port = int(args.chardev[4:])
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    else:
+        reader, writer = await asyncio.open_unix_connection(args.chardev)
     usb = VUSB(reader, writer)
     pump = asyncio.create_task(usb.run())
     try:
@@ -804,21 +839,36 @@ async def main_async(args):
                 await asyncio.sleep(min(1, max(0, deadline - loop.time())))
         else:
             raise asyncio.TimeoutError("USB device never became ready during initial discovery")
-        follower = asyncio.create_task(bridge.follow_stages())
         server = await asyncio.start_server(bridge.handle_connection,
                                             args.host, args.port)
         log(f"USB/IP listening on {args.host}:{args.port} (busid {BUSID.decode()})")
         async with server:
-            await server.serve_forever()
+            follower = asyncio.create_task(bridge.follow_stages())
+            try:
+                done, _ = await asyncio.wait((pump, follower), return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+            finally:
+                server.close()
+                bridge.closing = True
+                for client in bridge.connections:
+                    client.close()
+                follower.cancel()
+                await asyncio.gather(follower, return_exceptions=True)
     finally:
         pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
         writer.close()
-        await writer.wait_closed()
+        try:
+            await writer.wait_closed()
+        except ConnectionResetError:
+            # The Windows proactor can report peer shutdown a second time during close.
+            pass
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("chardev", help="QEMU vusb Unix socket")
+    parser.add_argument("chardev", help="QEMU vusb Unix socket or tcp:PORT on 127.0.0.1")
     parser.add_argument("--host", default="127.0.0.1", help="listen address (default: localhost)")
     parser.add_argument("--port", type=int, default=3240)
     args = parser.parse_args()

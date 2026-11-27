@@ -71,10 +71,14 @@
 #define PACKAGE_URL "https://libimobiledevice.org"
 
 /* AC_CHECK_FUNCS([strsep strcspn mkstemp realpath]) */
+#ifndef _WIN32
 #define HAVE_STRSEP 1
+#endif
 #define HAVE_STRCSPN 1
 #define HAVE_MKSTEMP 1
+#ifndef _WIN32
 #define HAVE_REALPATH 1
+#endif
 
 /* case ${host_os} in darwin*) */
 /* vphone-linux: _DARWIN_BETTER_REALPATH is macOS-only */
@@ -86,7 +90,9 @@
 #define HAVE_REVERSE_PROXY 1
 
 /* AC_ARG_WITH([limera1n]) defaults to yes. */
+#ifndef VPHONE_RESTORE_STANDALONE
 #define HAVE_LIMERA1N 1
+#endif
 
 /* Headers: the set autoheader always emits, all of which exist on macOS. */
 #define STDC_HEADERS 1
@@ -108,7 +114,9 @@
  * guard: idevicerestore_client_new/_free, the idevicerestore_set_* setters and
  * idevicerestore_start. vphone_restore_bridge.c is what stands in for main().
  */
+#ifndef VPHONE_RESTORE_STANDALONE
 #define IDEVICERESTORE_NOMAIN 1
+#endif
 
 /*
  * NOT autoconf's either — configure.ac never tests for localtime_r, so an
@@ -124,11 +132,11 @@
 /*
  * vphone-linux: 2.13's asr.c reads the monotonic clock through Darwin's
  * clock_gettime_nsec_np(CLOCK_MONOTONIC) — total nanoseconds in one call.
- * Linux has clock_gettime(2) but nothing of that name, so build the same
+ * Linux and the Windows MinGW runtime have clock_gettime but nothing of that name, so build the same
  * result here. Weak-linked only when the translation unit has not already
  * seen a definition.
  */
-#if defined(__linux__) && !defined(VPHONE_HAVE_CLOCK_GETTIME_NSEC_NP)
+#if (defined(__linux__) || defined(_WIN32)) && !defined(VPHONE_HAVE_CLOCK_GETTIME_NSEC_NP)
 #include <stdint.h>
 #include <time.h>
 static inline uint64_t clock_gettime_nsec_np(clockid_t clock)

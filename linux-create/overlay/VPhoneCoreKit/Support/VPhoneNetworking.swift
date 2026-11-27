@@ -1,4 +1,8 @@
 // vphone-linux overlay: VPhoneNetworking without Virtualization.framework and SystemConfiguration.
+// vphone-windows: host name and interface address through Win32 (see `#if os(Windows)`).
+#if os(Windows)
+import WinSDK
+#endif
 import Foundation
 
 // MARK: - Errors
@@ -451,7 +455,16 @@ public enum VPhoneNetworking {
     /// This Mac's mDNS name, as `scutil --get LocalHostName` prints it. Linux has
     /// no SystemConfiguration; the kernel host name is the equivalent.
     public static func macLocalHostName() -> String? {
-#if os(Linux)
+#if os(Windows)
+        // The DNS host name: Windows' counterpart of the Bonjour local name.
+        var length: DWORD = 0
+        _ = GetComputerNameExW(ComputerNameDnsHostname, nil, &length)
+        guard length > 0 else { return nil }
+        var buffer = [WCHAR](repeating: 0, count: Int(length))
+        guard GetComputerNameExW(ComputerNameDnsHostname, &buffer, &length) else { return nil }
+        let name = String(decoding: buffer[..<Int(length)], as: UTF16.self)
+        return name.isEmpty ? nil : name
+#elseif os(Linux)
         var buffer = [CChar](repeating: 0, count: 256)
         guard gethostname(&buffer, buffer.count - 1) == 0 else { return nil }
         let name = String(cString: buffer)
@@ -463,6 +476,40 @@ public enum VPhoneNetworking {
 
     /// The first IPv4 address of a host interface, for `bridged`.
     public static func ipv4Address(ofInterface name: String) -> VPhoneIPv4Address? {
+#if os(Windows)
+        // GetAdaptersAddresses; an interface is named by its adapter name
+        // (the GUID) or its friendly name ("Ethernet").
+        var size: ULONG = 16 * 1024
+        var buffer = [UInt8]()
+        var result = DWORD(ERROR_BUFFER_OVERFLOW)
+        for _ in 0 ..< 4 where result == DWORD(ERROR_BUFFER_OVERFLOW) {
+            buffer = [UInt8](repeating: 0, count: Int(size))
+            result = buffer.withUnsafeMutableBytes {
+                GetAdaptersAddresses(ULONG(AF_INET), ULONG(GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER),
+                                     nil, $0.baseAddress?.assumingMemoryBound(to: IP_ADAPTER_ADDRESSES.self), &size)
+            }
+        }
+        guard result == DWORD(ERROR_SUCCESS) else { return nil }
+        return buffer.withUnsafeMutableBytes { raw -> VPhoneIPv4Address? in
+            var adapter = raw.baseAddress?.assumingMemoryBound(to: IP_ADAPTER_ADDRESSES.self)
+            while let current = adapter {
+                defer { adapter = current.pointee.Next }
+                let adapterName = current.pointee.AdapterName.map { String(cString: $0) }
+                let friendlyName = current.pointee.FriendlyName.map { String(decodingCString: $0, as: UTF16.self) }
+                guard adapterName == name || friendlyName == name else { continue }
+                var unicast = current.pointee.FirstUnicastAddress
+                while let address = unicast {
+                    defer { unicast = address.pointee.Next }
+                    guard let socket = address.pointee.Address.lpSockaddr, socket.pointee.sa_family == ADDRESS_FAMILY(AF_INET) else {
+                        continue
+                    }
+                    let raw = socket.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.S_un.S_addr }
+                    return VPhoneIPv4Address(UInt32(bigEndian: raw))
+                }
+            }
+            return nil
+        }
+#else
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return nil }
         defer { freeifaddrs(list) }
@@ -476,6 +523,7 @@ public enum VPhoneNetworking {
             return VPhoneIPv4Address(UInt32(bigEndian: raw))
         }
         return nil
+#endif
     }
 
     /// The names vphoned should have the guest resolve locally: this Mac's

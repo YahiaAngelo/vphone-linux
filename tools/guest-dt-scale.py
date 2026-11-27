@@ -22,13 +22,18 @@ the cache and still requires a restart. Existing positional calls print human-re
 only the legacy missing-layout error is retried, and running scale must be proven before a no-op.
 The new scale shows from the next boot. Use it together with display-scale.py and the VM's
 gfx-res (docs/ADVANCED.md, "Display scale"); tools/set-scale.sh runs it."""
-import argparse, base64, json, math, os, socket, struct, sys, time
+import argparse, base64, json, math, os, struct, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vphoned_client import connect
 
 CACHE = ("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache"
          "/Library/Caches/com.apple.MobileGestalt.plist")
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 parser.add_argument("cid", type=int)
 parser.add_argument("scale", type=int, choices=(1, 2, 3), nargs="?")
+parser.add_argument("--vsock", default=os.environ.get("VSOCK_UDS"), metavar="TARGET")
 parser.add_argument("--json", action="store_true", help="report the change and restart requirement as JSON")
 parser.add_argument("--wait-screen", type=float, default=0,
                     help="wait up to 300 seconds for missing FrontBoard layout (requires --json)")
@@ -126,21 +131,16 @@ def unique_fields(pairs):
 
 def rpc(method, *, _deadline=None, **params):
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     deadline = time.monotonic() + 300 if _deadline is None else _deadline
-    try:
-        # Linux caps a vsock socket's send credit at its buffer; iOS needs 512 KiB (docs/TROUBLESHOOTING.md).
-        for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
-            s.setsockopt(socket.AF_VSOCK, opt, 4 << 20)
-        socket_deadline(s, deadline)
-        s.connect((cid, 1339))
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("guest RPC deadline expired")
+    with connect(cid, args.vsock, remaining) as s:
         socket_deadline(s, deadline)
         s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                   b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
         status, reply = response(s, deadline)
         r = json.loads(reply, object_pairs_hook=unique_fields)
-    finally:
-        s.close()
     if (not isinstance(r, dict) or r.get("type") != "response"
             or type(r.get("id")) is not int or r["id"] != 1
             or ("error" in r) == ("result" in r)):

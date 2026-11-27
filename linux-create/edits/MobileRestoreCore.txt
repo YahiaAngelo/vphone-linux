@@ -14,3 +14,16 @@ Recovery/normal.c	24a #include "vphone_linux_timeout.h"
 Recovery/normal.c	s/cond_wait_timeout\((\&client->device_event_cond, \&client->device_event_mutex), ([0-9]+)\)/cond_wait_timeout(\1, vphone_linux_timeout(\2))/g
 Transfer/restore.c	25a #include "vphone_linux_timeout.h"
 Transfer/restore.c	s/cond_wait_timeout\((\&client->device_event_cond, \&client->device_event_mutex), ([0-9]+)\)/cond_wait_timeout(\1, vphone_linux_timeout(\2))/g
+# The standalone executable requests tickets normally; only the embedded bridge supplies saved responses.
+Core/idevicerestore.c	/^int get_tss_response\(/,/^\}$/ s@^([[:space:]]*extern int vphone_offline_tss_lookup.*)$@#ifdef IDEVICERESTORE_NOMAIN\n\1@
+Core/idevicerestore.c	/^int get_tss_response\(/,/^\}$/ s@^[[:space:]]*if \(\(client->build_major <= 8\) \|\| \(client->flags & FLAG_CUSTOM\)\) \{$@#endif\n&@
+# Native Windows sockets use WSAPoll; the CRT has no canonical realpath.
+Transfer/asr.c	s@^#include <poll.h>$@#ifdef _WIN32\n#include <winsock2.h>\n#else\n&\n#endif@
+Transfer/asr.c	s@^([[:space:]]*)poll\(&pfd, 1, 100\);$@#ifdef _WIN32\n\1WSAPoll(\&pfd, 1, 100);\n#else\n&\n#endif@
+Core/common.c	s@^#ifndef HAVE_REALPATH$@&\n#include "vphone_windows_realpath.inc"@
+Core/common.c	/^char\* realpath\(/,/^\}$/ { /^#ifdef WIN32$/,/^#else$/ { /^[[:space:]]/d; s@^#ifdef WIN32$@&\n\treturn vphone_windows_realpath(filename, resolved_name);@; }; }
+# DFU may finalize a progress tag before the first registered bar. Initialize at the lock.
+Core/common.c	s@^([[:space:]]*)mutex_lock\(&prog_mutex\);$@\1progress_lock();@
+Core/common.c	/^void register_progress\(/,/^\}$/ { /^[[:space:]]*thread_once\(&progress_info_once, _init_progress_info\);$/d; }
+Core/common.c	s@^uint32_t progress_get_next_tag\(void\)$@static void progress_lock(void)\n{\n\tthread_once(\&progress_info_once, _init_progress_info);\n\tmutex_lock(\&prog_mutex);\n}\n\n&@
+Core/common.c	/^void progress_reset_tag\(/,/^\}$/ s@^([[:space:]]*)progress_unique_tag = 1;$@\1progress_lock();\n&\n\1mutex_unlock(\&prog_mutex);@

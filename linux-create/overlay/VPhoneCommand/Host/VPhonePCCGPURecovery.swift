@@ -7,7 +7,12 @@ import Foundation
 enum VPhonePCCGPURecovery {
     struct Unsupported: Swift.Error, LocalizedError {
         var errorDescription: String? {
-            "On Linux, the cloudOS GPU driver cannot be extracted with a temporary VM yet. "
+            #if os(Windows)
+            let host = "Windows"
+            #else
+            let host = "Linux"
+            #endif
+            return "On \(host), the cloudOS GPU driver cannot be extracted with a temporary VM yet. "
                 + "Pass --gpu-driver-bundle /path/to/AppleParavirtGPUMetalIOGPUFamily.bundle."
         }
     }

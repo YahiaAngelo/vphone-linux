@@ -1,4 +1,10 @@
 // vphone-linux overlay: process queries through /proc.
+// vphone-windows: process queries through Win32 (QueryFullProcessImageNameW, EnumProcesses,
+// Shims/WinSys winproc_arguments).
+#if os(Windows)
+import WinSDK
+import WinSys
+#endif
 import Foundation
 
 // MARK: - VPhoneLaunchLayout
@@ -165,8 +171,19 @@ public struct VPhoneProcessHolder: Equatable, Sendable, CustomStringConvertible 
     }
 
     public static func executablePath(of pid: pid_t) -> String? {
+        #if os(Windows)
+        guard let process = OpenProcess(DWORD(PROCESS_QUERY_LIMITED_INFORMATION), false, DWORD(bitPattern: pid)) else {
+            return nil
+        }
+        defer { CloseHandle(process) }
+        var capacity = DWORD(32768)
+        var buffer = [WCHAR](repeating: 0, count: Int(capacity))
+        guard QueryFullProcessImageNameW(process, 0, &buffer, &capacity) else { return nil }
+        return String(decoding: buffer[..<Int(capacity)], as: UTF16.self)
+        #else
         // vphone-linux: /proc instead of proc_pidpath.
         try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/\(pid)/exe")
+        #endif
     }
 }
 
@@ -185,7 +202,12 @@ public enum VPhoneGuestProcesses {
     public static func virtualMachinePIDs(config: URL) -> [Int32] {
         let target = config.resolvingSymlinksInPath().standardizedFileURL.path
         return allPIDs().filter { pid in
-            guard pid != getpid(), let arguments = arguments(of: pid) else { return false }
+            #if os(Windows)
+            let own = Int32(bitPattern: GetCurrentProcessId())
+            #else
+            let own = getpid()
+            #endif
+            guard pid != own, let arguments = arguments(of: pid) else { return false }
             return runsMachine(arguments, configPath: target)
         }
     }
@@ -238,17 +260,46 @@ public enum VPhoneGuestProcesses {
     }
 
     static func allPIDs() -> [Int32] {
+        #if os(Windows)
+        // EnumProcesses, grown until the list fits (a full buffer may be
+        // truncated). The System Idle Process (0) is not a process to inspect.
+        var capacity = 1024
+        while true {
+            var ids = [DWORD](repeating: 0, count: capacity)
+            var bytes: DWORD = 0
+            guard K32EnumProcesses(&ids, DWORD(capacity * MemoryLayout<DWORD>.size), &bytes) else { return [] }
+            let count = Int(bytes) / MemoryLayout<DWORD>.size
+            if count < capacity || capacity >= 1 << 20 {
+                return ids[..<count].map { Int32(bitPattern: $0) }.filter { $0 > 0 }
+            }
+            capacity *= 2
+        }
+        #else
         // vphone-linux: /proc instead of proc_listallpids.
         let names = (try? FileManager.default.contentsOfDirectory(atPath: "/proc")) ?? []
         return names.compactMap { Int32($0) }.filter { $0 > 0 }
+        #endif
     }
 
     /// Nil for a process that is gone or belongs to another user.
     private static func arguments(of pid: Int32) -> [String]? {
+        #if os(Windows)
+        var needed: DWORD = 0
+        var buffer = [WCHAR](repeating: 0, count: 4096)
+        var code = winproc_arguments(DWORD(bitPattern: pid), &buffer, DWORD(buffer.count), &needed)
+        if code == DWORD(ERROR_INSUFFICIENT_BUFFER) {
+            buffer = [WCHAR](repeating: 0, count: Int(needed))
+            code = winproc_arguments(DWORD(bitPattern: pid), &buffer, DWORD(buffer.count), &needed)
+        }
+        guard code == DWORD(ERROR_SUCCESS), needed > 0 else { return nil }
+        return buffer[..<Int(needed)].split(separator: 0, omittingEmptySubsequences: false).dropLast()
+            .map { String(decoding: $0, as: UTF16.self) }
+        #else
         // vphone-linux: /proc/PID/cmdline (NUL-separated) instead of KERN_PROCARGS2.
         guard let data = FileManager.default.contents(atPath: "/proc/\(pid)/cmdline"), !data.isEmpty else { return nil }
         var parts = data.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
         if parts.last == "" { parts.removeLast() }
         return parts
+        #endif
     }
 }

@@ -6,6 +6,9 @@ its chardev, as the USB host would.
                      -global vresearch-vusb.chardev=vusb
   vusb-host.py /tmp/vusb.sock script...
 
+  For Windows, use QEMU's socket chardev with host=127.0.0.1,port=PORT
+  instead of path=/tmp/vusb.sock, then run vusb-host.py tcp:PORT script...
+
 Host to device: { u32 len; u8 ep; u8 type; payload } (type 1 transfer,
 2 bus reset, 3 abort); a SETUP packet is a type 1 transfer on ep 0. Device to host arrives as { u32 len; u8 code; u8 ep; data }.
 
@@ -54,8 +57,12 @@ def recv_for(s, secs, buf):
 
 
 def main():
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.connect(sys.argv[1])
+    endpoint = sys.argv[1]
+    if endpoint.startswith("tcp:"):
+        s = socket.create_connection(("127.0.0.1", int(endpoint[4:])))
+    else:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(endpoint)
     buf = bytearray()
     for step in sys.argv[2:]:
         kind, _, arg = step.partition(":")

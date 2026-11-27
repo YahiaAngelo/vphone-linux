@@ -114,30 +114,44 @@ transfer). See vphone-cli's `Research/vphoned_http_api.md`.
 - Host-to-guest streams need a host socket buffer of at least 512 KiB (`SO_VM_SOCKETS_BUFFER_SIZE`).
   Linux caps the send credit at that buffer, while iOS only sends a credit update when its 512 KiB
   window is nearly full.
-- **Optional `virtio-vsock-uds-pci`** (QEMU branch `vsock-uds`, not merged into
-  `vphone`): the vsock datapath runs inside QEMU, and the host side is a Unix socket
-  (`$VSOCK_DIR/$CID.sock`, Firecracker-style `CONNECT <port>\n` / `OK <n>\n`). It never caps
-  credit, and it asks the guest for credit updates. `VSOCK=uds` or `VSOCK=auto` selects it. The
-  branch is based on an older `vphone` commit and needs a rebase.
+- **`virtio-vsock-uds-pci`** (`qemu/hw/virtio/virtio-vsock-uds.c`): the vsock datapath runs in
+  QEMU's main loop (QIOChannelSocket watches, no vhost), so it also works on Windows. Properties:
+  `guest-cid`, `uds-path` (a Unix socket; Windows 10 1803+ has AF_UNIX) and/or `tcp-port` (a
+  127.0.0.1 listener with the same protocol, for clients without AF_UNIX). Host to guest:
+  Firecracker's hybrid vsock, `CONNECT <port>\n`, then `OK <host port>\n` once the guest accepts;
+  a refused port, a guest without a driver (DFU, recovery) or no answer within 5 s closes the
+  socket without an `OK` line. Guest to host: a guest connecting to host port P is connected to
+  the Unix socket `<uds-path>_P` (as in Firecracker); without it the guest gets RST. Queues are
+  256 entries, stream sockets only. QEMU buffers up to 1 MiB of guest data per connection and
+  advertises that as its credit. It never caps the guest's credit, and it asks the guest for an
+  update (CREDIT_REQUEST) when the credit runs out. Host EOF becomes SHUTDOWN(SEND). The guest's
+  SHUTDOWN(SEND) half-closes the host socket. RST, or both sides shut down, closes it. Trace
+  events: `virtio_vsock_uds_*`. The device can't be migrated. `VSOCK=uds` or `VSOCK=auto` selects
+  it in `run-vphone.sh`, and `run-vphone-windows.py --vsock-uds PATH` / `--vsock-tcp-port PORT`
+  on Windows. Host tools: `tools/vsock-uds-connect.py`, `VSOCK_UDS=` for `vphoned.sh` and
+  `install-ipa.py`.
 
 ## GPU: apple-gfx-mmio, reims-vgpu, metal2vulkan
 
 **QEMU side** (`qemu/hw/display/apple-gfx.c`, `apple-gfx-mmio.c`, `apple-gfx.h`). This is the C
 `apple-gfx` device from steelbrain's qemu-reims-vgpu, ported to the QEMU 10.2 APIs of
-ChefKissInc/QEMUAppleSilicon and built on Linux. It replaces the macOS-only Objective-C device that
-used ParavirtualizedGraphics.framework. Porting notes are not published.
+ChefKissInc/QEMUAppleSilicon. It replaces the macOS-only Objective-C device that used
+ParavirtualizedGraphics.framework.
 
 - Two MMIO windows: the GPU at `0x30200000` (SPI `0x11`) and the IOSurface mapper at `0x30210000` (SPI
   `0x10`).
 - Properties: `resolution` (the framebuffer size), `display-modes` (from the machine's `gfx-modes`) and
   `process-isolation` (default on, keep it on).
-- Guest RAM must be a shared file mapping (`memory-backend-file,mem-path=/dev/shm,share=on,align=2M`).
-  reims-vgpu's per-task processes map guest RAM themselves, in whole 16 KiB guest pages.
-- `REIMS_VGPU_WINDOW=1` opens reims-vgpu's own window (SDL3), which also feeds input back into QEMU.
+- On Linux, guest RAM must be a shared file mapping. On Windows, use
+  `-object memory-backend-ram,id=ram0,size=8G,share=on` and `-machine memory-backend=ram0`;
+  QEMU passes the pagefile section handle to reims-vgpu. Both hosts use 16 KiB guest pages.
+- With `-display none`, `REIMS_VGPU_WINDOW=1` opens reims-vgpu's SDL3 window instead of
+  QEMU's own display. SDL feeds input back into QEMU.
 
 **reims-vgpu** (`reims-vgpu/`, [YahiaAngelo/reims-vgpu](https://github.com/YahiaAngelo/reims-vgpu), branch `vphone`) implements the host side of Apple's
-ParavirtualizedGraphics protocol: the command FIFO, resources, IOSurfaces, displays and per-task GPU
-processes. On Linux it runs the guest's Metal on its Vulkan platform. What the `vphone` branch adds:
+ParavirtualizedGraphics protocol: the command FIFO, resources, IOSurfaces, displays and
+per-task GPU isolation. Linux and Windows use Vulkan to implement the guest's Metal API.
+What the `vphone` branch adds:
 
 - The guest's page size is taken per device, for arm64 guests (16 KiB pages) on an x86_64 host with
   4 KiB pages.

@@ -6,7 +6,11 @@
 // type of its `seek` method. Everything else in VPhoneOTAArchive is stubbed by the AppleArchive
 // stand-in, so those two are all this module needs — and it keeps the build from depending on a
 // network fetch for a package we barely touch.
+#if os(Windows)
+import ucrt // vphone-windows: the Universal CRT supplies ENOTSUP
+#else
 import Glibc
+#endif
 
 public enum FileDescriptor {
     public enum SeekOrigin: Sendable {

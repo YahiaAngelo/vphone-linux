@@ -15,6 +15,9 @@
 import ArgumentParser
 import Foundation
 import VPhoneCoreKit
+#if os(Windows)
+import WinSDK
+#endif
 
 struct VPhoneFirmwareSnapshotFlipCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -54,9 +57,27 @@ struct VPhoneFirmwareSnapshotFlipCommand: ParsableCommand {
     /// A running QEMU holds the image; writing it under the guest would corrupt
     /// either side's view of the APFS b-tree.
     private func isRunning(_ url: URL) -> Bool {
+        #if os(Windows)
+        // vphone-windows: tools/windows_vm.py holds a lock on the first byte of
+        // the bundle's .windows-qemu.lock for as long as its QEMU runs.
+        let lockPath = VPhoneWindowsFiles.win32Path(url.appendingPathComponent(".windows-qemu.lock").path)
+        let handle = lockPath.withCString(encodedAs: UTF16.self) {
+            CreateFileW($0, GENERIC_READ, DWORD(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE), nil,
+                        DWORD(OPEN_EXISTING), DWORD(FILE_ATTRIBUTE_NORMAL), nil)
+        }
+        guard let handle, handle != INVALID_HANDLE_VALUE else { return false }
+        defer { CloseHandle(handle) }
+        var overlapped = OVERLAPPED()
+        guard LockFileEx(handle, DWORD(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY), 0, 1, 0, &overlapped) else {
+            return GetLastError() == DWORD(ERROR_LOCK_VIOLATION)
+        }
+        UnlockFileEx(handle, 0, 1, 0, &overlapped)
+        return false
+        #else
         let output = (try? VPhoneProcessRunner.runCapturing(
             URL(fileURLWithPath: "/usr/bin/pgrep"), ["-af", url.path],
         ))?.stdout ?? ""
         return output.contains("qemu-system")
+        #endif
     }
 }

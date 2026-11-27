@@ -11,12 +11,16 @@ profiled-access and .profiled.set). The vphoned of the vphone-cli release has ne
 This makes the same call through vphoned (`script.eval`). Where it does not take, the VM's vphoned
 predates that: the tool re-signs the bundle's copy (VM-DIR/.vphoned.signed) with the two
 entitlements merged in (vphone-cli sign --merge; the old copy is kept as .vphoned.signed.before-mc),
-installs it in the guest (tools/vphoned-update.sh) and tries again. Env: VC (vphone-cli)."""
-import base64, hashlib, json, os, plistlib, shutil, socket, subprocess, sys, tempfile, time
+installs it in the guest and tries again. Env: VC (vphone-cli), VSOCK_UDS (host socket)."""
+import argparse, hashlib, os, plistlib, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vphoned_client import request, rpc
 
 NEVER = 2**31 - 1
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VC = os.environ.get("VC", f"{ROOT}/linux-create/vphone-cli")
+DEFAULT_VC = os.environ.get("VC", f"{ROOT}/linux-create/vphone-cli")
 ENTITLEMENTS = {"com.apple.managedconfiguration.profiled-access": True,
                 "com.apple.managedconfiguration.profiled.set": True}
 SCRIPT = f"""
@@ -27,62 +31,25 @@ sleep(2);
 print(c.effectiveValueForSetting_("maxInactivity"));
 """
 
-vm = sys.argv[1]
-cid = int(sys.argv[2]) if len(sys.argv) > 2 else int(os.environ.get("CID", 3))
-
-
-def response(s):
-    """One HTTP response's body: up to its Content-Length, since vphoned can keep the
-    connection open after replying (tools/vphoned-update.sh)."""
-    raw = b""
-    while b"\r\n\r\n" not in raw:
-        chunk = s.recv(1 << 16)
-        if not chunk:
-            break
-        raw += chunk
-    head, _, body = raw.partition(b"\r\n\r\n")
-    length = next((int(l.split(b":", 1)[1]) for l in head.split(b"\r\n")
-                   if l.lower().startswith(b"content-length:")), None)
-    while length is None or len(body) < length:
-        chunk = s.recv(1 << 20)
-        if not chunk:
-            break
-        body += chunk
-    return body if length is None else body[:length]
-
-
-def rpc(method, timeout=120, **params):
-    body = json.dumps({"method": method, "params": params, "id": 1}).encode()
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect((cid, 1339))
-    s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
-              b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
-    r = json.loads(response(s))
-    if "error" in r:
-        sys.exit(f"{method}: {r['error']['message']}")
-    return r["result"]
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("vm", type=Path)
+parser.add_argument("cid", type=int, nargs="?", default=os.environ.get("CID", "3"))
+parser.add_argument("--vsock", default=os.environ.get("VSOCK_UDS"), metavar="TARGET")
+parser.add_argument("--vc", help="quoted vphone-cli command prefix for re-signing")
+args = parser.parse_args()
 
 
 def set_never():
-    r = rpc("script.eval", source=SCRIPT, timeout=60)
+    r = rpc(args.cid, args.vsock, "script.eval", source=SCRIPT, timeout=60)
     if not r.get("ok"):
         sys.exit(f"the script failed: {r.get('error')} {r.get('output', '')}")
     return int(r["output"].strip().splitlines()[-1]) == NEVER
 
 
-def health(timeout=10):
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect((cid, 1339))
-    s.sendall(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-    return json.loads(response(s))
-
-
 def wait_for_vphoned(binary_hash):
     for _ in range(60):
         try:
-            if health().get("binary_hash") == binary_hash:
+            if request(args.cid, args.vsock, "GET", "/v1/health", timeout=10).get("binary_hash") == binary_hash:
                 return
         except (OSError, ValueError):
             pass
@@ -95,30 +62,37 @@ if set_never():
     sys.exit()
 
 print("profiled ignored the call: this VM's vphoned lacks ManagedConfiguration's entitlements")
-bundle_copy = os.path.join(vm, ".vphoned.signed")
-if not os.path.isfile(bundle_copy):
-    sys.exit(f"{bundle_copy} not found: is {vm} the VM's folder?")
-if not os.access(VC, os.X_OK):
-    sys.exit(f"vphone-cli not found at {VC} (set VC)")
-with tempfile.TemporaryDirectory() as tmp:
+bundle_copy = args.vm / ".vphoned.signed"
+if not bundle_copy.is_file():
+    sys.exit(f"{bundle_copy} not found: is {args.vm} the VM's folder?")
+if args.vc:
+    from importlib import import_module
+    vc = import_module("restore-tree-mode").command_prefix(args.vc)
+elif sys.platform == "win32" and "VC" not in os.environ:
+    from importlib import import_module
+    vc = import_module("restore-tree-mode").DEFAULT_VC
+else:
+    vc = [DEFAULT_VC]
+with tempfile.TemporaryDirectory(prefix=".vphoned-sign-", dir=args.vm) as tmp:
     ents = os.path.join(tmp, "entitlements.plist")
     with open(ents, "wb") as f:
         plistlib.dump(ENTITLEMENTS, f)
     signed = os.path.join(tmp, "vphoned")
     shutil.copy2(bundle_copy, signed)
-    subprocess.run([VC, "sign", signed, "--entitlements", ents, "--merge", "--identifier", "vphoned"],
+    subprocess.run([*vc, "sign", signed, "--entitlements", ents, "--merge", "--identifier", "vphoned"],
                    check=True)
-    backup = bundle_copy + ".before-mc"
+    backup = bundle_copy.with_name(".vphoned.signed.before-mc")
     if not os.path.exists(backup):
         shutil.copy2(bundle_copy, backup)
     print("installing the re-signed vphoned in the guest")
-    with open(signed, "rb") as f:
-        want = hashlib.sha256(f.read()).hexdigest()
-    # The update's own request can stay open while vphoned restarts: its result is the binary
-    # vphoned reports afterwards, not that request's answer.
+    data = Path(signed).read_bytes()
+    want = hashlib.sha256(data).hexdigest()
+    request(args.cid, args.vsock, "PUT", "/v1/files/content?path=/var/root/Library/Caches/vphoned.next&mode=755",
+            data, content_type="application/octet-stream", timeout=300)
+    # Restarting the daemon can close this request before the reply; verify the new hash below.
     try:
-        subprocess.run([f"{ROOT}/tools/vphoned-update.sh", "-c", str(cid), signed], timeout=90)
-    except subprocess.TimeoutExpired:
+        rpc(args.cid, args.vsock, "agent.apply_update", sha256=want, timeout=20)
+    except (OSError, ValueError):
         pass
     wait_for_vphoned(want)
     shutil.copy2(signed, bundle_copy)

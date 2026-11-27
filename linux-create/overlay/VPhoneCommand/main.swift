@@ -2,5 +2,8 @@
 import ArgumentParser
 import Foundation
 
+// Windows has no SIGPIPE: a write to a closed pipe fails with an error instead.
+#if !os(Windows)
 signal(SIGPIPE, SIG_IGN)
+#endif
 VPhoneCommand.main()

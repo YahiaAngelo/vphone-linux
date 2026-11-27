@@ -1,255 +1,179 @@
 <div align="center">
 
-# vphone-linux
+# vphone for Windows
 
-**Run a virtual iPhone on Linux — no Mac required.**
-
-[![CI validation](https://github.com/YahiaAngelo/vphone-linux/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/YahiaAngelo/vphone-linux/actions/workflows/validate.yml)
-[![Follow @YahiaDev on X](https://img.shields.io/badge/Follow-%40YahiaDev-000000?logo=x&logoColor=white)](https://x.com/YahiaDev)
-[![GitHub stars](https://img.shields.io/github/stars/YahiaAngelo/vphone-linux?style=flat&logo=github)](https://github.com/YahiaAngelo/vphone-linux/stargazers)
-
-[Quick start](#quick-start) · [Documentation](#documentation) · [What works](#status) · [Known limits](#known-limits)
+**A virtual iPhone that runs on a Windows PC. No Mac, no WSL, no admin rights.**
 
 </div>
 
-Run [vphone-cli](https://github.com/Lakr233/vphone-cli)'s virtual iPhone on a **Linux x86_64 host**, on an **Apple Silicon Mac running Linux** with KVM ([docs/KVM.md](docs/KVM.md)), or on Windows 11 under WSL2 ([docs/WSL.md](docs/WSL.md)).
-
 <p align="center">
-  <img src="docs/screenshots/lock-screen.png" width="200" alt="Lock screen">
-  <img src="docs/screenshots/home-screen.png" width="200" alt="Home screen with widgets">
-  <img src="docs/screenshots/maps.png" width="200" alt="Maps">
-  <img src="docs/screenshots/calendar.png" width="200" alt="Calendar">
+  <img src="docs/screenshots/windows-home.png" width="220" alt="iOS Home Screen running on Windows">
+  <img src="docs/screenshots/windows-long-press.jpg" width="220" alt="Right-click opens the long-press menu">
+  <img src="docs/screenshots/windows-swiftui.jpg" width="220" alt="A SwiftUI app built on Windows">
 </p>
-<p align="center"><i>iOS 27.0.1 (iPhone 16 Pro, at 2x) running on a Linux PC (Fedora, NVIDIA GPU) in vphone-linux, created with <code>setup/create-vm.sh</code>.</i></p>
+<p align="center"><i>iOS 26.6.2 (iPhone 16) running on a Windows 11 PC. Right: a SwiftUI app built on the same PC.</i></p>
 
-vphone-cli runs iOS on an Apple Silicon Mac with Apple's Virtualization.framework, on the
-`vresearch101` virtual platform that Apple's Private Cloud Compute (PCC) research VMs use. vphone-linux
-boots the **same VM bundle** on Linux, with no Apple code at run time, and can also **create it on
-Linux with no Mac at all** (see [docs/CREATE-ON-LINUX.md](docs/CREATE-ON-LINUX.md)):
+## What is this?
 
-- **QEMU** (a fork of [ChefKissInc/QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon)) gains a
-  `-M vresearch101` machine and an `apple-gxf` CPU (GXF/SPRR for SPTM and TXM). It runs the guest
-  under TCG with 8 vCPUs (or natively under KVM on Apple Silicon) and models the SEP coprocessor, the GIC wiring, a USB touchscreen, vsock and
-  the paravirtual GPU's MMIO device.
-- **[reims-vgpu](https://github.com/steelbrain/reims-vgpu)** implements Apple's ParavirtualizedGraphics
-  protocol on the host. It is statically linked into QEMU.
-- **[metal2vulkan](https://github.com/steelbrain/metal2vulkan)** translates the guest's Metal work to
-  Vulkan.
+This project runs a real copy of iOS in a window on your Windows PC. It is the actual iPhone
+operating system, the same software Apple ships to phones, running inside a virtual machine.
 
-This repository is the glue: the launcher (`run-vphone.sh`), the test and profiling tools (`tools/`),
-the Linux build of vphone-cli's firmware tooling (`linux-create/`) and the documentation. The three forks are git submodules (see [Repository layout](#repository-layout)).
+It is built on [vphone-linux](https://github.com/YahiaAngelo/vphone-linux), which does the same on
+Linux, and on [vphone-cli](https://github.com/Lakr233/vphone-cli), which does it on a Mac. This
+fork makes the whole thing work natively on Windows: creating the virtual iPhone, starting it,
+drawing it with your graphics card, and installing apps on it.
 
-## Status
+You can:
 
-So far tested on one PC: Fedora 44, Intel i7-14700K, 62 GB RAM, NVIDIA RTX 4080 SUPER (driver
-615.71.09).
+- **Use iOS in a window**: click to tap, scroll with the mouse wheel, right-click for long-press
+  menus, and use keyboard shortcuts for Home, the app switcher, lock and screenshots.
+- **Build iPhone apps on Windows**, including SwiftUI apps, and run them on the virtual iPhone with
+  one command.
+- **Let AI coding assistants use it**, like Claude Code or Codex. They can take screenshots, read
+  what is on screen, tap buttons, type, install apps and read logs, the way you would use Xcode's
+  Simulator.
+- **Install apps you own or build yourself** (`.ipa` files).
 
-**Apple Silicon (KVM):** tested on one M1 Pro MacBook Pro (16 GB RAM) running Omarchy-M, with a
-patched kernel (`linux-aurora-kvm`). The VM boots to the home screen in about a minute, and apps,
-Safari and its JIT run. It was tested with a VM created on a Mac
-([docs/CREATE-ON-MAC.md](docs/CREATE-ON-MAC.md)); creating one on an Apple Silicon Linux host is
-untested. Setup and known issues: [docs/KVM.md](docs/KVM.md).
+## How is this different from Xcode's Simulator?
 
-Linux distributions `setup/setup.sh` supports, and how far each was tested:
+Xcode's Simulator runs a special version of iOS made for the Mac. This project runs the real iPhone
+version of iOS, so apps behave more like they do on a phone. The cost is speed: your PC has to
+translate every iPhone instruction for its own processor, so it is slower than a real iPhone or the
+Simulator. On a recent PC it is smooth enough to use and test apps.
 
-| Distribution | Tested |
+## What you need
+
+- Windows 11, 64-bit (x64)
+- A fast processor: 8 cores or more recommended (tested on an AMD Ryzen 7 5800X)
+- 16 GB of RAM or more (the virtual iPhone uses 8 GB)
+- An NVIDIA graphics card with up-to-date drivers (tested on an RTX 3060)
+- About 100 GB of free disk space for the tools, firmware downloads and the virtual iPhone
+- For building SwiftUI apps: your own copy of Xcode's `.xip` download from Apple
+
+> **Early project.** Setting up a fresh PC currently means building the tools described in
+> [docs/TOOLS.md](docs/TOOLS.md#windows-host-bring-up). A simpler installer is planned.
+
+## Getting started
+
+Get the code (the emulator and graphics parts come in as submodules):
+
+```powershell
+git clone https://github.com/jprocks101/vphone-windows.git
+cd vphone-windows
+git submodule update --init
+```
+
+All other commands run in PowerShell from this folder.
+
+**Create a virtual iPhone** (downloads iOS from Apple, sets everything up, and boots it once):
+
+```powershell
+python setup/create-vm-windows.py --name myphone
+```
+
+**Start it, stop it, list your phones:**
+
+```powershell
+python setup/start-vm-windows.py myphone
+python setup/start-vm-windows.py myphone --stop
+python setup/start-vm-windows.py --list
+```
+
+Starting takes about two minutes and leaves the phone unlocked on the Home Screen.
+
+**Choose sharpness vs. smoothness:**
+
+```powershell
+python setup/start-vm-windows.py myphone --scale 1 --align32   # smoothest (recommended)
+python setup/start-vm-windows.py myphone --scale 2             # sharper text, a bit slower
+python setup/start-vm-windows.py myphone --scale 3             # like a real iPhone, slowest
+```
+
+Step-by-step details: [docs/CREATE-ON-WINDOWS.md](docs/CREATE-ON-WINDOWS.md).
+
+## Controls
+
+With the phone's window selected:
+
+| Do this | To get |
 |---|---|
-| Fedora 43/44 | end to end (the home screen) on the PC above; setup + vphone-cli build in a clean Fedora 44 container |
-| Arch Linux, Omarchy | setup, the whole build, and a VM created through the CFW install (Omarchy 4.0.4 in a VM); `tools/omarchy-window.sh` floats the iPhone window under Hyprland |
-| Debian 13, Ubuntu 25.04+ | setup + vphone-cli build in clean Debian 13 and Ubuntu 26.04 containers |
-| Windows 11 (WSL2, Ubuntu) | the iPhone boots, rendered on lavapipe ([docs/WSL.md](docs/WSL.md)) |
+| Click | Tap |
+| Click and drag | Swipe |
+| Mouse wheel | Scroll |
+| Shift + wheel, or a sideways wheel | Scroll sideways |
+| Right-click | Long press (context menus) |
+| Middle-click or **Ctrl+Shift+H** | Home (also unlocks the phone) |
+| **Ctrl+Shift+A** | App switcher |
+| **Ctrl+L** | Lock the screen |
+| **Ctrl+S** | Save a screenshot |
+| Type on your keyboard | Type into the phone |
 
-Every list of packages is checked against Fedora 43/44, Debian 13, Ubuntu 25.10/26.04 and Arch by
-CI. Ubuntu 24.04 is too old (no libimobiledevice-glue or libtatsu).
+More controls and their current limits are in
+[docs/APP-DEVELOPMENT-WINDOWS.md](docs/APP-DEVELOPMENT-WINDOWS.md#window-controls).
 
-Tested guest pairings on Linux:
+## Building apps
 
-| Device | iOS | cloudOS | State |
-|---|---|---|---|
-| iPhone17,3 (iPhone 16 Pro) | 26.6.2 (23G90) | 26.4 (23E5207q) | end-to-end: the home screen, created with no Mac |
-| iPhone17,3 (iPhone 16 Pro) | 27.0.1 (24A446) | 26.4 (23E5207q) | end-to-end with `setup/create-vm.sh`: the home screen at 2x, Auto-Lock Never |
-| iPhone19,4 (iPhone Duo) | 27.1 (24A94425) | 26.4 (23E5207q) | the home screen: display, wallpaper, touch (keep it at 3x); needs this repo's QEMU (native X1 and CSSC) |
+- **SwiftUI apps:** `tools/swift-ios-build.py` builds a Swift package into an app, installs it on the
+  virtual iPhone, opens it and shows its logs. A sample app is in `examples/windows-swiftui-app/`.
+  It needs the iPhone SDK, which `tools/ios-sdk-from-xip.py` takes from your own Xcode download.
+- **Objective-C apps without an Apple account:** see `examples/windows-objc-app/`.
+- **Simulator-style commands:** `tools/vphone-sim.py` installs and opens apps, takes screenshots,
+  taps, types, reads the screen's buttons and labels, and shows logs, similar to Xcode's `simctl`.
+- **Debugging:** attach a debugger to your app with `tools/vphone-debug.py`.
 
-**Works**
+The full guide is [docs/APP-DEVELOPMENT-WINDOWS.md](docs/APP-DEVELOPMENT-WINDOWS.md).
 
-- A full boot: AVPBooter, iBoot, SPTM/TXM, XNU, sepOS on the emulated SEP, the encrypted Data volume,
-  the user's lock screen. In test boots, vphoned answered 1-2 minutes after start and the device
-  unlocked after 3-5 minutes.
-- Home screen, wallpaper, widgets, Control Center and built-in apps (Settings, Calendar, Maps, Photos,
-  Weather and others), drawn by the guest's Metal through reims-vgpu and metal2vulkan on the host GPU.
-- Touch: QEMU's `usb-touchscreen`, which iOS accepts as the built-in main-screen digitizer. Taps,
-  scrolling and drags work from the window (`WINDOW=1`) and over QMP (`tools/qmp.py`).
-- Home: a swipe up from the bottom edge, or a middle click. QEMU turns these into Cmd+H, iOS's Home
-  shortcut (the guest does not start its own home gesture from this touchscreen).
-- The window's button bar: Home, Lock, Volume up/down, Screenshot (saved to `~/Pictures/vphone/`),
-  and Fold on an iPhone Duo. `run-vphone.sh` starts it with the window; `TOOLBAR=0` turns it off
-  ([docs/TOOLS.md](docs/TOOLS.md#the-vm-window)).
-- iPhone Duo (iPhone19,4, iOS 27.1): its cover and its unfolded inner display, through vphone-cli
-  2.14's fold patches. The Fold button opens and closes it, and the window turns landscape while it
-  is open.
+## Using it with AI coding assistants
 
-<p align="center">
-  <img src="docs/screenshots/window-duo-closed.jpg" height="300" alt="iPhone Duo closed, with the window's button bar">
-  <img src="docs/screenshots/window-duo-open.jpg" height="300" alt="iPhone Duo unfolded, the window turned landscape">
-</p>
-- vphoned, vphone-cli's guest daemon, over vsock (port 1339): health, `screen.unlock`, `apps.launch`,
-  services, file upload, self-update (`tools/vphoned.sh`, `tools/vphoned-update.sh`).
-- Your own apps: an iOS app built on Linux with [xtool](https://github.com/xtool-org/xtool) installs
-  and runs with `tools/install-ipa.py`, no Apple ID or signing needed
-  ([docs/APP-DEVELOPMENT.md](docs/APP-DEVELOPMENT.md): build, run, logs, the edit–build–run loop).
+`tools/vphone-mcp.py` lets AI assistants such as Claude Code or Codex drive the virtual iPhone:
+see the screen, tap, type, install and open apps, and read logs. Setup takes one command; see
+[docs/MCP.md](docs/MCP.md).
 
-**Creating the VM on Linux, with no Mac**
+## How fast is it?
 
-- Done end to end on the test PC (2026-10-24), from an empty bundle: vphone-cli 2.12.1's
-  `fw prepare` and `fw patch` built for Linux, a full restore through OpenAVB's DFU mode over USB/IP,
-  vphone-cli's custom firmware installed through an SSH ramdisk, then a boot to the home screen
-  (vphoned answered after 49 s, unlocked after 89 s; the first boot's data migration took about 20
-  minutes more).
-- The boot ROMs are **OpenAVB** and **OpenSEP**, the open-source ROMs vphone-cli ships, in place of
-  Apple's `AVPBooter`/`AVPSEPBooter`. Everything else comes from Apple's published IPSWs and
-  vphone-cli's release zip.
+Measured on a Ryzen 7 5800X with an RTX 3060, in frames per second (a real iPhone shows 60):
 
-### Known limits
+| | Scrolling Settings | Swiping Home Screen pages |
+|---|---|---|
+| Before the Windows performance work | 9 | 6 |
+| Now, sharpest setting (3x) | 24 | 24 |
+| Now, sharper text (2x) | 41 | 28 |
+| Now, smoothest setting (1x) | **51** | **32** |
 
-- **Speed.** On x86 the guest's arm64e code runs under TCG (there is no hardware virtualization of
-  arm64 on x86); on Apple Silicon it runs natively under KVM ([docs/KVM.md](docs/KVM.md)). A cold app launch took about 19-20 s and a warm one 4-8 s in an earlier measurement
-  (2026-10-19); later TCG work made indirect-branch lookups and TLB refills much cheaper.
-  Scrolling Settings now runs at about 60-68 frames/s on average, with occasional 50-110 ms stalls
-  (guest CPU work at emulated speed).
-- Creating the VM needs root for several steps, about 60 GB free disk, and about an hour plus the
-  downloads ([docs/CREATE-ON-LINUX.md](docs/CREATE-ON-LINUX.md)).
-- Only the NVIDIA host GPU has been tested. reims-vgpu documents what AMD GPUs need (`/dev/udmabuf`).
-- vphoned's `GET /v1/files/content` stops after 64 KiB on the default vhost-vsock datapath; use
-  `tools/guest-read.py`, or the `virtio-vsock-uds-pci` device (QEMU branch `vsock-uds`, not merged).
-- reims-vgpu runs in **census mode** by default: a Metal feature it cannot model costs an inexact frame
-  instead of killing the VM (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
-- Untested: networking, audio, multiple VMs at once.
-- Never boot two VMs on one `Disk.img`: the drives are opened with `file.locking=off`, and a second
-  VM corrupts the APFS image.
+The full measurements and what changed are in
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md#windows-host-2026-11-27).
 
-## Quick start
+## What doesn't work (yet)
 
-You need a Linux x86_64 PC with a Vulkan GPU (NVIDIA is the only vendor tested so far), at least
-16 GB RAM, about 100 GB of free disk space, and `sudo` access. No Mac is required. See
-[What you need](docs/SETUP.md#1-what-you-need) for supported distributions and more detail.
-On an Apple Silicon Mac running Linux, install the patched kernel and host settings from
-[docs/KVM.md](docs/KVM.md) first, and run the VM with `ACCEL=kvm`.
-
-Run these commands from a terminal:
-
-```sh
-git clone https://github.com/YahiaAngelo/vphone-linux.git && cd vphone-linux
-./setup/setup.sh       # Install dependencies and build the tools (safe to re-run)
-./setup/create-vm.sh   # Choose a device and iOS version, then create and start the VM
-```
-
-The setup scripts guide you through the process. `create-vm.sh` leaves the new VM running and
-unlocked. To start it again later:
-
-```sh
-./setup/start-vm.sh          # Start and unlock a VM (shows a menu if you have several)
-./setup/start-vm.sh --stop   # Shut down iOS
-./setup/start-vm.sh --list   # List your VMs and their running state
-./setup/start-vm.sh --trim   # Reduce background services and resource use
-```
-
-`--trim` (also available on `create-vm.sh`) applies vphoned's `trimmed` service profile: Siri and
-intelligence, Find My, Wallet, Watch, Home, health coaching, telemetry, ads, the App Store and
-sign-in follow-ups stay off, so the guest runs about a third fewer processes and uses less memory
-and disk. It does not make the guest itself faster, but it keeps it steadier. The first boot after
-trimming is busy for about ten minutes while widgets settle. The Weather widget then reads "Weather
-Unavailable"; `tools/service-profile.py CID trimmed --allow com.apple.weatherd` keeps it.
-
-`create-vm.sh` menus down to a tested device/iOS pairing, runs the whole create flow
-(`fw prepare` + `fw patch`, the DFU restore, the SSH-ramdisk CFW install, the snapshot flip),
-keeps one state file per VM so a re-run resumes after a failed step, and starts QEMU exactly once
-at the end (never killed by the scripts). Non-interactive:
-
-```sh
-./setup/create-vm.sh --device "iPhone17,3" --ios 26.6.2 --scale 1
-./setup/create-vm.sh --list         # every device and its tested pairings
-```
-
-The pairings tested here: iPhone17,3 + iOS 26.6.2 and + iOS 27.0.1 (end to end with these scripts:
-the home screen), and iPhone19,4 (the iPhone Duo) + iOS 27.1 (the home screen; keep it at 3x). Other
-pairings are macOS-tested and offered as "under test" with a confirmation. Already have a VM made
-with vphone-cli on a Mac? [docs/CREATE-ON-MAC.md](docs/CREATE-ON-MAC.md) shows how to bring it over
-instead. The step-by-step manual path, with the packages and every command, is
-[docs/SETUP.md](docs/SETUP.md).
-
-## Documentation
-
-| Document | Contents |
-|---|---|
-| [setup/](setup/README.md) | The two-step setup in this repo: build everything, then pick a device and an iOS version and create the VM |
-| [docs/SETUP.md](docs/SETUP.md) | The manual step-by-step: what you need, dependencies, building, creating the VM, first boot, your own apps |
-| [docs/CREATE-ON-LINUX.md](docs/CREATE-ON-LINUX.md) | The create flow in detail: firmware, restore over USB/IP, custom firmware, first boot |
-| [docs/APP-DEVELOPMENT.md](docs/APP-DEVELOPMENT.md) | Developing iOS apps on Linux with xtool: build, run in the VM, read the log, iterate |
-| [docs/CREATE-ON-MAC.md](docs/CREATE-ON-MAC.md) | Optional: creating the VM with vphone-cli on a Mac and copying it over |
-| [docs/KVM.md](docs/KVM.md) | Running on an Apple Silicon Mac under Linux with KVM: the patched kernel, host settings, known issues |
-| [docs/WSL.md](docs/WSL.md) | Running on Windows 11 under WSL2: what differs (lavapipe, the kernel tree for APFS) and the one-time setup |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Known problems and fixes |
-| [docs/ADVANCED.md](docs/ADVANCED.md) | Building by hand, display scale, services, GPU clocks |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the machine model, SEP, GIC, USB touch, vsock and the GPU path fit together |
-| [docs/PERFORMANCE.md](docs/PERFORMANCE.md) | The TCG performance work, every tuning switch, and how to profile |
-| [docs/TOOLS.md](docs/TOOLS.md) | Each script in `tools/` |
-| [docs/LICENSING.md](docs/LICENSING.md) | Licenses of the parts |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
-
-## Repository layout
-
-```text
-vphone-linux/
-├── build.sh               builds the submodules and QEMU
-├── run-vphone.sh          the launcher: a vphone-cli VM bundle -> QEMU command line
-├── tools/                 test, input, vphoned and profiling scripts (docs/TOOLS.md)
-├── linux-create/          vphone-cli's firmware tooling built for Linux (fw, restore, cfw)
-├── patches/               small patches for vphone-cli (Mac side)
-├── kvm/                   Apple Silicon hosts: the linux-aurora-kvm package and KVM test tools
-├── examples/              sample iOS apps (PerfTest: a benchmark of the VM)
-├── docs/
-├── qemu/                  submodule: qemu-vphone, branch vphone-kvm
-├── reims-vgpu/            submodule: reims-vgpu fork, branch vphone-kvm-up
-├── metal2vulkan/          submodule: metal2vulkan fork, branch vphone-kvm-up2
-├── vms/                   your VM bundles (ignored by git)
-└── runs/                  test-run output (ignored by git)
-```
-
-The submodules are [qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone),
-[reims-vgpu](https://github.com/YahiaAngelo/reims-vgpu) and
-[metal2vulkan](https://github.com/YahiaAngelo/metal2vulkan), on the branches above (`.gitmodules`).
-reims-vgpu's `Cargo.toml` takes metal2vulkan from `../metal2vulkan`, so the submodules must stay side by
-side as above. vphone-cli is not a submodule: on a Mac it
-runs from its own releases, and `linux-create/sync-sources.sh` builds its firmware tooling from a
-vphone-cli 2.17.1 checkout without changing its files.
+- **Apple accounts:** signing in to the App Store or iCloud doesn't work, so App Store apps can't be
+  downloaded. Install apps you build or own as `.ipa` files.
+- **Sound:** the virtual iPhone has no speaker yet, so the volume buttons do nothing.
+- **Battery:** there is no virtual battery, so the status bar shows an empty one.
+- **Speed:** heavy apps and games are slow, and apps that need special processor features (like
+  some emulators) may not open.
+- **Pinch to zoom** in the window is built but not yet fully tested.
 
 ## Credits
 
-- [QEMU](https://www.qemu.org/) and [ChefKissInc/QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon)
-  (Apple Silicon machines, GXF/SPRR, the A13-era CPU work this builds on).
-- [reims-vgpu](https://github.com/steelbrain/reims-vgpu), [metal2vulkan](https://github.com/steelbrain/metal2vulkan)
-  and [qemu-reims-vgpu](https://github.com/steelbrain/qemu-reims-vgpu) (the C `apple-gfx` device ported here)
-  by steelbrain (Anees Iqbal).
-- [vphone-cli](https://github.com/Lakr233/vphone-cli) by Lakr233 and contributors (VM creation, firmware
-  patches, the CFW and vphoned), and the [super-tart-vphone-writeup](https://github.com/wh1te4ever/super-tart-vphone-writeup)
-  it acknowledges.
-- The Asahi Linux project's documentation of Apple's GXF.
+This project stands on a lot of other people's work:
 
-## Legal
+- [vphone-linux](https://github.com/YahiaAngelo/vphone-linux) by Yahia: the Linux version this
+  fork is based on. Its original README is kept as [README.vphone-linux.md](README.vphone-linux.md).
+- [vphone-cli](https://github.com/Lakr233/vphone-cli) by Lakr233: the virtual iPhone tooling.
+- [QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon) by ChefKiss: the iPhone
+  hardware emulation in QEMU.
+- [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and
+  [metal2vulkan](https://github.com/steelbrain/metal2vulkan) by steelbrain: the graphics, which
+  turn the iPhone's drawing commands into ones your graphics card understands.
+- [QEMU](https://www.qemu.org/), the emulator underneath it all.
 
-This project contains **no Apple software**. It does not ship firmware, IPSWs, ROMs,
-kernelcaches or VM images, and the emulator uses no code from Virtualization.framework. You create
-your own VM from firmware Apple publishes, on Linux or with vphone-cli on your own Mac. On Linux,
-vphone-cli's tooling downloads the IPSWs you name from Apple's servers, and the VM boots on the
-open-source OpenAVB/OpenSEP ROMs from vphone-cli's release.
+## License and legal
 
-Apple's software licenses restrict where and how its operating systems may run. Running an iOS or
-PCC guest outside Virtualization.framework on a Mac may not be permitted by those terms. vphone-cli
-describes its purpose as security research, reverse engineering and debugging; this project has the
-same purpose. You are responsible for complying with the licenses of the software you run.
+The parts of this project have different licenses (MIT for the scripts and tools, GPL for the
+emulator and graphics parts). See [docs/LICENSING.md](docs/LICENSING.md) and each folder's license
+files.
 
-"Apple", "iPhone", "iOS" and "Metal" are trademarks of Apple Inc. This project is not affiliated with or
-endorsed by Apple, ChefKiss, or the authors of the upstream projects.
-
-The glue in this repository is MIT-licensed ([LICENSE](LICENSE)). The submodules have their own
-licenses: see [docs/LICENSING.md](docs/LICENSING.md).
+This project contains no Apple software. iOS is downloaded from Apple's own servers when you create
+a virtual iPhone, and the iPhone SDK comes from your own copy of Xcode. It does not bypass Apple
+account checks or pretend to be a real device. Use it for development, testing and research, and
+follow Apple's terms for the software you download.

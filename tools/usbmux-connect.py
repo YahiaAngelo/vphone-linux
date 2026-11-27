@@ -8,15 +8,18 @@
 Uses libusbmuxd-2.0 when available (the stock usbmuxd 1.1.1 speaks its newer
 MESSAGE_RESULT=1 / MESSAGE_LISTEN=3 protocol), with a legacy fallback for the
 32 KiB RestoreOS daemon.
+Set USBMUXD_SOCKET_ADDRESS=HOST:PORT to use a TCP plist-protocol daemon.
 """
 
 import ctypes
 import os
+import plistlib
 import re
 import select
 import socket
 import struct
 import sys
+import threading
 import time
 
 SOCKET_PATH = os.environ.get("USBMUXD_SOCKET", "/var/run/usbmuxd")
@@ -103,6 +106,47 @@ def _recv_message(sock):
     return message, tag, payload
 
 
+def _tcp_request(address, request, timeout):
+    host, separator, port = address.rpartition(":")
+    if not separator or not host:
+        raise ValueError("USBMUXD_SOCKET_ADDRESS must be HOST:PORT")
+    sock = socket.create_connection((host, int(port)), timeout)
+    try:
+        payload = plistlib.dumps({
+            "ClientVersionString": "vphone",
+            "ProgName": "usbmux-connect",
+            **request,
+        })
+        sock.sendall(struct.pack("<IIII", 16 + len(payload), 1, 8, 1) + payload)
+        length, version, message, tag = struct.unpack("<IIII", _recv_exact(sock, 16))
+        if (version, message, tag) != (1, 8, 1) or not 16 <= length <= 1024 * 1024:
+            raise RuntimeError("invalid usbmux plist reply header")
+        reply = plistlib.loads(_recv_exact(sock, length - 16))
+        if not isinstance(reply, dict):
+            raise RuntimeError("invalid usbmux plist reply")
+        return sock, reply
+    except BaseException:
+        sock.close()
+        raise
+
+
+def list_tcp_devices(address, timeout=1.0):
+    sock, reply = _tcp_request(address, {"MessageType": "ListDevices"}, timeout)
+    sock.close()
+    return [(device["DeviceID"], device["Properties"]["ProductID"], device["Properties"]["SerialNumber"])
+            for device in reply["DeviceList"]]
+
+
+def connect_tcp(address, device_id, port, timeout=15.0):
+    sock, reply = _tcp_request(address, {"MessageType": "Connect", "DeviceID": device_id,
+                                         "PortNumber": socket.htons(port)}, timeout)
+    if reply.get("MessageType") != "Result" or reply.get("Number") != 0:
+        sock.close()
+        raise RuntimeError(f"usbmux connect to device {device_id} port {port} failed: {reply}")
+    sock.settimeout(None)
+    return sock
+
+
 def _parse_device_add(payload):
     if len(payload) < 6:
         return None
@@ -133,7 +177,15 @@ def _list_legacy(timeout=1.0):
     return devices
 
 
+def _tcp_address():
+    address = os.environ.get("USBMUXD_SOCKET_ADDRESS", "")
+    # Leave the Linux creator's UNIX:/path setting to libusbmuxd as before.
+    return address if not address.startswith("UNIX:") else ""
+
+
 def list_devices(timeout=1.0):
+    if address := _tcp_address():
+        return list_tcp_devices(address, timeout)
     devices = _list_with_library()
     if devices is not None:
         return devices
@@ -141,6 +193,8 @@ def list_devices(timeout=1.0):
 
 
 def connect(device_id, port):
+    if address := _tcp_address():
+        return connect_tcp(address, device_id, port)
     if LIB is not None:
         fd = LIB.usbmuxd_connect(device_id, port)
         if fd < 0:
@@ -243,14 +297,50 @@ def open_port(port, devices=None):
             if os.environ.get("USBMUX_VERBOSE"):
                 print(f"usbmux: connect device {device_id} -> port {port}", file=sys.stderr)
             return connect(device_id, port)
-        except (RuntimeError, OSError) as error:
+        except (RuntimeError, OSError, EOFError) as error:
             last_error = error
     raise SystemExit(f"no reachable usbmux device on port {port}: {last_error}")
 
 
-def proxy(port):
-    sock = open_port(port)
+def _write_stdout(data):
+    remaining = memoryview(data)
+    while remaining:
+        remaining = remaining[os.write(1, remaining):]
 
+
+def _proxy_windows(sock):
+    # Winsock select() cannot wait for OpenSSH's anonymous stdin pipe.
+    import msvcrt
+
+    for fd in (0, 1):
+        msvcrt.setmode(fd, os.O_BINARY)
+
+    def upload():
+        try:
+            while data := os.read(0, 65536):
+                sock.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    threading.Thread(target=upload, daemon=True).start()
+    while data := sock.recv(65536):
+        _write_stdout(data)
+
+
+def proxy(port):
+    with open_port(port) as sock:
+        if sys.platform == "win32":
+            _proxy_windows(sock)
+        else:
+            _proxy_unix(sock)
+
+
+def _proxy_unix(sock):
     stdin_open = True
     while True:
         readable = [sock]
@@ -271,7 +361,7 @@ def proxy(port):
             data = sock.recv(65536)
             if not data:
                 break
-            os.write(1, data)
+            _write_stdout(data)
 
 
 def banner(port):

@@ -4,7 +4,9 @@ import Foundation
 import VPhoneArchiveKit
 import VPhoneCoreKit
 import VPhonePatchKit
+#if !os(Windows)
 import VPhoneRestore
+#endif
 
 // MARK: - Verbosity → restore logging
 
@@ -71,6 +73,11 @@ struct VPhoneRestoreCommand: ParsableCommand {
                 "An in-place restore cannot keep this guest's data: restored in the cloudOS restore ramdisk recreates the partition map whatever the host asks. To change the kernel on an installed VM without erasing it, use `cfw update-kernel`.",
             )
         }
+        #if os(Windows)
+        if offline {
+            throw ValidationError("--offline is not available on Windows: \(VPhoneRestoreService.offlineReason).")
+        }
+        #endif
     }
 
     func run() throws {
@@ -88,7 +95,12 @@ struct VPhoneRestoreCommand: ParsableCommand {
         let onEvent = VPhoneRestoreConsole.handler(level: v.restoreLogLevel)
         if v.tracesInternals {
             let ecidLabel = ecidValue.map { "0x" + VPhoneRestoreIdentity.formatECID($0) } ?? "(any attached device)"
-            print("[trace] restore backend: in-process, ECID \(ecidLabel), debug level \(v.restoreDebugLevel)")
+            #if os(Windows)
+            let backend = "process \(VPhoneIdeviceRestoreProcess.executable().path)"
+            #else
+            let backend = "in-process"
+            #endif
+            print("[trace] restore backend: \(backend), ECID \(ecidLabel), debug level \(v.restoreDebugLevel)")
         }
 
         if getShsh {
@@ -132,6 +144,10 @@ struct VPhoneRestoreCommand: ParsableCommand {
             debugLevel: v.restoreDebugLevel,
             onEvent: onEvent,
         )
+        #if os(Windows)
+        // A dry run printed the command line and ran nothing: nothing to record.
+        if VPhoneIdeviceRestoreProcess.isDryRun { return }
+        #endif
         if !bootRamdisk {
             recordRestoreVersions(bundle: bundle)
             recordRestoredPatches(bundle: bundle)
@@ -217,6 +233,9 @@ struct VPhoneRecoveryProbeCommand: ParsableCommand {
     @Option(name: .shortAndLong, help: "Seconds to keep probing before giving up") var timeout: Int = 2
 
     func run() throws {
+        #if os(Windows)
+        throw VPhoneWindowsUnsupported("recovery-probe", VPhoneRestoreService.recoveryProbeReason)
+        #else
         let device = try VPhoneRestoreService.recoveryProbe(
             ecid: VPhoneRestoreIdentity.parseECID(ecid),
             timeout: timeout,
@@ -226,6 +245,7 @@ struct VPhoneRecoveryProbeCommand: ParsableCommand {
         // between "it worked" and knowing which device answered.
         print("[+] \(device.productType ?? "device") in \(device.mode), "
             + "ECID 0x\(VPhoneRestoreIdentity.formatECID(device.ecid))")
+        #endif
     }
 }
 

@@ -1,15 +1,16 @@
 # The three forks, pinned by this repository's gitlinks. Clone with
 # `git submodule update --init` (not --recursive): reims-vgpu's own vendor/qemu
-# submodule is not used, QEMU comes from ./qemu.
+# submodule is not used, QEMU comes from ./qemu. These are the Windows forks
+# (branch `windows`) of vphone-linux's qemu-vphone, reims-vgpu and metal2vulkan.
 [submodule "qemu"]
 	path = qemu
-	url = https://github.com/YahiaAngelo/qemu-vphone.git
-	branch = vphone-kvm
+	url = https://github.com/jprocks101/vphone-windows-qemu.git
+	branch = windows
 [submodule "reims-vgpu"]
 	path = reims-vgpu
-	url = https://github.com/YahiaAngelo/reims-vgpu.git
-	branch = vphone-kvm-up
+	url = https://github.com/jprocks101/vphone-windows-reims-vgpu.git
+	branch = windows
 [submodule "metal2vulkan"]
 	path = metal2vulkan
-	url = https://github.com/YahiaAngelo/metal2vulkan.git
-	branch = vphone-kvm-up2
+	url = https://github.com/jprocks101/vphone-windows-metal2vulkan.git
+	branch = windows

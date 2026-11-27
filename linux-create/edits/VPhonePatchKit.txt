@@ -1,0 +1,3 @@
+# Capstone's C enums import as Int32 on Windows and UInt32 on Linux. Preserve
+# the 32-bit payload, including when an unused operand union arm has its sign bit set.
+ARM64/ARM64Disassembler.swift	s/(ARM64(Register|Condition|ShiftType)\(rawValue: )((AARCH64_REG_[A-Z0-9_]+|raw\.[a-zA-Z_.]+)\.rawValue)/\1UInt32(truncatingIfNeeded: \3)/g

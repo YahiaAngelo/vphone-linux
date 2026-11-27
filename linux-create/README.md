@@ -4,9 +4,10 @@ vphone-cli's firmware tooling (`fw prepare`, `fw patch`, `restore`, `cfw install
 for Linux, so the VM can be created with no Mac. The steps are in
 [docs/CREATE-ON-LINUX.md](../docs/CREATE-ON-LINUX.md).
 
-vphone-cli's own files are not copied or changed here. `sync-sources.sh` links them from a vphone-cli
-checkout (`VPHONE_CLI`, default `../vphone-cli`; tested with tag `2.17.1`) into `Sources/`, minus the
-files listed in `excludes/`, plus:
+`sync-sources.sh` populates `Sources/` from a vphone-cli checkout (`VPHONE_CLI`, default
+`../vphone-cli`; tested with tag `2.17.1`) without changing the checkout. It uses symlinks on
+Linux and copies on MSYS2, where symlinks can require Windows privileges. It omits the files
+listed in `excludes/` and applies:
 
 - `Shims/`: Linux stand-ins for Apple modules (Darwin, CryptoKit, Compression, MachO,
   AppleArchive, CommonCrypto, ...);
@@ -29,6 +30,84 @@ arguments go to `swift build`; use `./build.sh -c debug` to build the Debug prod
 warns before using an existing Debug product when Release is absent. It does not build or install
 Swift during an invocation. If neither product exists, run `./build.sh --configuration release`.
 To run Debug when both products exist, use its `.build/out/out/Products/Debug-linux-$(uname -m)/vphone-cli` path.
+
+On Windows, MSYS2 can generate the sources for native SwiftPM. The `VPhonePatchKit`
+target uses bundled patch definitions rather than loading external macOS bundles. When using a
+portable Windows SDK and MSVC, pass their include directories after Clang's intrinsic headers
+(`-Xcc -idirafter -Xcc DIR` for each directory). `vphone-cli` builds natively; see below for what
+its restore and `cfw` commands do on Windows.
+
+For the native compression dependencies, run `toolchain/stage-swift-codecs.py` with the portable
+Python from the workspace root. It builds LZFSE for the MSVC ABI and stages the CLANG64 zlib and
+liblzma import libraries and DLLs. `toolchain/run-swift.py swift-build` supplies the needed SDK and
+codec include paths; use the same launcher for the executable's private runtime DLL path.
+
+On Windows, `MachOKit` comes from a local fork at `../../vendor/MachOKit` (MachOKit 0.55.0,
+`f0c6565`, plus one commit of Windows support on its `vphone-windows` branch). Resolving it rewrites
+`Package.resolved` without the remote `machokit` pin; do not commit that change. `VPhoneSign`
+replaces a signed file through a handle on its folder (WinSys), so it also replaces read-only
+files. `windows-machosign-probe` is a Windows-only target for `tests/test_windows_machosign.py`. Set
+`VPHONE_WINDOWS_MACHOSIGN_PROBE` to the built executable and `VPHONE_WINDOWS_MACHO_SAMPLE` to a
+signed arm64 Mach-O. The test checks MachOKit's load commands and CodeDirectory page hashes. It
+then ad hoc signs copies in a temporary folder in ldid and Apple styles and checks them the same way.
+
+`bash ./build-ipsw-extract-windows.sh OUTPUT_DIRECTORY` builds `windows-ipsw-extract.exe`
+against CLANG64 libarchive. With the CLANG64 DLL directory on `PATH`, run
+`windows-ipsw-extract.exe IPSW ABSOLUTE-PARENT DESTINATION-NAME` to unpack a local IPSW.
+It refuses links, unsafe member names, and existing destination trees. It publishes a new tree
+only after extraction succeeds. An error after staging starts leaves a named, unpublished
+`.vphone-ipsw-*` directory for inspection. This step does not merge or patch the firmware.
+
+For the native recovery transport, run `bash ./sync-sources.sh` and
+`bash ./build-recovery-windows.sh OUTPUT_DIRECTORY` in MSYS2 CLANG64 with
+`libimobiledevice-glue-1.0` installed. This builds `irecovery.dll` and its import
+library. Set `VPHONE_USBIP_PORT` to the loopback `vusb-usbip.py` export port.
+This build of libirecovery never enumerates physical USB devices; it verifies
+a requested ECID against the selected VM. The integration probe in
+`tests/windows-recovery-probe.c` exercises DFU attach, descriptor reads, and detach.
+
+`bash ./build-restore-windows.sh OUTPUT_DIRECTORY RECOVERY_DIRECTORY` builds the
+standalone `idevicerestore.exe` against that recovery DLL. Supply libimobiledevice
+1.4.0 or newer, libtatsu, libzip, OpenSSL, curl, and the compression libraries
+through the CLANG64 environment. Put the recovery and dependency DLL directories
+on `PATH` before invoking it. See [Windows host bring-up](../docs/TOOLS.md#windows-host-bring-up)
+for the separate loopback usbmuxd adapter used when the guest reaches RestoreOS.
+
+On Windows, `vphone-cli` has no in-process restore engine (no `VPhoneRestore`, `MobileRestoreCore`
+or `MobileRecoveryCore`). `restore` runs that standalone `idevicerestore.exe` with the options the
+in-process bridge sets: `--ecid 0x<ECID>`, `--udid`, `--erase`, `--no-restore` for
+`--boot-ramdisk`, `--shsh` for `--get-shsh`, `--debug` from `-vv`, then `--no-input
+--cache-path <bundle> --logfile=NONE <iPhone*_Restore>`, with the bundle as working directory.
+`VPHONE_IDEVICERESTORE` names the executable (default: `idevicerestore.exe` beside
+`vphone-cli.exe`), `VPHONE_IDEVICERESTORE_PATH` lists `;`-separated DLL directories to put in
+front of its `PATH`, and `VPHONE_RESTORE_DRY_RUN=1` prints the command line without running it.
+The child inherits `VPHONE_RESTORE_TIMEOUT_SCALE`, `VPHONE_RESTORE_BOOT_ARGS_EXTRA`,
+`VPHONE_USBIP_PORT` and `USBMUXD_SOCKET_ADDRESS`. `restore --offline` and `recovery-probe` are
+refused: the standalone engine cannot restore from a saved full TSS response, and has no probe
+mode. A Windows process is never root, so `fw patch` takes the non-root path. `cfw install`
+runs as the user against the booted SSH ramdisk over SFTP (`VPHONE_WINDOWS_RUN` or
+`VPHONE_MUX_ADDRESS`), with cryptex images served by `apfs-sftp-server`; `cfw update-kernel` is refused.
+Over SFTP every request costs a guest round trip, so a tree copy with a remote side works on
+`VPHONE_SFTP_TREE_COPIES` entries at once (default 32) and pipelines each file's requests
+(the destination's FSETSTATs and CLOSE travel with its last WRITEs). Modes, owners and links come
+out as with one entry at a time in name order; after a failure, copies already under way finish,
+none start, and the first failure in name order is reported. The guest's dropbear and sftp-server
+each serve one connection on one processor, so tree copies into the guest also spread over
+`VPHONE_SFTP_SESSIONS` ssh connections (default 4, opened one at a time when a copy first needs
+them; if the guest refuses one, the install says so and continues on those already open).
+The `cfw patch-dsc-*` verbs patch a local mirror of the guest's dyld cache folder, pulled over those
+connections. When the same run copied the OS cryptex into the guest, the mirror takes each cache
+file from the still-served image instead, if the image's file has the guest file's name and size and
+sampled 64 KiB blocks (first, last and six spread between) read the same on both sides; otherwise
+that file is pulled from the guest. A same-size difference only between the samples goes unseen:
+the seed is offered only for the tree the run itself just copied from it.
+`windows-sftp-probe SFTP-SERVER MSYS-USR-BIN SCRATCH` checks the SFTP backend against MSYS2's
+`sftp-server.exe`, session pools and seeded fetches included; `windows-sftp-probe bench …` (usage in
+`tests/windows-sftp-probe/Bench.swift`) times `copyTree` from `apfs-sftp-server` and from a generated
+local tree into a pool of such servers, each behind `tests/windows-sftp-latency-relay.py`, which adds
+a fixed latency each way and can model a server that handles one request at a time, verifies
+contents, links, modes and owners, and times fetching the copied image files back with and without
+the image as seed.
 
 `VPHONE_CLI_REPO` selects the source repository and `VPHONE_CLI_REF` selects its tag, branch or full
 commit. They default to the upstream repository and `VPHONE_CLI_VERSION` (`2.17.1`).

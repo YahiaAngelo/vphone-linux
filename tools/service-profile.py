@@ -14,10 +14,13 @@ settle; after that the guest idles with fewer processes, less memory and fewer d
 """
 import argparse
 import json
-import socket
+import os
+from pathlib import Path
 import sys
 
-PORT = 1339
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from vphoned_client import connect
+
 KEEP = ["com.apple.generativeexperiencesd"]
 
 
@@ -41,12 +44,10 @@ def response(s):
     return body if n is None else body[:n]
 
 
-def rpc(cid, method, **params):
+def rpc(cid, target, method, **params):
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
     for _ in range(5):
-        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-        s.settimeout(180)
-        s.connect((cid, PORT))
+        s = connect(cid, target, 180)
         s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                   b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
         try:
@@ -69,10 +70,11 @@ def count(v):
 ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 ap.add_argument("cid", type=int)
 ap.add_argument("profile", choices=["trimmed", "none"])
+ap.add_argument("--vsock", default=os.environ.get("VSOCK_UDS"), metavar="TARGET")
 ap.add_argument("--allow", nargs="*", default=[], metavar="LABEL")
 a = ap.parse_args()
 
-r = rpc(a.cid, "services.profile.apply", profile=a.profile, allow=KEEP + a.allow, force=True)
+r = rpc(a.cid, a.vsock, "services.profile.apply", profile=a.profile, allow=KEEP + a.allow, force=True)
 
 failed = r.get("failed") or []
 if a.profile == "trimmed":

@@ -6,6 +6,10 @@ Uploads tools/guestbench/guestbench to /var/root/guestbench through vphoned, wai
 launchd jobs and prints each result line and the median of each phase. Each run line ends with
 busy=, the guest CPUs the other processes used meanwhile: a run beside a busy process is slower
 (broadcast TLB flushes stop every vCPU). Build guestbench with build.sh first.
+
+On Windows (build it with build.py) the guest is reached through the running VM's vsock UDS
+(the run's v.sock, found as tools/vphone-sim.py finds it; --vm or --vsock choose), not
+AF_VSOCK, and a first line names the run, QEMU's PID and the minutes since QEMU started.
 """
 import argparse
 import base64
@@ -62,6 +66,20 @@ def rpc(cid, method, timeout=600, **params):
     sys.exit(f"{method}: no whole reply in 5 tries")
 
 
+def uds_rpc(cid, method, timeout=600, **params):
+    """rpc() over the Windows run's vsock UDS (tools/vphoned_client.py); cid is unused."""
+    last = None
+    for attempt in range(5):
+        try:
+            return vphoned_client.rpc(TARGET.cid, TARGET.vsock, method, timeout=timeout, **params)
+        except (OSError, ValueError) as exc:
+            # a reply cut short or a dropped connection is asked again; a guest error is final
+            if "(HTTP " in str(exc):
+                sys.exit(f"{method}: {exc}")
+            last = exc
+    sys.exit(f"{method}: no whole reply in 5 tries ({last})")
+
+
 ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 ap.add_argument("--cid", type=int, default=int(os.environ.get("CID", 3)))
 ap.add_argument("--runs", type=int, default=3)
@@ -69,7 +87,22 @@ ap.add_argument("--settle", type=float, default=0)
 ap.add_argument("--no-warmup", dest="warmup", action="store_false")
 ap.add_argument("--phase", help="run only this phase, --reps times (to profile it from the host)")
 ap.add_argument("--reps", type=int, default=1)
+ap.add_argument("--vm", help="Windows: the VM (name, bundle or run directory); default the running one")
+ap.add_argument("--vsock", help="Windows: the vphoned vsock UDS to use instead")
 a = ap.parse_args()
+
+if sys.platform == "win32":
+    sys.path.insert(0, os.path.dirname(HERE))  # the embedded Python leaves tools/ off sys.path
+    import importlib
+    import vphoned_client
+    sim = importlib.import_module("vphone-sim")
+    TARGET = sim.resolve(argparse.Namespace(vm=a.vm, vsock=a.vsock, cid=None))
+    rpc = uds_rpc
+    if TARGET.state:
+        bench = importlib.import_module("vphone-bench")
+        pid = TARGET.state["pids"]["qemu"]
+        print(f"# run={TARGET.run.name} qemu_pid={pid} "
+              f"minutes_since_boot={bench.minutes_since_start(pid):.1f}", flush=True)
 
 with open(os.path.join(HERE, "guestbench"), "rb") as f:
     rpc(a.cid, "files.write", path=DEST, content=base64.b64encode(f.read()).decode(),

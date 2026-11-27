@@ -1,4 +1,10 @@
 // vphone-linux overlay: open-file scan through /proc instead of libproc.
+// vphone-windows: the Restart Manager's holder list (Shims/WinSys winproc_holders) and a
+// handle-anchored socket-file check.
+#if os(Windows)
+import WinSDK
+import WinSys
+#endif
 import Darwin
 import Foundation
 
@@ -95,6 +101,33 @@ public enum VPhoneBundleActivity {
     /// pass over the process table, whatever the number of files; a missing
     /// file is held by nobody.
     static func processesHolding(_ urls: [URL]) -> [pid_t] {
+        #if os(Windows)
+        // vphone-windows: the Restart Manager names every process, in any
+        // session, that has one of the files open; a missing file is held by
+        // nobody. When it cannot answer, the files count as held by an
+        // unknown process (pid 0) rather than as free: a refused clone is
+        // safer than a torn copy.
+        let paths = urls.map { VPhoneWindowsFiles.win32Path($0.path) }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+        guard !paths.isEmpty else { return [] }
+        let wide = paths.map { path -> UnsafeMutablePointer<WCHAR> in
+            let units = Array(path.utf16) + [0]
+            let copy = UnsafeMutablePointer<WCHAR>.allocate(capacity: units.count)
+            copy.initialize(from: units, count: units.count)
+            return copy
+        }
+        defer { wide.forEach { $0.deallocate() } }
+        let list: [UnsafePointer<WCHAR>?] = wide.map { UnsafePointer($0) }
+        var pids = [DWORD](repeating: 0, count: 64)
+        var count: DWORD = 0
+        var code = winproc_holders(list, DWORD(list.count), &pids, DWORD(pids.count), &count)
+        if code == DWORD(ERROR_MORE_DATA) {
+            pids = [DWORD](repeating: 0, count: Int(count))
+            code = winproc_holders(list, DWORD(list.count), &pids, DWORD(pids.count), &count)
+        }
+        guard code == DWORD(ERROR_SUCCESS) else { return [0] }
+        return Set(pids[..<Int(count)]).map { pid_t(bitPattern: $0) }.sorted()
+        #else
         var targets = Set<FileID>()
         for url in urls {
             var info = stat()
@@ -104,7 +137,10 @@ public enum VPhoneBundleActivity {
         }
         guard !targets.isEmpty else { return [] }
         return VPhoneGuestProcesses.allPIDs().filter { holds(pid: $0, anyOf: targets) }
+        #endif
     }
+
+    #if !os(Windows)
 
     private struct FileID: Hashable {
         let device: dev_t
@@ -125,6 +161,7 @@ public enum VPhoneBundleActivity {
         }
         return false
     }
+    #endif
 
     // MARK: - Control socket
 
@@ -137,6 +174,19 @@ public enum VPhoneBundleActivity {
     /// fails with EACCES while the VM runs, and its processes are hidden from
     /// `processesHolding` too.
     private static func controlSocketIsLive(_ url: URL) -> Bool {
+        #if os(Windows)
+        // vphone-windows: a Unix-domain socket file is a reparse point with
+        // the AF_UNIX tag. Winsock sockets cannot be probed through
+        // VPhoneUnixSocket here, so one that exists counts as live, the same
+        // choice made below for a socket that cannot be probed; anything
+        // else at the path is not a socket.
+        let path = VPhoneWindowsFiles.win32Path(url.path)
+        guard let (parent, leaf) = VPhoneWindowsFiles.splitParent(path),
+              let directory = VPhoneWindowsFiles.openRoot(parent).handle,
+              let status = VPhoneWindowsFiles.open(leaf, in: directory.raw, WINFS_OPEN_ENTRY).status
+        else { return false }
+        return status.kind == .reparsePoint(tag: 0x8000_0023) // IO_REPARSE_TAG_AF_UNIX
+        #else
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else { return false }
         switch VPhoneUnixSocket.connect(to: url.path) {
@@ -153,6 +203,7 @@ public enum VPhoneBundleActivity {
             // one by hand clears the refusal.
             return true
         }
+        #endif
     }
 }
 

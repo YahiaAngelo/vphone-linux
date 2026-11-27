@@ -13,6 +13,103 @@ let swift6: [SwiftSetting] = [
                   "-Xfrontend", "-import-module", "-Xfrontend", "FoundationNetworking"]),
 ]
 
+#if os(Windows)
+let patchKitHostDependencies: [Target.Dependency] = []
+let patchKitSettings: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+// WinCoreKit: the whole of VPhoneCoreKit over the Windows Darwin stand-in.
+let coreKitDependencies: [Target.Dependency] = [
+    "VLCryptoKit", .product(name: "_CryptoExtras", package: "swift-crypto"),
+    "VLDarwin", "WinSys", "VLCompression", "VLCoreGraphics", "VLCoreServices", "VLUniformTypeIdentifiers",
+    .product(name: "ArgumentParser", package: "swift-argument-parser"),
+]
+let coreKitSources: [String]? = nil
+let firmwarePatcherDependencies: [Target.Dependency] = [
+    "VLCryptoKit", "VLDarwin", "Img4tool", "VPhonePatchKit",
+    "VPhoneCoreKit", "VPhoneSign", "VPhoneArchiveKit", "VLos",
+    .product(name: "MachOKit", package: "MachOKit"),
+]
+let firmwarePatcherSources: [String]? = nil
+// The staged zconf.h is from CLANG64. This shim only uses the codec API,
+// so it must not pull in that distribution's POSIX headers under MSVC.
+let compressionCSettings: [CSetting] = [.define("Z_SOLO")]
+let windowsHostTargets: [Target] = [
+    .target(name: "WinSys", path: "Shims/WinSys", linkerSettings: [.linkedLibrary("ntdll")]),
+    .executableTarget(name: "windows-fw-assemble",
+                      dependencies: ["WinSys", "VPhoneCoreKit", "FirmwarePatcher"],
+                      path: "WindowsFirmwareAssembler", swiftSettings: patchKitSettings),
+    // WinMachO: tests/test_windows_machosign.py runs this against a real Mach-O.
+    .executableTarget(name: "windows-machosign-probe",
+                      dependencies: ["VPhoneSign", .product(name: "MachOKit", package: "MachOKit"),
+                                     .product(name: "Crypto", package: "swift-crypto")],
+                      path: "tests/windows-machosign-probe", swiftSettings: patchKitSettings),
+    // WinCoreKit: exercises VPhoneConfinedDirectory through its public API.
+    .executableTarget(name: "windows-corekit-probe", dependencies: ["VPhoneCoreKit", "VPhoneArchiveKit"],
+                      path: "tests/windows-corekit-probe", swiftSettings: patchKitSettings),
+    // WinSftp: VPhoneConfinedDirectory.remote over MSYS2's sftp-server (tests/windows-sftp-probe/main.swift).
+    .executableTarget(name: "windows-sftp-probe",
+                      dependencies: ["VPhoneCoreKit", .product(name: "Crypto", package: "swift-crypto")],
+                      path: "tests/windows-sftp-probe", swiftSettings: patchKitSettings),
+]
+// Windows port slices: each group below is owned by one slice until it builds.
+// WinImg4: OpenSSL-backed IMG4 handling. Img4tool imports only Foundation,
+// VLCompression and Img4OpenSSL; crypto.lib is CLANG64's staged libcrypto.
+let img4OpenSSLLinker: [LinkerSetting] = [.linkedLibrary("crypto")]
+let img4ToolDependencies: [Target.Dependency] = ["VLCompression", "Img4OpenSSL"]
+// WinMachO: MachOKit, VLMachO and code signing.
+// The local fork is MachOKit 0.55.0 plus Windows support (see its top commit).
+let machOKitPackage: Package.Dependency = .package(path: "../../vendor/MachOKit")
+// No Darwin stand-in: the signer's only libc use is the final rename, which
+// is handle-anchored Win32 (WinSys) on Windows.
+let signDependencies: [Target.Dependency] = ["VLCryptoKit", "VLMachO", "WinSys"]
+let signSettings = patchKitSettings
+// WinCoreKit: the Darwin shim, VPhoneCoreKit and VPhoneArchiveKit.
+// Shims/VLDarwinWindows is the Windows module named VLDarwin (the Universal CRT
+// plus the few POSIX helpers with an honest Windows meaning).
+let windowsSwift6: [SwiftSetting] = swift6
+let coreKitSettings = windowsSwift6
+let vlDarwinPath = "Shims/VLDarwinWindows"
+let vlDarwinDependencies: [Target.Dependency] = []
+let archiveKitDependencies: [Target.Dependency] = ["VLCryptoKit", "VLDarwin", "WinSys", "ArchiveKit", "VPhoneCoreKit", "AppleArchive"]
+let archiveKitSettings = windowsSwift6
+// WinCommand: the vphone-cli executable. Windows restores through the separate
+// MSYS2-built idevicerestore.exe, so the in-process restore engine is absent.
+let vphoneCLIDependencies: [Target.Dependency] = [
+    "VLCryptoKit", "VLDarwin", "WinSys", "Img4tool", "VPhonePatchKit", "VPhoneCoreKit", "VPhoneSign",
+    "VPhoneArchiveKit", "FirmwarePatcher",
+    .product(name: "ArgumentParser", package: "swift-argument-parser"), .product(name: "MachOKit", package: "MachOKit"),
+]
+let vphoneCLISettings = windowsSwift6
+#else
+let patchKitHostDependencies: [Target.Dependency] = ["VLDarwin", "LinuxSys"]
+let patchKitSettings = swift6
+let coreKitDependencies: [Target.Dependency] = [
+    "VLCryptoKit", .product(name: "_CryptoExtras", package: "swift-crypto"),
+    "VLDarwin", "LinuxSys", "VLCompression", "VLCoreGraphics", "VLCoreServices", "VLUniformTypeIdentifiers",
+    .product(name: "ArgumentParser", package: "swift-argument-parser"),
+]
+let coreKitSources: [String]? = nil
+let coreKitSettings = patchKitSettings
+let firmwarePatcherDependencies: [Target.Dependency] = [
+    "VLCryptoKit", "VLDarwin", "LinuxSys", "Img4tool", "VPhonePatchKit",
+    "VPhoneCoreKit", "VPhoneSign", "VPhoneArchiveKit", "VLos",
+    .product(name: "MachOKit", package: "MachOKit"),
+]
+let firmwarePatcherSources: [String]? = nil
+let compressionCSettings: [CSetting] = []
+let windowsHostTargets: [Target] = []
+let img4OpenSSLLinker: [LinkerSetting] = [.linkedLibrary("crypto")]
+let img4ToolDependencies: [Target.Dependency] = ["VLCryptoKit", "VLDarwin", "LinuxSys", "VLCompression", "Img4OpenSSL"]
+let machOKitPackage: Package.Dependency = .package(url: "https://github.com/p-x9/MachOKit.git", exact: "0.55.0")
+let signDependencies: [Target.Dependency] = ["VLCryptoKit", "VLDarwin", "LinuxSys", "VLMachO"]
+let signSettings = swift6
+let vlDarwinPath = "Shims/VLDarwin"
+let vlDarwinDependencies: [Target.Dependency] = ["LinuxSys"]
+let archiveKitDependencies: [Target.Dependency] = ["VLCryptoKit", "VLDarwin", "LinuxSys", "ArchiveKit", "VPhoneCoreKit", "AppleArchive"]
+let archiveKitSettings = swift6
+let vphoneCLIDependencies: [Target.Dependency] = ["VLCryptoKit", "VLDarwin", "LinuxSys", "Img4tool", "VPhonePatchKit", "VPhoneCoreKit", "VPhoneSign", "VPhoneArchiveKit", "FirmwarePatcher", "VPhoneRestore", "MobileRestoreCore", "MobileRecoveryCore", "VLzlib", .product(name: "ArgumentParser", package: "swift-argument-parser"), .product(name: "MachOKit", package: "MachOKit")]
+let vphoneCLISettings = swift6
+#endif
+
 let package = Package(
     name: "vphone-linux-create",
     platforms: [.macOS(.v14)],
@@ -20,7 +117,7 @@ let package = Package(
         // The versions vphone-cli 2.9.4 pins (its Package.resolved files).
         .package(url: "https://github.com/apple/swift-crypto.git", exact: "3.15.1"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", exact: "1.3.1"),
-        .package(url: "https://github.com/p-x9/MachOKit.git", exact: "0.55.0"),
+        machOKitPackage,
         .package(url: "https://github.com/Lakr233/libcapstone-spm.git", exact: "0.1.3"),
     ],
     targets: [
@@ -30,8 +127,9 @@ let package = Package(
         .target(name: "AppleArchive", dependencies: ["System"], path: "Shims/AppleArchive"),
         .target(name: "System", path: "Shims/System"),
         .target(name: "LinuxSys", path: "Shims/LinuxSys"),
-        .target(name: "VLDarwin", dependencies: ["LinuxSys"], path: "Shims/VLDarwin"),
+        .target(name: "VLDarwin", dependencies: vlDarwinDependencies, path: vlDarwinPath),
         .target(name: "VLCompression", path: "Shims/VLCompression",
+                cSettings: compressionCSettings,
                 linkerSettings: [.linkedLibrary("lzfse"), .linkedLibrary("z"), .linkedLibrary("lzma")]),
         .target(name: "VLCoreGraphics", path: "Shims/VLCoreGraphics"),
         .target(name: "VLMachO", dependencies: [.product(name: "MachOKitC", package: "MachOKit")], path: "Shims/VLMachO"),
@@ -43,15 +141,18 @@ let package = Package(
         // Headers vendored from upstream for the installed libarchive version; links the system library.
         .target(name: "ArchiveKit", dependencies: ["libarchive"], path: "Shims/ArchiveKit",
                 linkerSettings: [.unsafeFlags(["-L", "Shims/libarchive/lib"])]),
-        .target(name: "Img4OpenSSL", path: "Shims/Img4OpenSSL", linkerSettings: [.linkedLibrary("crypto")]),
-        .target(name: "Img4tool", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", "VLCompression", "Img4OpenSSL"], path: "Vendor/Img4tool", exclude: ["LICENSE", "README.md"]),
+        .target(name: "Img4OpenSSL", path: "Shims/Img4OpenSSL", linkerSettings: img4OpenSSLLinker),
+        .target(name: "Img4tool", dependencies: img4ToolDependencies, path: "Vendor/Img4tool", exclude: ["LICENSE", "README.md"]),
 
         // vphone-cli's modules (Sources/ from sync-sources.sh).
-        .target(name: "VPhonePatchKit", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", .product(name: "Capstone", package: "libcapstone-spm")], path: "Sources/VPhonePatchKit", swiftSettings: swift6),
-        .target(name: "VPhoneCoreKit", dependencies: ["VLCryptoKit", .product(name: "_CryptoExtras", package: "swift-crypto"), "VLDarwin", "LinuxSys", "VLCompression", "VLCoreGraphics", "VLCoreServices", "VLUniformTypeIdentifiers", .product(name: "ArgumentParser", package: "swift-argument-parser")], path: "Sources/VPhoneCoreKit", swiftSettings: swift6),
-        .target(name: "VPhoneSign", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", "VLMachO"], path: "Sources/VPhoneSign", swiftSettings: swift6),
-        .target(name: "VPhoneArchiveKit", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", "ArchiveKit", "VPhoneCoreKit", "AppleArchive"], path: "Sources/VPhoneArchiveKit", swiftSettings: swift6),
-        .executableTarget(name: "vphone-cli", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", "Img4tool", "VPhonePatchKit", "VPhoneCoreKit", "VPhoneSign", "VPhoneArchiveKit", "FirmwarePatcher", "VPhoneRestore", "MobileRestoreCore", "MobileRecoveryCore", "VLzlib", .product(name: "ArgumentParser", package: "swift-argument-parser"), .product(name: "MachOKit", package: "MachOKit")], path: "Sources/VPhoneCommand", swiftSettings: swift6),
+        .target(name: "VPhonePatchKit",
+                dependencies: ["VLCryptoKit", .product(name: "Capstone", package: "libcapstone-spm")] + patchKitHostDependencies,
+                path: "Sources/VPhonePatchKit", swiftSettings: patchKitSettings),
+        .target(name: "VPhoneCoreKit", dependencies: coreKitDependencies,
+                path: "Sources/VPhoneCoreKit", sources: coreKitSources, swiftSettings: coreKitSettings),
+        .target(name: "VPhoneSign", dependencies: signDependencies, path: "Sources/VPhoneSign", swiftSettings: signSettings),
+        .target(name: "VPhoneArchiveKit", dependencies: archiveKitDependencies, path: "Sources/VPhoneArchiveKit", swiftSettings: archiveKitSettings),
+        .executableTarget(name: "vphone-cli", dependencies: vphoneCLIDependencies, path: "Sources/VPhoneCommand", swiftSettings: vphoneCLISettings),
         // vphone-cli's restore engine: libirecovery and idevicerestore (upstream C, vphone-cli's
         // configuration) over the system libimobiledevice, libplist, libtatsu and libusb.
         .target(name: "MobileRecoveryCore", path: "Sources/MobileRecoveryCore", publicHeadersPath: "Include",
@@ -71,6 +172,7 @@ let package = Package(
                                  .linkedLibrary("crypto")]),
         .target(name: "VPhoneRestore", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", "VLzlib", "MobileRestoreCore", "MobileRecoveryCore", "VPhoneCoreKit"],
                 path: "Sources/VPhoneRestore", swiftSettings: swift6),
-        .target(name: "FirmwarePatcher", dependencies: ["VLCryptoKit", "VLDarwin", "LinuxSys", "Img4tool", "VPhonePatchKit", "VPhoneCoreKit", "VPhoneSign", "VPhoneArchiveKit", "VLos", .product(name: "MachOKit", package: "MachOKit")], path: "Sources/FirmwarePatcher", swiftSettings: swift6),
-    ]
+        .target(name: "FirmwarePatcher", dependencies: firmwarePatcherDependencies,
+                path: "Sources/FirmwarePatcher", sources: firmwarePatcherSources, swiftSettings: coreKitSettings),
+    ] + windowsHostTargets
 )

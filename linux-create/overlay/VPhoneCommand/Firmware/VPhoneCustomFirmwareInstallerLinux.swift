@@ -1,8 +1,12 @@
-#if os(Linux)
+#if os(Linux) || os(Windows)
+// vphone-windows: this path compiles on Windows too, where the guest volumes
+// are SFTP roots instead of sshfs mounts (VPhoneCustomFirmwareInstallerWindows.swift).
 import ArgumentParser
 import CoreFoundation
 import Foundation
+#if os(Linux)
 import Glibc
+#endif
 import FirmwarePatcher
 import VPhoneArchiveKit
 import VPhoneCoreKit
@@ -23,6 +27,8 @@ import VPhoneSign
 // Linux replacements (they call the macOS tools today).
 /// The vphone-linux checkout: $VPHONE_LINUX_ROOT, or the first directory above
 /// this binary (it lives in linux-create/.build/...) that holds run-vphone.sh.
+/// vphone-windows: the binary is built outside the checkout (build/swiftpm in
+/// the workspace), so a `vphone-linux` child holding run-vphone.sh counts too.
 func vphoneLinuxRoot() -> String {
     if let root = ProcessInfo.processInfo.environment["VPHONE_LINUX_ROOT"], !root.isEmpty {
         return root
@@ -33,16 +39,37 @@ func vphoneLinuxRoot() -> String {
         if FileManager.default.fileExists(atPath: dir.appendingPathComponent("run-vphone.sh").path) {
             return dir.path
         }
-        dir = dir.deletingLastPathComponent()
+        #if os(Windows)
+        let child = dir.appendingPathComponent("vphone-linux")
+        if FileManager.default.fileExists(atPath: child.appendingPathComponent("run-vphone.sh").path) {
+            return child.path
+        }
+        #endif
+        let parent = dir.deletingLastPathComponent()
+        #if os(Windows)
+        // A drive root ("D:/") is its own parent, and is never "/".
+        if parent.standardizedFileURL.path == dir.standardizedFileURL.path { break }
+        #endif
+        dir = parent
     }
     return FileManager.default.currentDirectoryPath
 }
 
 /// rcodesign: $VPHONE_RCODESIGN, then PATH, then ~/.cargo/bin of the user who ran
-/// sudo (cargo installs it there), then root's.
+/// sudo (cargo installs it there), then root's. vphone-windows: then the
+/// workspace build, toolchain/rcodesign/bin (`cargo install apple-codesign
+/// --version 0.29.0 --locked --root toolchain/rcodesign`).
 func rcodesignPath() -> String {
     let env = ProcessInfo.processInfo.environment
     var candidates = [env["VPHONE_RCODESIGN"]].compactMap { $0 }
+    #if os(Windows)
+    for dir in (env["Path"] ?? env["PATH"] ?? "").split(separator: ";") {
+        candidates.append("\(dir)\\rcodesign.exe")
+    }
+    if let profile = env["USERPROFILE"] { candidates.append(profile + "\\.cargo\\bin\\rcodesign.exe") }
+    candidates.append(URL(fileURLWithPath: vphoneLinuxRoot()).deletingLastPathComponent()
+        .appendingPathComponent("toolchain/rcodesign/bin/rcodesign.exe").path)
+    #else
     for dir in (env["PATH"] ?? "").split(separator: ":") {
         candidates.append("\(dir)/rcodesign")
     }
@@ -50,6 +77,7 @@ func rcodesignPath() -> String {
         candidates.append(String(cString: home) + "/.cargo/bin/rcodesign")
     }
     if let home = env["HOME"] { candidates.append(home + "/.cargo/bin/rcodesign") }
+    #endif
     return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "rcodesign"
 }
 
@@ -120,6 +148,19 @@ struct VPhoneLinuxGuestConnection {
     }
 }
 
+/// The root of a guest volume this run reached under the work folder's `name`:
+/// the sshfs mount there on Linux, the SFTP root registered for it on Windows.
+extension VPhoneCustomFirmwareInstaller {
+    func guestVolumeRoot(_ name: String, in work: WorkDirectory) throws -> VPhoneConfinedDirectory {
+        #if os(Windows)
+        _ = work
+        return try windowsGuest.root(name)
+        #else
+        return try work.directory.mountedVolume(name)
+        #endif
+    }
+}
+
 extension VPhoneCustomFirmwareInstaller {
     func runLinuxGuest(
         bundleDirectory: VPhoneConfinedDirectory,
@@ -133,13 +174,18 @@ extension VPhoneCustomFirmwareInstaller {
         invokingUser: VPhoneInvokingUser?,
         callerUID: uid_t?,
     ) throws {
-        _ = bundlePath
         _ = receipt
         let env = ProcessInfo.processInfo.environment
         let connection = try VPhoneLinuxGuestConnection(
             bundleConfiguration: bundleDirectory.readData("config.plist"), environment: env)
         let work = try makeWorkDirectory()
         defer { try? removeWorkDirectory(work) }
+        #if os(Windows)
+        // vphone-windows: one SFTP session through ssh.exe and the usbmux
+        // proxy carries all three volumes; it ends before the work folder goes.
+        defer { windowsGuest.closeAll() }
+        try openWindowsGuestVolumes(connection: connection, bundlePath: bundlePath, work: work, environment: env)
+        #else
         let askpass = work.file("ssh-askpass.sh")
         try work.directory.writeFile(
             "ssh-askpass.sh", contents: Data("#!/bin/sh\necho alpine\n".utf8), mode: 0o700)
@@ -167,11 +213,12 @@ extension VPhoneCustomFirmwareInstaller {
         try mountRemote(system, guestPath: connection.system, environment: mountEnvironment)
         try mountRemote(xart, guestPath: connection.xart, environment: mountEnvironment)
         try mountRemote(preboot, guestPath: connection.preboot, environment: mountEnvironment)
+        #endif
 
         print("[*] opening mounted volumes")
-        let systemRoot = try work.directory.mountedVolume("system")
+        let systemRoot = try guestVolumeRoot("system", in: work)
         print("[+] system volume open")
-        let xartRoot = try work.directory.mountedVolume("xart")
+        let xartRoot = try guestVolumeRoot("xart", in: work)
         print("[+] xart volume open")
         let wasInstalled = (try? systemRoot.exists("System/Library/xpc/launchd.plist.bak")) ?? false
         print("[*] wasInstalled=\(wasInstalled), mode=\(mode)")
@@ -307,6 +354,7 @@ extension VPhoneCustomFirmwareInstaller {
     /// mount that takes 0.1 s on localhost can take tens of seconds here.  We
     /// deliberately do *not* kill the wrapper on timeout: a late mount is still
     /// usable, and killing the shell orphans sshfs in a busy FUSE state.
+    #if os(Linux)
     private func mountRemote(_ hostPath: URL, guestPath: String, environment: [String: String]) throws {
         // Launch through a shell, backgrounded, like the manual command that
         // does mount. Direct Process execution of sshfs has not mounted here.
@@ -366,5 +414,6 @@ extension VPhoneCustomFirmwareInstaller {
         guard stat(parentPath, &parent) == 0 else { return false }
         return mounted.st_dev != parent.st_dev
     }
+    #endif
 }
 #endif

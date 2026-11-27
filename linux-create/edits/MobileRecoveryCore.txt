@@ -1,0 +1,19 @@
+# Windows USB/IP hooks for vphone-cli 2.17.1. The two .inc files contain the
+# backend; the generated libirecovery.c keeps the existing hardware paths unless
+# IRECV_VPHONE_USBIP is selected for a Windows build.
+libirecovery.c	s@^(#include <sys/stat.h>)$@\1\n\n#if defined(_WIN32) \&\& defined(IRECV_VPHONE_USBIP)\n#include "vphone_usbip.h"\n#endif@
+libirecovery.c	/^struct irecv_client_private \{/,/^\};$/ s@^([[:space:]]*HANDLE handle;)$@\1\n#ifdef IRECV_VPHONE_USBIP\n\tVPhoneUsbip usbip;\n\tuint16_t usbip_language;\n#endif@
+libirecovery.c	s@^([[:space:]]*unsigned short langid = 0;)$@\1\n#ifdef IRECV_VPHONE_USBIP\n\tlangid = client->usbip_language;\n#endif@
+libirecovery.c	s@^static irecv_error_t win32_open_with_ecid\(@#include "vphone_usbip_irecovery.inc"\n\n&@
+libirecovery.c	/^static int check_context\(/,/^\}$/ s@^([[:space:]]*)if \(client == NULL \|\| client->handle == NULL\) \{$@#if defined(_WIN32) \&\& defined(IRECV_VPHONE_USBIP)\n\1if (client == NULL || client->usbip.socket == INVALID_SOCKET) {\n#else\n&\n#endif@
+libirecovery.c	/^int irecv_usb_control_transfer\(/,/^\}$/ s@^([[:space:]]*)DWORD count = 0;$@#ifdef IRECV_VPHONE_USBIP\n\1return usbip_control(client, bm_request_type, b_request, w_value, w_index, data, w_length, timeout);\n#endif\n&@
+libirecovery.c	/^int irecv_usb_bulk_transfer\(/,/^\}$/ s@^([[:space:]]*)if \(endpoint==0x4\) \{$@#ifdef IRECV_VPHONE_USBIP\n\1return usbip_bulk(client, endpoint, data, length, transferred, timeout);\n#endif\n&@
+libirecovery.c	/^IRECV_API int irecv_usb_interrupt_transfer\(/,/^\}$/ s@^([[:space:]]*)// win32$@#ifdef IRECV_VPHONE_USBIP\n\1return usbip_bulk(client, endpoint, data, length, transferred, timeout);\n#endif\n&@
+libirecovery.c	s@^([[:space:]]*)error = win32_open_with_ecid\(pclient, ecid\);$@#ifdef IRECV_VPHONE_USBIP\n\1error = usbip_open_with_ecid(pclient, ecid, usbip_port());\n#else\n&\n#endif@
+libirecovery.c	/^irecv_error_t irecv_usb_set_configuration\(/,/^\}$/ s@^([[:space:]]*)return IRECV_E_SUCCESS;$@#if defined(_WIN32) \&\& defined(IRECV_VPHONE_USBIP)\n\1return usbip_set_configuration(client, configuration);\n#else\n&\n#endif@
+libirecovery.c	/^irecv_error_t irecv_usb_set_interface\(/,/^\}$/ s@^([[:space:]]*)if \(irecv_usb_control_transfer\(client, 0, 0x0B, usb_alt_interface, usb_interface, NULL, 0, USB_TIMEOUT\) < 0\) \{$@#ifdef IRECV_VPHONE_USBIP\n\1if (irecv_usb_control_transfer(client, 1, 0x0B, usb_alt_interface, usb_interface, NULL, 0, USB_TIMEOUT) < 0) {\n#else\n&\n#endif@
+libirecovery.c	/^irecv_error_t irecv_reset\(/,/^\}$/ s@^([[:space:]]*)DWORD count;$@#ifdef IRECV_VPHONE_USBIP\n\1return usbip_reset(client);\n#endif\n&@
+libirecovery.c	s@^static void \*_irecv_event_handler\(@#include "vphone_usbip_events.inc"\n\n&@
+libirecovery.c	/^static void \*_irecv_event_handler\(/,/^\}$/ s@^([[:space:]]*)struct _irecv_event_handler_info\* info = .*;$@&\n#if defined(_WIN32) \&\& defined(IRECV_VPHONE_USBIP)\n\1usbip_watch_devices(info, usbip_port());\n\1return NULL;\n#endif@
+libirecovery.c	/^irecv_error_t irecv_device_event_subscribe\(/,/^\}$/ s@^([[:space:]]*)if \(!context \|\| !callback\)$@#if defined(_WIN32) \&\& defined(IRECV_VPHONE_USBIP)\n\1if (!usbip_port())\n\1\treturn IRECV_E_INVALID_INPUT;\n#endif\n&@
+libirecovery.c	/^static irecv_error_t irecv_cleanup\(/,/^\}$/ s@^([[:space:]]*)CloseHandle\(client->handle\);$@#ifdef IRECV_VPHONE_USBIP\n\1vphone_usbip_close(\&client->usbip);\n#else\n&\n#endif@

@@ -19,3 +19,5 @@ Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func configuredGuestDevic
 Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func guestDevice/func guestDevice/
 Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func stageBoardDeviceTree/func stageBoardDeviceTree/
 Host/VPhoneHostAutomationProbe.swift	/var noSigPipe/,/^        \}$/d
+# Windows has no VPhoneRestore module; the overlay Restore/VPhoneRestoreWindows.swift provides VPhoneRestoreLayout there.
+Firmware/VPhoneFirmwareOTAStageCommand.swift	s/^import VPhoneRestore$/#if !os(Windows)\nimport VPhoneRestore\n#endif/

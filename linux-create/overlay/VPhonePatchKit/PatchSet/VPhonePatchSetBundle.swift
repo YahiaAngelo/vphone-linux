@@ -197,8 +197,12 @@ public struct VPhonePatchSetBundle: Sendable {
     /// prove is that the set has not been altered since it was signed, which is
     /// what makes `patchset import`'s pinned cdhash mean something.
     public func requireValidSignature() throws {
+        #if os(Windows)
+        throw VPhonePatchSetError.signatureInvalid(path: url.path, reason: "patch-set bundles are not supported on Windows")
+        #else
         // vphone-linux: external patch sets are macOS loadable bundles and cannot run on Linux.
         throw VPhonePatchSetError.signatureInvalid(path: url.path, reason: "patch-set bundles are not supported on Linux")
+        #endif
     }
 
     public func codeDirectoryHash() throws -> String {
@@ -216,6 +220,12 @@ public struct VPhonePatchSetBundle: Sendable {
     /// therefore never paired with a `dlclose`, and a second call on an image
     /// already mapped simply returns its handle.
     public func loadPrincipal() throws -> VPhonePatchSetPrincipal {
+        #if os(Windows)
+        throw VPhonePatchSetError.executableUnloadable(
+            path: url.path,
+            reason: "macOS patch-set executables cannot be loaded on Windows",
+        )
+        #else
         guard let bundle = Bundle(url: url),
               let executable = bundle.executableURL
         else {
@@ -246,5 +256,6 @@ public struct VPhonePatchSetBundle: Sendable {
             )
         }
         return principal
+        #endif
     }
 }

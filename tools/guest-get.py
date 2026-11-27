@@ -5,7 +5,7 @@ import socket, sys, urllib.parse
 cid, src, dst = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 import os
 uds = f"{os.environ.get('VSOCK_DIR', '/tmp/vphone-vsock')}/{cid}.sock"
-if os.path.exists(uds):  # a VSOCK=uds VM (qemu branch vsock-uds)
+if os.path.exists(uds):  # a VSOCK=uds VM (virtio-vsock-uds-pci)
     s = socket.socket(socket.AF_UNIX); s.settimeout(120); s.connect(uds)
     s.sendall(b"CONNECT 1339\n")
     line = b""

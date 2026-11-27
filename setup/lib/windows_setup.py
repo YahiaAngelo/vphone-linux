@@ -1,0 +1,421 @@
+"""Shared command, supervisor and guest lifecycle for the Windows setup entrypoints."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import socket
+import subprocess
+import sys
+import time
+
+SETUP = Path(__file__).resolve().parents[1]
+REPO = SETUP.parent
+WORKSPACE = REPO.parent
+TOOLS = REPO / "tools"
+DEVICES = WORKSPACE / "vms"
+PYTHON = (sys.executable, "-B", "-u")
+# iOS's cached screen scale (ArtworkDeviceScaleFactor), removed when the scale changes.
+MOBILEGESTALT_CACHE = ("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache"
+                       "/Library/Caches/com.apple.MobileGestalt.plist")
+sys.path.insert(0, str(TOOLS))
+from vphoned_client import request, rpc
+
+# The Lock Screen's own gesture, as 0..1 fractions of the screen: a finger from near the bottom
+# edge to above the middle (the drag that unlocks from the QEMU window). It starts above the
+# bottom 1%, which usb-touchscreen turns into Cmd+H instead of a touch.
+UNLOCK_SWIPE = [(0.5, 0.97 - (0.97 - 0.38) * i / 12) for i in range(13)]
+
+
+class QMP:
+    """A QMP connection to a supervisor run's QEMU (127.0.0.1:port), checked against its -name."""
+
+    def __init__(self, port, name=None, timeout=10):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout)
+        try:
+            self.stream = self.sock.makefile("rb")
+            if "QMP" not in json.loads(self.stream.readline() or b"{}"):
+                raise ConnectionError("no QMP greeting")
+            self("qmp_capabilities")
+            if name is not None and self("query-name").get("name") != name:
+                raise RuntimeError("the QMP listener is not this VM's")
+        except BaseException:
+            self.close()
+            raise
+
+    def __call__(self, command, **arguments):
+        self.sock.sendall(json.dumps({"execute": command, "arguments": arguments, "id": command}).encode() + b"\n")
+        while line := self.stream.readline():
+            message = json.loads(line)
+            if message.get("id") == command:
+                if "return" not in message:
+                    raise RuntimeError(f"QMP {command}: {message.get('error', message)}")
+                return message["return"]
+        raise ConnectionError("QMP closed the connection")
+
+    def close(self):
+        self.sock.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def touch(self, points, interval=0.02):
+        """Drag one finger through points (0..1 fractions) on the usb-touchscreen, through QEMU's
+        input layer as the window's own mouse events go; the host cursor is not involved."""
+        def move(x, y):
+            return [{"type": "abs", "data": {"axis": axis, "value": round(min(max(v, 0.0), 1.0) * 0x7fff)}}
+                    for axis, v in (("x", x), ("y", y))]
+
+        first, *rest = points
+        self("input-send-event", events=move(*first) + [{"type": "btn", "data": {"down": True, "button": "left"}}])
+        try:
+            for point in rest:
+                time.sleep(interval)
+                self("input-send-event", events=move(*point))
+            time.sleep(interval)
+        finally:
+            self("input-send-event", events=[{"type": "btn", "data": {"down": False, "button": "left"}}])
+
+
+def lock_state(guest_rpc):
+    """{locked, screen_off, passcode_enabled} from device.snapshot. device.screen needs the
+    oriented display geometry, which a locked Windows guest may not report."""
+    return guest_rpc("device.snapshot", timeout=60).get("lock") or {}
+
+
+def unlock_guest(guest_rpc, qmp=None, *, timeout=600, note=print, alive=lambda: None):
+    """Get a passcode-free guest past its Lock Screen; returns the final lock state.
+
+    screen.unlock lights the screen and presses Home until SpringBoard reports it unlocked. On the
+    Windows TCG guest that takes longer than its 10 s default (20.6 s measured on final-1, run
+    normal-13, 3 min after boot), so it is given 60 s. When it still fails, the Lock Screen's
+    swipe-up is played: through QEMU's touchscreen when qmp (a callable returning a QMP
+    connection) is given, as the window's drag does, then as vphoned's bottom-edge touch (the
+    system swipe-up gesture), which unlike input.swipe needs no display geometry."""
+    deadline = time.monotonic() + timeout
+    errors = []
+
+    def attempt(label, action):
+        try:
+            action()
+        except (OSError, ValueError, RuntimeError) as exc:
+            errors.append(f"{label}: {exc}")
+
+    def settled(wait):
+        end = min(time.monotonic() + wait, deadline)
+        while True:
+            try:
+                state = lock_state(guest_rpc)
+                if state.get("locked") is False and state.get("screen_off") is False:
+                    return state
+            except (OSError, ValueError) as exc:
+                errors.append(f"device.snapshot: {exc}")
+            if time.monotonic() >= end:
+                return None
+            time.sleep(2)
+
+    def swipe_qmp():
+        with qmp() as connection:
+            connection.touch(UNLOCK_SWIPE)
+
+    def swipe_vphoned():
+        def touch(phase, x, y):
+            guest_rpc("input.touch", timeout=30, phase=phase, x=x, y=y, edge=2)
+
+        touch("down", *UNLOCK_SWIPE[0])
+        try:
+            for point in UNLOCK_SWIPE[1:]:
+                time.sleep(0.03)
+                touch("move", *point)
+        finally:
+            touch("up", *UNLOCK_SWIPE[-1])
+
+    def wake():
+        if lock_state(guest_rpc).get("screen_off"):
+            guest_rpc("input.button", timeout=30, name="wake")
+            time.sleep(2)
+
+    swipes = ([("QMP touchscreen swipe", swipe_qmp)] if qmp else []) + [("vphoned edge swipe", swipe_vphoned)]
+    while (remaining := deadline - time.monotonic()) > 0:
+        alive()
+        try:
+            result = guest_rpc("screen.unlock", timeout=min(90, remaining + 5),
+                               timeout_ms=int(max(1, min(60, remaining)) * 1000))
+            if result.get("locked") is False:
+                return result
+        except (OSError, ValueError) as exc:
+            errors.append(f"screen.unlock: {exc}")
+        if state := settled(5):
+            return state
+        for label, swipe in swipes:
+            note(f"screen.unlock did not unlock ({errors[-1] if errors else 'still locked'}); trying a {label}")
+            attempt("wake", wake)
+            attempt(label, swipe)
+            if state := settled(10):
+                note(f"unlocked by a {label}")
+                return state
+        time.sleep(min(5, max(0, deadline - time.monotonic())))
+    raise TimeoutError("the screen did not unlock" + (f"; last errors: {'; '.join(errors[-3:])}" if errors else ""))
+
+
+def command_text(argv):
+    return subprocess.list2cmdline(list(map(str, argv)))
+
+
+def read_steps(vm):
+    state = vm / ".create-state"
+    return set(state.read_text(encoding="ascii").splitlines()) if state.is_file() else set()
+
+
+class Commands:
+    def __init__(self, dry_run):
+        self.dry_run = dry_run
+
+    def note(self, message):
+        print(f"  [{'dry-run' if self.dry_run else 'setup'}] {message}", flush=True)
+
+    def run(self, *argv, env=None, capture=False, cwd=REPO, **options):
+        self.note(command_text(argv))
+        if not self.dry_run:
+            return subprocess.run(argv, cwd=cwd, env=env, text=True, check=True,
+                                  stdout=subprocess.PIPE if capture else None, **options).stdout
+
+    def tool(self, script, *args, **options):
+        return self.run(*PYTHON, TOOLS / script, *args, **options)
+
+
+class VM:
+    def __init__(self, commands, path, cid):
+        self.commands = commands
+        self.path = path
+        self.cid = cid
+        self.runs = path / ".windows-runs"
+        self.scanned = {}
+
+    def running(self):
+        live = [p for p in self.runs.glob("*/state.json") if not (p.parent / "stopped").exists()]
+        if not live:
+            return None
+        if len(live) != 1:
+            raise RuntimeError(f"multiple active supervisor states in {self.runs}")
+        state = json.loads(live[0].read_text(encoding="utf-8"))
+        if Path(state["vm"]) != self.path or Path(state["run"]) != live[0].parent:
+            raise RuntimeError(f"supervisor state does not belong to {self.path}: {live[0]}")
+        return live[0].parent, state
+
+    def next_run(self, mode, *, after=None):
+        i = 1
+        while (run := self.runs / f"{mode}-{i}").exists() or run == after:
+            i += 1
+        return run
+
+    def start(self, run, mode, graphics):
+        args = ["start", self.path, run, "--mode", mode, graphics]
+        if mode == "normal":
+            target = self.socket_for(run)
+            if len(os.fsencode(target)) >= 108:
+                raise ValueError(f"vsock path exceeds 107 bytes; use a shorter VM path: {target}")
+            args.extend(("--cid", str(self.cid), "--vsock-uds", target))
+        self.commands.tool("windows_vm.py", *args)
+
+    def stop(self, run):
+        self.commands.tool("windows_vm.py", "stop", run)
+
+    def socket_for(self, run):
+        return run / "v.sock"
+
+    def normal(self, graphics="--gfx", *, after=None):
+        active = None if self.commands.dry_run else self.running()
+        if active:
+            run, state = active
+            if state["mode"] != "normal":
+                raise RuntimeError(f"VM is still in {state['mode']} mode: {run}")
+            launch = json.loads((run / "launch.json").read_text(encoding="utf-8"))
+            if not launch.get("vsock_uds") or launch.get("cid", 3) != self.cid:
+                raise RuntimeError(f"running VM's vsock settings differ; stop {run} first")
+            return run
+        run = self.next_run("normal", after=after)
+        self.start(run, "normal", graphics)
+        return run
+
+    def assert_running(self, run):
+        if not (run / "state.json").is_file():
+            raise RuntimeError(f"VM exited; see {run / 'qemu.log'} and {run / 'supervisor.log'}")
+        # A panicked guest stays up (it does not reboot), so waits would only run out.
+        log = run / "qemu.log"
+        start = self.scanned.get(run, 0)
+        try:
+            with log.open("rb") as handle:
+                handle.seek(start)
+                data = handle.read()
+        except FileNotFoundError:
+            return
+        # Keep the last partial line for the next scan.
+        end = data.rfind(b"\n") + 1
+        self.scanned[run] = start + end
+        for line in data[:end].splitlines():
+            if line.startswith(b"panic(cpu "):
+                self.stop(run)
+                raise RuntimeError(f"guest panicked: {line.decode('utf-8', 'replace')}; the VM was stopped, "
+                                   f"re-run to resume (see {log})")
+
+    def rpc(self, run, method, *, timeout=120, **params):
+        if self.commands.dry_run:
+            self.commands.tool("vphoned_client.py", "--vsock", self.socket_for(run), method,
+                               json.dumps(params, separators=(",", ":")))
+            return None
+        return rpc(self.cid, str(self.socket_for(run)), method, timeout=timeout, **params)
+
+    def health(self, run, timeout):
+        if self.commands.dry_run:
+            self.commands.tool("vphoned_client.py", "--vsock", self.socket_for(run), "health")
+            return
+        self.wait_until(run, "vphoned health", timeout,
+                        lambda remaining: request(self.cid, str(self.socket_for(run)), "GET", "/v1/health",
+                                                  timeout=min(10, remaining)).get("status") == "ok", 5)
+
+    def wait_until(self, run, label, timeout, ready, interval):
+        self.commands.note(f"waiting for {label}; guest log: {run / 'qemu.log'}")
+        deadline = time.monotonic() + timeout if timeout else float("inf")
+        last_error = None
+        while (remaining := deadline - time.monotonic()) > 0:
+            self.assert_running(run)
+            try:
+                if ready(remaining):
+                    return
+            except (OSError, ValueError) as exc:
+                last_error = exc
+            delay = min(interval, deadline - time.monotonic())
+            if delay > 0:
+                time.sleep(delay)
+        raise TimeoutError(f"timed out waiting for {label}; see {run / 'qemu.log'}"
+                           + (f" (last error: {last_error})" if last_error else ""))
+
+    def unlock(self, run, timeout=600):
+        if self.commands.dry_run:
+            self.rpc(run, "screen.unlock", timeout_ms=60000)
+            self.commands.note("if still locked: swipe up through QMP input-send-event (usb-touchscreen), "
+                               "then as vphoned bottom-edge input.touch")
+            return
+        self.commands.note(f"unlocking the screen; guest log: {run / 'qemu.log'}")
+        try:
+            state = json.loads((run / "state.json").read_text(encoding="utf-8"))
+            name = json.loads((run / "launch.json").read_text(encoding="utf-8"))["name"]
+            port = state["ports"].get("qmp")
+            qmp = (lambda: QMP(port, name)) if port else None
+            unlock_guest(lambda method, timeout=120, **params: self.rpc(run, method, timeout=timeout, **params),
+                         qmp, timeout=timeout, note=self.commands.note, alive=lambda: self.assert_running(run))
+        except TimeoutError as exc:
+            print(f"warning: iOS is up but {exc}; swipe up in the window", file=sys.stderr)
+
+    def launch_watchdog(self, run, scale=10):
+        """Scale FrontBoard's launch watchdog (docs/TROUBLESHOOTING.md): the ~15 s limit for an
+        app's first frame is wall-clock time, and cold launches under emulation exceeded it
+        (Settings killed with 0x8badf00d). SpringBoard reads the default only when it starts, so a
+        change restarts it once and unlocks again; the default persists across boots."""
+        if self.commands.dry_run:
+            self.rpc(run, "settings.set", domain="com.apple.springboard", key="FBLaunchWatchdogScale",
+                     value=float(scale), type="float")
+            return
+        current = self.rpc(run, "settings.get", domain="com.apple.springboard", key="FBLaunchWatchdogScale")
+        if current.get("value") == scale:
+            return
+        self.commands.note(f"FrontBoard launch watchdog x{scale}; restarting SpringBoard once")
+        self.rpc(run, "settings.set", domain="com.apple.springboard", key="FBLaunchWatchdogScale",
+                 value=float(scale), type="float")
+        self.rpc(run, "services.kickstart", label="com.apple.SpringBoard", kill=True, force=True)
+        # The restarted SpringBoard comes up on the Lock Screen; an unlock sent before it is up
+        # reaches the old one (seen: the VM was left locked). Wait for the new Lock Screen.
+        try:
+            self.wait_until(run, "SpringBoard's Lock Screen", 120, lambda remaining: self.rpc(
+                run, "device.info", timeout=min(30, remaining)).get("lock", {}).get("locked") is True, 3)
+        except TimeoutError as exc:
+            print(f"warning: {exc}", file=sys.stderr)
+        self.unlock(run)
+
+    def scale(self, run, scale, align32=False):
+        """tools/set-scale.sh for Windows (docs/ADVANCED.md "Display scale"): set the guest device
+        tree's scale, drop iOS's cached screen scale, shut the guest down, patch LLB's display scale
+        in nvram.bin and write the matching gfx-res. The VM's 3x size is kept in gfx-res.3x."""
+        three = self.path / "gfx-res.3x"
+        if not three.is_file():
+            status = self.commands.tool("display-scale.py", self.path / "nvram.bin", capture=True)
+            if not self.commands.dry_run:
+                if "boot video (3x)" not in status:
+                    raise RuntimeError(f"the VM is not at 3x and has no gfx-res.3x; write its 3x size to {three}")
+                gfx = self.path / "gfx-res"
+                three.write_text(gfx.read_text(encoding="ascii") if gfx.is_file() else "1290x2796\n", encoding="ascii")
+        width3, height3 = (int(v) for v in (three.read_text(encoding="ascii").strip() if three.is_file()
+                                             else "1290x2796").split("x"))
+        width = width3 // 3 * scale if not align32 else (width3 // 3 + 31) // 32 * 32 * scale
+        size = f"{width3}x{height3}" if scale == 3 and not align32 else f"{width}x{height3 // 3 * scale}"
+        try:
+            self.guest_tool(run, "guest-dt-scale.py", str(self.cid), str(scale), "--wait-screen", "120")
+        except subprocess.CalledProcessError:
+            # iOS 26 takes the scale from LLB alone; iOS 27 also needs the device tree.
+            print("warning: the guest device tree was not changed", file=sys.stderr)
+        try:
+            self.rpc(run, "files.remove", path=MOBILEGESTALT_CACHE, force=True)
+        except (OSError, ValueError) as exc:
+            self.commands.note(f"no MobileGestalt cache removed ({exc})")
+        self.shutdown(run, 120)
+        self.commands.tool("display-scale.py", self.path / "nvram.bin", "0" if scale == 3 else str(scale))
+        if self.commands.dry_run:
+            self.commands.note(f"write {size} to {self.path / 'gfx-res'}")
+        else:
+            (self.path / "gfx-res").write_text(size + "\n", encoding="ascii")
+        return size
+
+    def network(self, run, timeout=180):
+        """Give the guest's NAT NIC a network service and wait for its IPv4 address.
+
+        AppleVirtIOPCITransport marks the virtio NIC built-in, and iOS creates services on its
+        own only for non-built-in adapters, so a NIC that appears after the first-boot set has
+        none. /usr/sbin/addNetworkInterface creates the missing DHCP service; it is kept, so
+        later boots skip this."""
+        if self.commands.dry_run:
+            self.commands.note("create the guest's network service with /usr/sbin/addNetworkInterface if it has no IPv4")
+            return
+        with open(self.path / "config.plist", "rb") as handle:
+            if plistlib.load(handle).get("networkConfig", {}).get("mode", "nat") == "off":
+                return
+
+        def address():
+            entries = self.rpc(run, "device.network", timeout=60).get("addresses", [])
+            return next((e for e in entries if e.startswith("en") and "." in e.split()[-1]), None)
+
+        if address():
+            return
+        self.commands.note("guest NIC has no IPv4 address; creating its network service")
+        self.rpc(run, "script.eval", timeout=120,
+                 source='JSON.stringify(proc.run("/usr/sbin/addNetworkInterface", [], ""))')
+        try:
+            self.wait_until(run, "guest IPv4 address", timeout, lambda remaining: address() is not None, 5)
+        except TimeoutError:
+            print("warning: the guest NIC got no IPv4 address; networking is unavailable", file=sys.stderr)
+            return
+        self.commands.note(f"guest network: {address()}")
+
+    def shutdown(self, run, timeout):
+        try:
+            self.rpc(run, "system.shutdown", force=True)
+        except (OSError, ValueError) as exc:
+            # The guest may already be powering off and cut the reply short (seen as "missing or
+            # invalid vphoned HTTP status"): the supervisor's stopped marker decides.
+            failure = exc
+        else:
+            failure = None
+        if not self.commands.dry_run:
+            deadline = time.monotonic() + timeout
+            while not (run / "stopped").is_file():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"VM did not shut down; see {run / 'qemu.log'}"
+                                       + (f" (shutdown request: {failure})" if failure else ""))
+                time.sleep(1)
+
+    def guest_tool(self, run, script, *args, env=None, **options):
+        env = os.environ.copy() if env is None else dict(env)
+        env["VSOCK_UDS"] = str(self.socket_for(run))
+        return self.commands.tool(script, *args, "--vsock", self.socket_for(run), env=env, **options)

@@ -7,6 +7,14 @@ import VPhoneCoreKit
 import VPhonePatchKit
 import VPhoneSign
 
+#if os(Windows)
+/// vphone-windows: what VPhoneConfinedDirectory.status() returns on Windows
+/// (read through Support/WindowsFileStatus.swift's st_* members).
+private typealias VPhoneGuestStatus = VPhoneWindowsFileStatus
+#else
+private typealias VPhoneGuestStatus = stat
+#endif
+
 /// Host-side JB system installation. The VM must be off: all writes go to its
 /// mounted Disk.img, while the source IPSWs and any other VM stay untouched.
 ///
@@ -69,9 +77,14 @@ struct VPhoneCustomFirmwareInstaller {
     let resources: VPhoneResources
     var mode: Mode = .full
     let workParent: String
+    #if os(Windows)
+    /// vphone-windows: the guest volumes, cryptex images and dyld cache mirror
+    /// this run reaches over SFTP (VPhoneCustomFirmwareInstallerWindows.swift).
+    let windowsGuest = VPhoneWindowsGuestState()
+    #endif
 
     /// Guest system files belong to root:wheel.
-    private static let guestOwner: (uid: uid_t, gid: gid_t) = (0, 0)
+    static let guestOwner: (uid: uid_t, gid: gid_t) = (0, 0)
 
     /// The dyld shared cache directory on the guest system volume, and the undo
     /// log the cache verbs write beside it so a later run can revert a cache
@@ -86,7 +99,13 @@ struct VPhoneCustomFirmwareInstaller {
 
     /// Root-owned and sticky, outside every user's tree. The work folder is
     /// made here with `mkdtemp`, so its name cannot be predicted or claimed.
+    #if os(Windows)
+    /// vphone-windows: the user's temporary folder; there is no root-owned
+    /// sticky folder, and the work folder is the user's own.
+    static let defaultWorkParent = VPhoneWindowsFiles.win32Path(FileManager.default.temporaryDirectory.path)
+    #else
     static let defaultWorkParent = "/private/var/tmp"
+    #endif
 
     private var executable: URL {
         VPhoneResources.runningExecutable()
@@ -109,17 +128,29 @@ struct VPhoneCustomFirmwareInstaller {
         mode: Mode = .full,
         workParent: String = defaultWorkParent,
     ) throws -> Int32 {
-        if geteuid() == 0 {
-            try VPhoneCustomFirmwareInstaller(
-                bundle: bundle,
-                resources: resources,
-                mode: mode,
-                workParent: workParent,
-            ).run()
-            return 0
+        // vphone-windows: a Windows process is never root (geteuid() is never
+        // 0) and the guest volumes are reached through the guest connection,
+        // not host mounts, so on Windows the install runs as the invoking
+        // user. It stops at the mount step until that connection exists.
+        #if !os(Windows)
+        guard geteuid() == 0 else {
+            throw ValidationError("\(mode.summary.capitalized) needs root. Run this command with sudo.")
         }
-        throw ValidationError("\(mode.summary.capitalized) needs root. Run this command with sudo.")
+        #endif
+        try VPhoneCustomFirmwareInstaller(
+            bundle: bundle,
+            resources: resources,
+            mode: mode,
+            workParent: workParent,
+        ).run()
+        return 0
     }
+
+    #if os(Windows)
+    static let windowsMountReason =
+        "a Windows host reaches the guest's volumes only through the booted SSH ramdisk (SFTP) in "
+            + "`cfw install`; it never attaches Disk.img or mounts its volumes"
+    #endif
 
     // MARK: - Work folder
 
@@ -140,15 +171,24 @@ struct VPhoneCustomFirmwareInstaller {
     // MARK: - Install
 
     func run() throws {
+        #if !os(Windows)
         guard geteuid() == 0 else {
             throw ValidationError("\(mode.summary.capitalized) needs root. Run this command with sudo.")
         }
+        #endif
         // Launchpad's helper reads this through a pipe, where stdout would
         // otherwise be block buffered: a warning printed early in the run
         // would reach the machine's log only with the burst at exit. One line
         // at a time, as in a terminal.
         fflush(stdout)
+        #if os(Windows)
+        // vphone-windows: the UCRT has no line buffering (_IOLBF means full
+        // buffering, and a zero size is an invalid parameter that fails fast);
+        // unbuffered keeps it one line at a time.
+        setvbuf(stdout, nil, _IONBF, 0)
+        #else
         setvbuf(stdout, nil, _IOLBF, 0)
+        #endif
         if mode == .kernelUpdate {
             try runKernelUpdate()
             return
@@ -202,7 +242,7 @@ struct VPhoneCustomFirmwareInstaller {
         let effectiveEnabled = Set(plan?.enabledPatches ?? [])
         let priorFallback = Set(rawPlan?.enabledPatches ?? []).intersection(guestTargets)
             .union(Set(Self.lateGuestPatches).intersection(effectiveEnabled))
-#if os(Linux)
+#if os(Linux) || os(Windows)
         // The VM is booted into the SSH ramdisk and its target volumes are
         // mounted in the guest. The host reaches them over sshfs; the host
         // cannot mount the sealed System rw and the live VM is not cloned.
@@ -794,6 +834,11 @@ struct VPhoneCustomFirmwareInstaller {
     /// xART volumes or touch the root snapshot — iBoot reads the kernelcache
     /// from Preboot directly.
     private func runKernelUpdate() throws {
+        #if os(Windows)
+        // vphone-windows: the kernel update attaches Disk.img on the host
+        // (diskutil) to reach Preboot; no host attach exists on Windows.
+        throw VPhoneWindowsUnsupported("cfw update-kernel", Self.windowsMountReason)
+        #else
         let invokingUser = VPhoneInvokingUser.current
         let callerUID = invokingUser?.uid
         let bundleDirectory = try pinBundle(owner: callerUID)
@@ -941,6 +986,7 @@ struct VPhoneCustomFirmwareInstaller {
             owner: invokingUser.map { ($0.uid, $0.gid) },
         )
         print("[+] Guest kernel updated; start the VM to boot the re-patched kernelcache")
+        #endif
     }
 
     /// The patched kernelcache (a bare IM4P) to install into Preboot, for the
@@ -1197,11 +1243,19 @@ struct VPhoneCustomFirmwareInstaller {
     /// bundle-relative access goes through this descriptor, so renaming a
     /// folder or planting a link after this point cannot redirect root.
     private func pinBundle(owner: uid_t?) throws -> VPhoneConfinedDirectory {
+        #if os(Windows)
+        // vphone-windows: no realpath; the Win32 spelling of the absolute path.
+        guard FileManager.default.fileExists(atPath: bundle.path) else {
+            throw ValidationError("The VM folder \(bundle.path) does not exist. Create the VM again, then install CFW.")
+        }
+        let path = VPhoneWindowsFiles.win32Path(bundle.standardizedFileURL.path)
+        #else
         guard let resolved = realpath(bundle.path, nil) else {
             throw ValidationError("The VM folder \(bundle.path) does not exist. Create the VM again, then install CFW.")
         }
         let path = String(cString: resolved)
         free(resolved)
+        #endif
         do {
             return try VPhoneConfinedDirectory.pin(absolutePath: path, requireOwner: owner)
         } catch {
@@ -1234,6 +1288,13 @@ struct VPhoneCustomFirmwareInstaller {
         verified disk: VPhoneConfinedFile,
         label: URL,
     ) throws {
+        #if os(Windows)
+        // vphone-windows: the macOS path's Disk.img rename never runs here.
+        _ = bundle
+        _ = disk
+        _ = label
+        throw VPhoneWindowsUnsupported("rename the Disk.img root snapshot in place", Self.windowsMountReason)
+        #else
         let writable = openat(bundle.descriptor, "Disk.img", O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard writable >= 0 else {
             throw ValidationError("The VM disk image changed during the install. Try again.")
@@ -1249,6 +1310,7 @@ struct VPhoneCustomFirmwareInstaller {
             throw ValidationError("The VM disk image changed during the install. Try again.")
         }
         try VPhoneAPFSSnapshot.rename(descriptor: writable, url: label)
+        #endif
     }
 
     /// The prepared restore tree: a real folder (not a link) owned by the
@@ -1297,6 +1359,16 @@ struct VPhoneCustomFirmwareInstaller {
 
     private func requireFreeSpace(at paths: [String]) throws {
         let requiredGiB = Self.requiredFreeSpaceGiB(for: mode)
+        #if os(Windows)
+        // vphone-windows: no statfs; Foundation reports the volume's free space.
+        for path in paths {
+            let capacity = try URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+                .volumeAvailableCapacity.map(Int64.init) ?? 0
+            guard capacity > requiredGiB * 1024 * 1024 * 1024 else {
+                throw ValidationError("Less than \(requiredGiB) GiB of disk space is available on the volume holding \(path). Free up space, then run the \(mode.summary) again.")
+            }
+        }
+        #else
         var seen = Set<dev_t>()
         for path in paths {
             var metadata = stat()
@@ -1317,6 +1389,7 @@ struct VPhoneCustomFirmwareInstaller {
                 throw ValidationError("Less than \(requiredGiB) GiB of disk space is available on the volume holding \(path). Free up space, then run the \(mode.summary) again.")
             }
         }
+        #endif
     }
 
     // MARK: - Volumes
@@ -1345,7 +1418,7 @@ struct VPhoneCustomFirmwareInstaller {
     /// and Spotlight. Ownership stays honoured (no noowners): the guest's
     /// root:wheel and mobile ownership must survive the install.
     func mountGuestVolume(_ device: String, at mountPoint: URL) throws {
-#if os(Linux)
+#if os(Linux) || os(Windows)
         // The SSH ramdisk already mounted each target volume; mountPoint is the
         // sshfs mount of the guest's /mntN, so nothing is mounted here.
         _ = device
@@ -1360,12 +1433,13 @@ struct VPhoneCustomFirmwareInstaller {
     private func openGuestVolume(_ name: String, device: String, in work: WorkDirectory) throws
         -> VPhoneConfinedDirectory
     {
-        #if os(Linux)
-        // Each volume is an sshfs mount of the guest's own /mntN. Its mount
-        // source is `root@vphone:/mntN`, not `/dev/diskN`, and the guest did the
-        // mounting, so the device assertion below cannot apply.
+        #if os(Linux) || os(Windows)
+        // Each volume is an sshfs mount of the guest's own /mntN (Linux) or an
+        // SFTP root on the guest (Windows). Its source is `root@vphone:/mntN`,
+        // not `/dev/diskN`, and the guest did the mounting, so the device
+        // assertion below cannot apply.
         _ = device
-        return try work.directory.mountedVolume(name)
+        return try guestVolumeRoot(name, in: work)
         #else
         let root = try work.directory.mountedVolume(name)
         let source = try root.mountedFrom()
@@ -1692,6 +1766,11 @@ struct VPhoneCustomFirmwareInstaller {
                 priorApplied: priorGuest.contains(identifier),
             )
             if applied { live.insert(identifier) }
+            #if os(Windows)
+            // vphone-windows: the cache pages went to the mirror, the undo
+            // record straight to the guest; send the pages, take the record.
+            try windowsGuest.dyldCacheMirror?.sync(refreshing: [Self.dscUndoLogLeaf])
+            #endif
         }
 
         // 1. The redeploy first, so no later patch failure can block it. vphoned
@@ -2421,7 +2500,7 @@ struct VPhoneCustomFirmwareInstaller {
             var data = try Data(contentsOf: work.file(stagedName))
             if try CustomFirmwareGLESDepthConfiguration.configure(&data, enabled: on(depthClip)) {
                 try data.write(to: work.file(stagedName))
-                #if os(Linux)
+                #if os(Linux) || os(Windows)
                 // vphone-linux: no codesign; the in-process signer writes the same
                 // Apple-shaped ad hoc signature (`codesign -f -s -`).
                 try VPhoneSigner.sign(
@@ -3307,6 +3386,14 @@ struct VPhoneCustomFirmwareInstaller {
                 throw ValidationError("\(relative)/\(name) on the VM system volume is not a plain file. Restore the VM, then install CFW again.")
             }
         }
+        #if os(Windows)
+        // vphone-windows: the verbs cannot open a file over SFTP. They get a
+        // local mirror of this folder, and every change they make is written
+        // back to the guest (see VPhoneDyldCacheMirror).
+        if directory.remoteSession != nil {
+            return try windowsDyldCacheMirror(of: directory, relative: relative)
+        }
+        #endif
         return try directory.path
     }
 
@@ -3330,6 +3417,17 @@ struct VPhoneCustomFirmwareInstaller {
             // mounts it next to the System mount in the work folder, so look
             // there. This is only a "is the restore's content already in place"
             // check; any copy still goes through the confined tree.
+            #if os(Windows)
+            // vphone-windows: Preboot is the run's SFTP root on the guest's
+            // /mnt6, and a link on the remote System is never followed, so
+            // only that root can answer.
+            let name = (path as NSString).lastPathComponent
+            if let prebootRoot = try? guestVolumeRoot("preboot", in: work),
+               (try? prebootRoot.directory("Cryptexes/\(name)").entries().isEmpty) == false {
+                return true
+            }
+            return false
+            #else
             #if os(Linux)
             let name = (path as NSString).lastPathComponent
             let preboot = URL(fileURLWithPath: try system.path)
@@ -3345,6 +3443,7 @@ struct VPhoneCustomFirmwareInstaller {
                 return false
             }
             return !((try? FileManager.default.contentsOfDirectory(atPath: full)) ?? []).isEmpty
+            #endif
         }
         let osPopulated = try populated(os)
         let appPopulated = try populated(app)
@@ -3365,7 +3464,7 @@ struct VPhoneCustomFirmwareInstaller {
             if try VPhoneRestoreOperations.isAEAEncrypted(systemImage) {
                 plain = work.file("SystemOS.dmg")
                 let key = try vphoneRunBlocking { try await VPhoneAEA.symmetricKey(of: systemImage) }
-                #if os(Linux)
+                #if os(Linux) || os(Windows)
                 // macOS's `aea decrypt`; VPhoneAEADecrypt is the in-process port.
                 try VPhoneAEADecrypt.decrypt(
                     input: systemImage,
@@ -3402,8 +3501,8 @@ struct VPhoneCustomFirmwareInstaller {
             }
             appAttachment = try attachCryptex(appImage, at: appMount)
             for (mount, destination) in [("mnt-os", os), ("mnt-app", app)] {
-                let root = try work.directory.mountedVolume(mount)
-                #if os(Linux)
+                let root = try guestVolumeRoot(mount, in: work)
+                #if os(Linux) || os(Windows)
                 // apfsfuse serves the volume's tree at <mount>/root; the apfs
                 // kernel module mounts the volume directly at the mount point.
                 // Detect which one is attached rather than tracking it: a
@@ -3422,6 +3521,14 @@ struct VPhoneCustomFirmwareInstaller {
                 // mounted nosuid, and the copy never follows a link.
                 try system.removeItem(destination)
                 try system.copyTree(from: source, to: destination, clearSetID: false)
+                #if os(Windows)
+                // vphone-windows: the dyld cache mirror reads the cache files
+                // this copy wrote from the image, not back over the guest's
+                // slow link (see VPhoneWindowsGuestState.keepSeed).
+                if mount == "mnt-os" {
+                    windowsGuest.keepSeed(mount, root: source, copiedTo: destination)
+                }
+                #endif
             }
             try detachImage(at: appMount, attachment: appAttachment ?? "")
             appAttachment = nil
@@ -3473,8 +3580,8 @@ struct VPhoneCustomFirmwareInstaller {
         defer { if attached { try? detachImage(at: mount) } }
         // Scoped so the volume's directory descriptors close before detach.
         do {
-            let root = try work.directory.mountedVolume("mnt-ota-apps")
-            #if os(Linux)
+            let root = try guestVolumeRoot("mnt-ota-apps", in: work)
+            #if os(Linux) || os(Windows)
             // apfsfuse serves the volume's tree at <mount>/root; the apfs
             // kernel module mounts the volume directly at the mount point.
             let source = if (try? root.isDirectory("root")) == true {
@@ -3546,6 +3653,10 @@ struct VPhoneCustomFirmwareInstaller {
             throw error
         }
         return device
+        #elseif os(Windows)
+        // vphone-windows: apfs-sftp-server serves the image's volume read-only
+        // over SFTP; its root is registered under the mount point's name.
+        return try attachWindowsCryptex(image, at: mountPoint)
         #else
         try tool(
             "/usr/sbin/diskutil",
@@ -4400,7 +4511,7 @@ struct VPhoneCustomFirmwareInstaller {
         // Linux: the directory is already an sshfs mount, so creating it would
         // cross the device boundary, and the volume must stay mounted for the
         // rest of the run.
-        #if os(Linux)
+        #if os(Linux) || os(Windows)
         _ = try? work.directory.directory("preboot", create: true, mode: 0o700)
         #else
         _ = try work.directory.directory("preboot", create: true, mode: 0o700)
@@ -4427,7 +4538,7 @@ struct VPhoneCustomFirmwareInstaller {
             if let otaRestore {
                 /// Swap only the IM4P inside a personalized Preboot IMG4,
                 /// keeping its manifest, mode and owner.
-                func replacePayload(_ path: String, _ meta: stat, patched: Data, fourcc: String, label: String) throws {
+                func replacePayload(_ path: String, _ meta: VPhoneGuestStatus, patched: Data, fourcc: String, label: String) throws {
                     guard let updated = try CustomFirmwarePostRestoreDeviceTree.firmwareReplacingPayload(
                         prebootIMG4: root.readData(path), patchedComponent: patched, expectedFourcc: fourcc
                     ) else { return }
@@ -4972,7 +5083,15 @@ struct VPhoneCustomFirmwareInstaller {
     /// plugin still answers to the name it always had.
     private func sealGuestBundle(system: VPhoneConfinedDirectory, bundle: String, preserveEntitlements: Bool = false) throws {
         try detachSharedFiles(system: system, bundle: bundle)
-#if os(Linux)
+#if os(Linux) || os(Windows)
+        #if os(Windows)
+        // vphone-windows: rcodesign signs a local copy of the remote bundle;
+        // only the files it changed are written back.
+        if system.remoteSession != nil {
+            try sealRemoteGuestBundle(system: system, bundle: bundle)
+            return
+        }
+        #endif
         // rcodesign stands in for codesign; --shallow writes _CodeSignature.
         // It has no preserve-metadata equivalent, so entitlements are replaced
         // by the ad-hoc set.
@@ -4994,11 +5113,23 @@ struct VPhoneCustomFirmwareInstaller {
     /// files together, and one `CodeResources` stands for thousands of
     /// bundles (`CustomFirmwareBundleSeal`), so re-sealing through the link
     /// would re-seal all of them.
+    ///
+    /// vphone-windows: SFTP v3 reports no link count (a remote entry reads as
+    /// one link), so on a remote volume every seal and executable is treated
+    /// as shared and gets a file of its own. For a file that was not shared
+    /// that rewrite leaves the same bytes, mode and owner.
     private func detachSharedFiles(system: VPhoneConfinedDirectory, bundle: String) throws {
         let seal = "\(bundle)/_CodeSignature/CodeResources"
         let executable = try bundleExecutable(system: system, bundle: bundle)
+        #if os(Windows)
+        let linksUnknown = system.remoteSession != nil
+        #else
+        let linksUnknown = false
+        #endif
         for path in [seal, executable].compactMap(\.self) {
-            guard let status = try system.status(path), status.st_mode & S_IFMT == S_IFREG, status.st_nlink > 1 else {
+            guard let status = try system.status(path), status.st_mode & S_IFMT == S_IFREG,
+                  status.st_nlink > 1 || linksUnknown
+            else {
                 continue
             }
             var contents = try system.readData(path)
@@ -5032,7 +5163,10 @@ struct VPhoneCustomFirmwareInstaller {
         let original = try system.isRegularFile("\(executable).bak") ? "\(executable).bak" : executable
         guard try CustomFirmwareBundleSeal.executable(system.readData(original), isSealedWith: pristine) else { return }
         try system.overwriteFile(seal, contents: pristine)
-        print("  [+] \(seal): restored the seal \(links - 1) other bundles share")
+        // A remote entry has no link count (see detachSharedFiles).
+        print(links > 1
+            ? "  [+] \(seal): restored the seal \(links - 1) other bundles share"
+            : "  [+] \(seal): restored the seal other bundles may share")
     }
 
     /// The bundle's main executable, from its Info.plist, or nil.
@@ -5200,6 +5334,18 @@ struct VPhoneCustomFirmwareInstaller {
     // MARK: - Cleanup
 
     private func makeWorkDirectory() throws -> WorkDirectory {
+        #if os(Windows)
+        // vphone-windows: no mkdtemp and no root; a fresh, unpredictable
+        // folder in the user's own work parent.
+        let parent = try VPhoneConfinedDirectory.pin(absolutePath: workParent)
+        let name = "vphone-cfw.\(UUID().uuidString)"
+        let directory = try parent.directory(name, create: true, mode: 0o700)
+        return WorkDirectory(
+            name: name,
+            url: URL(fileURLWithPath: workParent, isDirectory: true).appendingPathComponent(name, isDirectory: true),
+            directory: directory,
+        )
+        #else
         let parent = try VPhoneConfinedDirectory.pin(absolutePath: workParent, requireOwner: 0)
         let parentMode = try parent.metadata().st_mode & 0o7777
         let privateDirectory = parentMode & 0o077 == 0
@@ -5228,6 +5374,7 @@ struct VPhoneCustomFirmwareInstaller {
             url: URL(fileURLWithPath: path, isDirectory: true),
             directory: directory,
         )
+        #endif
     }
 
     /// Remove the work folder by descriptor. The no-follow removal refuses to
@@ -5274,6 +5421,10 @@ struct VPhoneCustomFirmwareInstaller {
         if !attachment.isEmpty {
             _ = try tool("/usr/sbin/losetup", ["-d", attachment], quiet: true)
         }
+        #elseif os(Windows)
+        // vphone-windows: end the image's apfs-sftp-server session.
+        _ = attachment
+        detachWindowsImage(at: mount)
         #else
         do {
             _ = try tool("/usr/sbin/diskutil", ["eject", mount.path], quiet: true)
@@ -5288,7 +5439,18 @@ struct VPhoneCustomFirmwareInstaller {
 
     @discardableResult
     private func patch(_ verb: String, _ arguments: [String]) throws -> String {
-        try tool(executable.path, ["cfw", verb] + arguments)
+        #if os(Windows)
+        // vphone-windows: a verb given the local mirror of the guest's dyld
+        // cache wrote that mirror; its writes go to the guest before anything
+        // reads the guest copy, also when the verb failed partway (on Linux
+        // the verb writes the guest through sshfs as it goes).
+        if let mirror = windowsGuest.dyldCacheMirror, arguments.contains(where: { $0.hasPrefix(mirror.localPath) }) {
+            let result = Result { try tool(executable.path, ["cfw", verb] + arguments) }
+            try mirror.sync()
+            return try result.get()
+        }
+        #endif
+        return try tool(executable.path, ["cfw", verb] + arguments)
     }
 
     @discardableResult
