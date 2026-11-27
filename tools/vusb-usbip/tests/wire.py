@@ -79,12 +79,12 @@ class WireTests(unittest.TestCase):
     def guest_reply(self, code, ep, data=b""):
         self.guest.sendall(FRAME.pack(len(data) + 2, code, ep) + data)
 
-    def discover(self, pid=0x12AC, nak=False):
+    def discover(self, pid=0x12AC, nak=False, reset_address=0):
         self.expect_guest(2, 0)
         if nak:
             self.guest_reply(3, 0)
             self.expect_guest(2, 0)
-        self.guest_reply(4, 0)
+        self.guest_reply(4, reset_address)
         self.expect_guest(1, 0, bytes.fromhex("8006000100001200"))
         self.guest_reply(1, 0, DEVICE[:10] + pid.to_bytes(2, "little") + DEVICE[12:])
         self.expect_guest(1, 0, bytes.fromhex("8006000200000900"))
@@ -179,6 +179,30 @@ class WireTests(unittest.TestCase):
         self.expect_guest(1, 1, data[512:])
         self.guest_reply(1, 1)
         self.submit_reply(sock, 4, 0, 1, len(data))
+
+    def test_controller_reset_reply_is_not_endpoint_scoped(self):
+        self.discover(pid=0x1227)
+        dfu, _ = self.devlist()
+        with self.import_device(dfu) as sock:
+            self.guest_reply(6, 0)
+            self.assertEqual(sock.recv(1), b"")
+        self.discover(pid=0x1281)
+        recovery, _ = self.devlist()
+        with self.import_device(recovery) as sock:
+            self.guest_reply(6, 0)
+            self.assertEqual(sock.recv(1), b"")
+        self.assertIsNone(self.devlist())
+        self.discover(pid=0x12AC, nak=True, reset_address=0x81)
+        restoreos, _ = self.devlist()
+        self.assertEqual(struct.unpack("!IIIHH", restoreos[288:304]), (1, 3, 3, 0x05AC, 0x12AC))
+        with self.import_device(restoreos) as sock:
+            setup = bytes.fromhex("8006000100004000")
+            sock.sendall(submit(1, 1, 0, 64, setup=setup))
+            self.expect_guest(2, 0)
+            self.guest_reply(4, 0x81)
+            self.expect_guest(1, 0, setup)
+            self.guest_reply(1, 0, DEVICE)
+            self.submit_reply(sock, 1, 1, 0, len(DEVICE), DEVICE)
 
 
 if __name__ == "__main__":

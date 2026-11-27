@@ -129,7 +129,9 @@ impl Bridge {
     }
 
     fn send_discovery(&mut self) -> io::Result<()> {
-        match self.discovery.as_ref().unwrap().next.setup() {
+        let step = self.discovery.as_ref().unwrap().next;
+        if self.debug { eprintln!("USB discovery stage {}: sending {step:?}", self.stage_id); }
+        match step.setup() {
             Some(setup) => send_guest(&mut self.guest, 0, MSG_DATA, &setup),
             None => send_guest(&mut self.guest, 0, MSG_RESET, &[]),
         }
@@ -370,12 +372,17 @@ impl Bridge {
             let code = data[0];
             let addr = data[1];
             let now = Instant::now();
+            if self.debug && self.discovery.is_some() {
+                eprintln!("USB discovery stage {}: received code {code}, address {addr:#04x}, {} bytes",
+                          self.stage_id, data.len() - 2);
+            }
             if code == CODE_DRIVER_RESET {
                 self.detach(now)?;
-            } else if self.discovery.is_some() && addr == 0 && code != CODE_ABORT {
+            } else if self.discovery.is_some() && (code == CODE_RESET || addr == 0 && code != CODE_ABORT) {
                 self.discovery_reply(code, &data[2..], now)?;
-            } else if (self.owner.is_some() || code == CODE_ABORT) && addr & 0x70 == 0 {
-                let i = slot(addr & 15, addr & 0x80 != 0);
+            } else if (self.owner.is_some() || code == CODE_ABORT) && (code == CODE_RESET || addr & 0x70 == 0) {
+                // Reset belongs to the controller, not to the address byte in its reply.
+                let i = if code == CODE_RESET { 0 } else { slot(addr & 15, addr & 0x80 != 0) };
                 let mut ep = std::mem::take(&mut self.endpoints[i]);
                 self.endpoint_reply(i, &mut ep, code, &data[2..], now)?;
                 self.endpoints[i] = ep;
