@@ -80,50 +80,59 @@ class QMP:
             self("input-send-event", events=[{"type": "btn", "data": {"down": False, "button": "left"}}])
 
 
-def lock_state(guest_rpc):
+def lock_state(guest_rpc, *, timeout=60):
     """{locked, screen_off, passcode_enabled} from device.snapshot. device.screen needs the
     oriented display geometry, which a locked Windows guest may not report."""
-    return guest_rpc("device.snapshot", timeout=60).get("lock") or {}
+    return guest_rpc("device.snapshot", timeout=timeout).get("lock") or {}
 
 
 def unlock_guest(guest_rpc, qmp=None, *, timeout=600, note=print, alive=lambda: None):
     """Get a passcode-free guest past its Lock Screen; returns the final lock state.
 
-    screen.unlock lights the screen and presses Home until SpringBoard reports it unlocked. On the
-    Windows TCG guest that takes longer than its 10 s default (20.6 s measured on final-1, run
-    normal-13, 3 min after boot), so it is given 60 s. When it still fails, the Lock Screen's
-    swipe-up is played: through QEMU's touchscreen when qmp (a callable returning a QMP
-    connection) is given, as the window's drag does, then as vphoned's bottom-edge touch (the
-    system swipe-up gesture), which unlike input.swipe needs no display geometry."""
-    deadline = time.monotonic() + timeout
+    Vphoned can start before SpringBoard. Wait briefly for the Lock Screen or SpringBoard's
+    startup notification, then try a bottom-edge swipe on a lit, passcode-free Lock Screen.
+    This system gesture needs no display geometry and works when repeated Home presses don't.
+    Keep screen.unlock for waking the screen, and QMP and guest swipes as fallbacks.
+    """
+    started = time.monotonic()
+    deadline = started + timeout
+    windows = sys.platform == "win32"
+    first_home_end = started + 60 if windows else deadline
     errors = []
 
     def attempt(label, action):
         try:
             action()
+            return True
         except (OSError, ValueError, RuntimeError) as exc:
             errors.append(f"{label}: {exc}")
 
     def settled(wait):
         end = min(time.monotonic() + wait, deadline)
         while True:
+            remaining = end - time.monotonic()
+            if windows:
+                if remaining <= 0:
+                    return None
+                alive()
             try:
-                state = lock_state(guest_rpc)
+                state = lock_state(guest_rpc, timeout=remaining if windows else 60)
                 if state.get("locked") is False and state.get("screen_off") is False:
                     return state
             except (OSError, ValueError) as exc:
                 errors.append(f"device.snapshot: {exc}")
-            if time.monotonic() >= end:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
                 return None
-            time.sleep(2)
+            time.sleep(min(0.5, remaining) if windows else 2)
 
     def swipe_qmp():
         with qmp() as connection:
             connection.touch(UNLOCK_SWIPE)
 
-    def swipe_vphoned():
+    def swipe_vphoned(*, timeout=30):
         def touch(phase, x, y):
-            guest_rpc("input.touch", timeout=30, phase=phase, x=x, y=y, edge=2)
+            guest_rpc("input.touch", timeout=timeout, phase=phase, x=x, y=y, edge=2)
 
         touch("down", *UNLOCK_SWIPE[0])
         try:
@@ -138,16 +147,56 @@ def unlock_guest(guest_rpc, qmp=None, *, timeout=600, note=print, alive=lambda: 
             guest_rpc("input.button", timeout=30, name="wake")
             time.sleep(2)
 
-    swipes = ([("QMP touchscreen swipe", swipe_qmp)] if qmp else []) + [("vphoned edge swipe", swipe_vphoned)]
-    while (remaining := deadline - time.monotonic()) > 0:
-        alive()
+    def home(wait, rpc_timeout):
         try:
-            result = guest_rpc("screen.unlock", timeout=min(90, remaining + 5),
-                               timeout_ms=int(max(1, min(60, remaining)) * 1000))
-            if result.get("locked") is False:
+            result = guest_rpc("screen.unlock", timeout=rpc_timeout, timeout_ms=int(max(1, wait) * 1000))
+            if result.get("locked") is False and (not windows or result.get("screen_off") is False):
                 return result
         except (OSError, ValueError) as exc:
             errors.append(f"screen.unlock: {exc}")
+        return None
+
+    def initial_lock(wait):
+        end = min(time.monotonic() + wait, deadline)
+        while (remaining := end - time.monotonic()) > 0:
+            alive()
+            try:
+                state = lock_state(guest_rpc, timeout=min(3, remaining))
+                if state.get("locked") is True or state.get("screen_off") is True:
+                    return state
+                startup = guest_rpc("notify.state", timeout=min(3, remaining),
+                                    name="com.apple.springboard.finishedstartup").get("state")
+                if startup != 0:
+                    return state
+            except (OSError, ValueError) as exc:
+                errors.append(f"checking the Lock Screen: {exc}")
+                break
+            if (remaining := end - time.monotonic()) > 0:
+                time.sleep(min(0.5, remaining))
+        return {}
+
+    if windows:
+        state = initial_lock(30)
+        if state.get("locked") is True and state.get("passcode_enabled") is False:
+            if state.get("screen_off") is True and (remaining := deadline - time.monotonic()) > 0:
+                # Give vphoned time to undim without waiting a minute for Home.
+                if result := home(min(3, remaining), min(8, remaining + 5)):
+                    return result
+                state = initial_lock(1)
+            if state.get("locked") is True and state.get("screen_off") is False:
+                note("trying a vphoned edge swipe on the Lock Screen")
+                if attempt("vphoned edge swipe", lambda: swipe_vphoned(timeout=3)) and (state := settled(3)):
+                    note("unlocked by a vphoned edge swipe")
+                    return state
+
+    swipes = ([("QMP touchscreen swipe", swipe_qmp)] if qmp else []) + [("vphoned edge swipe", swipe_vphoned)]
+    while (remaining := deadline - time.monotonic()) > 0:
+        alive()
+        # The early readiness probe counts against the first Home attempt's one-minute budget.
+        wait = min(60, remaining, max(10, first_home_end - time.monotonic()))
+        if result := home(wait, min(wait + 5 if windows else 90, remaining + 5)):
+            return result
+        first_home_end = deadline
         if state := settled(5):
             return state
         for label, swipe in swipes:
@@ -275,7 +324,7 @@ class VM:
             return
         self.wait_until(run, "vphoned health", timeout,
                         lambda remaining: request(self.cid, str(self.socket_for(run)), "GET", "/v1/health",
-                                                  timeout=min(10, remaining)).get("status") == "ok", 5)
+                                                  timeout=min(10, remaining)).get("status") == "ok", 1)
 
     def wait_until(self, run, label, timeout, ready, interval):
         self.commands.note(f"waiting for {label}; guest log: {run / 'qemu.log'}")
@@ -296,6 +345,7 @@ class VM:
 
     def unlock(self, run, timeout=600):
         if self.commands.dry_run:
+            self.commands.note("try the vphoned bottom-edge swipe first if the passcode-free Lock Screen is lit")
             self.rpc(run, "screen.unlock", timeout_ms=60000)
             self.commands.note("if still locked: swipe up through QMP input-send-event (usb-touchscreen), "
                                "then as vphoned bottom-edge input.touch")
@@ -308,6 +358,7 @@ class VM:
             qmp = (lambda: QMP(port, name)) if port else None
             unlock_guest(lambda method, timeout=120, **params: self.rpc(run, method, timeout=timeout, **params),
                          qmp, timeout=timeout, note=self.commands.note, alive=lambda: self.assert_running(run))
+            self.commands.note("screen is unlocked")
         except TimeoutError as exc:
             print(f"warning: iOS is up but {exc}; swipe up in the window", file=sys.stderr)
 

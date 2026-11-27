@@ -216,21 +216,16 @@ Text typed before a field has focus is lost: tap the field, wait for it, then `u
 
 ### Unlock on Windows boots
 
-`screen.unlock` lights the screen and presses Home until SpringBoard reports the Lock Screen
-gone. Its 10 s default is too short for the TCG guest: on run normal-13 (3 min after boot) the
-same call with `timeout_ms: 60000` unlocked in 20.6 s. `warwin.py` (and
-`warwin-sim.py unlock`) therefore give it 60 s and, if the guest is still locked, play the Lock
-Screen's swipe-up: first through QMP `input-send-event` on the usb-touchscreen (the path the
-window's own drag takes, without the host cursor), then as vphoned bottom-edge touches, which
-unlike `input.swipe` do not need the display geometry a locked guest may lack. Lock state comes
-from `device.snapshot`, because `device.screen` fails with "Active point geometry is
-unavailable" while the guest settles.
+Vphoned can answer before SpringBoard is ready. The Windows unlock helper briefly checks for
+the Lock Screen or SpringBoard's startup notification. On a confirmed passcode-free Lock
+Screen it gives a dark display a short chance to wake, then tries the guest's bottom-edge
+swipe. The swipe does not need the oriented display geometry that `device.screen` and
+`input.swipe` require. The helper checks that the screen is both lit and unlocked.
 
-Verified on normal-13: `ui button lock` then `unlock` returned unlocked in 13.1 s through
-`screen.unlock`. The swipe fallbacks are wired but not proven on a Lock Screen: both isolated
-attempts were covered by the Siri sheet the lock press had opened. A QMP touchscreen tap and a
-vphoned normalized tap each incremented the Tap Counter, so both input paths reach the guest.
-Evidence: `D:/warwin/dev/logs/sim/`.
+If that path does not work, `screen.unlock` still tries to wake the screen and press Home,
+followed by the QMP touchscreen and guest edge swipes. Normal runs 59 and 81 show why the edge
+gesture goes first when ready: Home timed out and the QMP swipe did not dismiss the Lock Screen,
+but the guest edge swipe did.
 
 ### Liquid Glass off
 
