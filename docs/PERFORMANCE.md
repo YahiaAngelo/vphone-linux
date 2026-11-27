@@ -408,9 +408,11 @@ time across the four sessions, so copying the much smaller AppOS in parallel wit
 does not remove a second large serialized transfer. The CFW client does not request SSH
 compression; the staged Dropbear binary contains `zlib@openssh.com`. A host-only zlib-1
 probe of the decompressed AppOS regular files reduced 12,175,619 bytes to 7,946,602 bytes
-(35%), but measures neither compression of SystemOS nor guest decode cost or SSH speed.
-There is no basis to change the transport defaults from this probe. Host probe logs:
-`dev/tmp/cfwfast-phones/_probe/{sealed-and-transfer,sparse-readback,compression}.log`.
+(35%). On SystemOS, eight evenly spaced 256 KiB windows in each of 74 numbered dyld
+chunks reduced 146,800,640 bytes to 66,110,550 bytes (55%). These byte ratios are not
+guest decode cost or SSH timings. Host probe logs: `dev/tmp/cfwfast-phones/_probe/`
+(`sealed-and-transfer.log`, `sparse-readback.log`, `compression.log`,
+`systemos-compression.log`).
 
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
