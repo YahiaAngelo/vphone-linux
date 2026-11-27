@@ -8,7 +8,7 @@
                               it loads, found by walking the PE import tables
       runtime\\python\\         the embedded Python from toolchain\\python-3.14.10, minus unused parts
       runtime\\warwin\\         setup\\warwin.py, setup\\create-phone.py and the setup\\lib and tools\\
-                              scripts they reach
+                              scripts they reach, plus the native Windows USB/IP exporter
       runtime\\create\\         what creating a phone runs (tools/warwin_paths.py names it):
         vphone-cli\\          vphone-cli.exe and the Swift runtime and codec DLLs it loads
         restore\\             idevicerestore.exe and its libimobiledevice and CLANG64 DLLs
@@ -42,6 +42,7 @@ CLANG64 = MSYS2 / "clang64/bin"
 PYTHON = TOOLCHAIN / "python-3.14.10"
 QEMU = WORKSPACE / "build/qemu-pvg/qemu-system-aarch64.exe"
 APP_BUILD = WORKSPACE / "build/app"
+VUSB = WORKSPACE / "build/vusb-usbip/release/vusb-usbip.exe"
 # Embedded-Python parts the scripts never load (debugger attach, sqlite, sounds, GUI interpreter).
 PYTHON_SKIP = {"python.cat", "pythonw.exe", "_remote_debugging.pyd", "_sqlite3.pyd", "sqlite3.dll", "winsound.pyd"}
 # What the runtime runs: the launcher's entry points and the scripts they start by name.
@@ -79,15 +80,10 @@ def build_windows():
     return module
 
 
-def build_app():
+def build_app(bw):
     """cargo build --release of app/ into build/app, with build-windows.py's clean environment."""
-    bw = build_windows()
-    rust = TOOLCHAIN / "rustup/toolchains" / bw.RUST_TOOLCHAIN / "bin"
-    env = bw.base_env()
-    env.update(RUSTUP_HOME=str(TOOLCHAIN / "rustup"), RUSTUP_TOOLCHAIN=bw.RUST_TOOLCHAIN,
-               CARGO_HOME=str(TOOLCHAIN / "cargo-home"), CARGO_TARGET_DIR=str(APP_BUILD))
-    env["PATH"] = os.pathsep.join((str(rust), str(CLANG64), env.get("PATH", "")))
-    bw.run([rust / "cargo.exe", "build", "--release", "-j", "4"], env=env, cwd=REPO / "app", priority="idle")
+    cargo, env = bw.rust_env(APP_BUILD)
+    bw.run([cargo, "build", "--release", "-j", "4"], env=env, cwd=REPO / "app", priority="idle")
     return APP_BUILD / "release/Warwin.exe"
 
 
@@ -234,6 +230,7 @@ def script_closure():
 def package_scripts(dest, placed):
     for src in script_closure():
         place(src, dest / src.relative_to(REPO), placed)
+    place(VUSB, dest / "tools/vusb-usbip.exe", placed)
     place(REPO / "LICENSE", dest / "LICENSE", placed)
     # run-warwin.py gives the phone window this icon (REIMS_VGPU_WINDOW_ICON).
     place(REPO / "app/assets/warwin.png", dest / "app/assets/warwin.png", placed)
@@ -250,7 +247,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", type=Path, default=WORKSPACE.parent / "Warwin", help="the user folder")
     parser.add_argument("--qemu", type=Path, default=Path(os.environ.get("WARWIN_QEMU") or QEMU))
-    parser.add_argument("--no-build", action="store_true", help="use build/app's Warwin.exe as it is")
+    parser.add_argument("--no-build", action="store_true", help="use the existing launcher and USB/IP exporter builds")
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Windows only")
@@ -258,7 +255,12 @@ def main():
     runtime = app / "runtime"
     if running := qemu_running_from(runtime):
         sys.exit(f"QEMU is running from {running[0]}; stop the phone first (Warwin [q], or setup/warwin.py --stop)")
-    launcher = APP_BUILD / "release/Warwin.exe" if options.no_build else build_app()
+    if options.no_build:
+        launcher = APP_BUILD / "release/Warwin.exe"
+    else:
+        bw = build_windows()
+        launcher = build_app(bw)
+        bw.vusb(WORKSPACE / "build", 4, "idle")
     print(f"packaging into {app}")
     placed = set()
     place(launcher, app / "Warwin.exe", placed)

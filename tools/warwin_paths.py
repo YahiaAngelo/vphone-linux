@@ -26,6 +26,7 @@ if PACKAGED:
     WORKSPACE = None
     QEMU_DIR = RUNTIME / "qemu"
     DLL_DIR = QEMU_DIR
+    VUSB_USBIP = TOOLS / "vusb-usbip.exe"
     CREATE = RUNTIME / "create"
     # Each executable has the DLLs it loads beside it.
     VPHONE_CLI = (CREATE / "vphone-cli/vphone-cli.exe",)
@@ -45,6 +46,7 @@ else:
     APP = WORKSPACE.parent / "Warwin"
     QEMU_DIR = WORKSPACE / "build/qemu-pvg"
     DLL_DIR = WORKSPACE / "toolchain/msys64/clang64/bin"
+    VUSB_USBIP = WORKSPACE / "build/vusb-usbip/release/vusb-usbip.exe"
     CREATE = None
     # run-swift.py puts the Swift runtime and codec DLLs on PATH.
     VPHONE_CLI = (WORKSPACE / "toolchain/run-swift.py",

@@ -20,7 +20,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 TOOLS = Path(__file__).resolve().parent
-from warwin_paths import DLL_DIR as CLANG64, INFERNO_MUX, QEMU
+from warwin_paths import DLL_DIR as CLANG64, INFERNO_MUX, QEMU, VUSB_USBIP
 
 # Restore and recovery serve usbmuxd through Inferno's mux (INFERNO_MUX).
 STAGES = {"dfu": {0x1227}, "recovery": {0x1281}, "restoreos": {0x12AB, 0x12A8, 0x12AC}}
@@ -50,6 +50,17 @@ def restore_tree(vm):
 
 def python_tool(name, *args):
     return [sys.executable, "-B", "-u", TOOLS / name, *map(str, args)]
+
+
+def usbip_tool(env, *args):
+    override = env.get("WARWIN_VUSB_USBIP")
+    # The existing Python reference exporter supplies the opt-in diagnostic traces.
+    if override == "python" or not override and (env.get("VPHONE_USB_TRACE") == "1" or env.get("VUSB_DEBUG")):
+        return python_tool("vusb-usbip.py", *args)
+    exe = Path(override).resolve() if override else VUSB_USBIP
+    if not exe.is_file():
+        raise FileNotFoundError(f"USB/IP exporter missing: {exe}; build with tools/build-windows.py vusb")
+    return [exe, *map(str, args)]
 
 
 def read_state(run):
@@ -208,6 +219,8 @@ def _start_worker(run):
                 env["PATH"] = os.pathsep.join((str(CLANG64), env.get("PATH", "")))
                 if env.get("VPHONE_USB_TRACE") == "1":
                     env.setdefault("VPHONE_USB_TRACE_FILE", str(run / "usb-trace.jsonl"))
+                usbip = (usbip_tool(env, f"tcp:{ports['vusb']}", "--port", ports["usbip"])
+                         if "usbip" in ports else None)
 
                 def spawn(key, argv, cwd, *release):
                     with (run / f"{key}.log").open("wb") as log:
@@ -232,9 +245,8 @@ def _start_worker(run):
                             raise TimeoutError("QMP did not become ready") from None
                         time.sleep(0.1)
                 device = None
-                if "usbip" in ports:
-                    spawn("usbip", python_tool("vusb-usbip.py", f"tcp:{ports['vusb']}", "--port", ports["usbip"]),
-                          run, "usbip")
+                if usbip is not None:
+                    spawn("usbip", usbip, run, "usbip")
                     _wait_listening(run, children, "usbip", b"USB/IP listening on ", deadline)
                     device = _wait_usb(ports["usbip"], mode, deadline, lambda: _check_workers(run, children))
                 if "mux" in ports:

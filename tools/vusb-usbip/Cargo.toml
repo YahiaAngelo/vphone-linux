@@ -1,0 +1,13 @@
+[package]
+name = "vusb-usbip"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""build-windows.py [rvg|qemu|all] [-j N] [--tree DIR] [--out DIR] [--pgo gen|use].
+"""build-windows.py [rvg|qemu|vusb|all] [-j N] [--tree DIR] [--out DIR] [--pgo gen|use].
 
 rvg   reims-vgpu-c (with metal2vulkan) in release, into OUT/reims-vgpu, and the pkg-config file
       QEMU's configure reads (OUT/pkgconfig).
 qemu  QEMU (vresearch101, apple-gfx on reims-vgpu) in OUT/qemu-pvg, configured on first use. A
       reims_vgpu.h change reconfigures it, as build.sh does on Linux.
-all   both, in that order (the default).
+vusb  Native USB/IP exporter for Windows restore and recovery, in OUT/vusb-usbip/release.
+all   All three targets (the default).
 
 --tree is the folder holding the qemu, reims-vgpu and metal2vulkan sources side by side (default:
 this checkout; a work tree with the same three folders builds an experiment without touching the
@@ -70,13 +71,26 @@ def header(tree):
     return tree / "reims-vgpu/crates/reims-vgpu-c/include/reims_vgpu.h"
 
 
-def rvg(tree, out, jobs, priority):
+def rust_env(target):
     rust = TOOLCHAIN / "rustup/toolchains" / RUST_TOOLCHAIN / "bin"
     env = base_env()
     env.update(RUSTUP_HOME=str(TOOLCHAIN / "rustup"), RUSTUP_TOOLCHAIN=RUST_TOOLCHAIN,
-               CARGO_HOME=str(TOOLCHAIN / "cargo-home"), CARGO_TARGET_DIR=str(out / "reims-vgpu"))
+               CARGO_HOME=str(TOOLCHAIN / "cargo-home"), CARGO_TARGET_DIR=str(target))
     env["PATH"] = os.pathsep.join((str(rust), str(CLANG64), env.get("PATH", "")))
-    run([rust / "cargo.exe", "build", "--profile", "release", "-p", "reims-vgpu-c", "--lib", "-j", str(jobs)],
+    return rust / "cargo.exe", env
+
+
+def vusb(out, jobs, priority):
+    target = out / "vusb-usbip"
+    cargo, env = rust_env(target)
+    run([cargo, "build", "--locked", "--release", "-j", str(jobs)],
+        env=env, cwd=REPO / "tools/vusb-usbip", priority=priority)
+    return target / "release/vusb-usbip.exe"
+
+
+def rvg(tree, out, jobs, priority):
+    cargo, env = rust_env(out / "reims-vgpu")
+    run([cargo, "build", "--profile", "release", "-p", "reims-vgpu-c", "--lib", "-j", str(jobs)],
         env=env, cwd=tree / "reims-vgpu", priority=priority)
     (out / "pkgconfig").mkdir(parents=True, exist_ok=True)
     (out / "pkgconfig/reims-vgpu.pc").write_text(
@@ -131,7 +145,7 @@ def qemu(tree, out, jobs, priority, pgo):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("what", nargs="?", default="all", choices=("rvg", "qemu", "all"))
+    parser.add_argument("what", nargs="?", default="all", choices=("rvg", "qemu", "vusb", "all"))
     parser.add_argument("-j", "--jobs", type=int, default=4)
     parser.add_argument("--priority", choices=PRIORITY, default="idle")
     parser.add_argument("--tree", type=Path, default=REPO, help="folder with qemu/, reims-vgpu/, metal2vulkan/")
@@ -142,7 +156,7 @@ def main():
     if sys.platform != "win32":
         parser.error("Windows only; on Linux use build.sh")
     tree, out = options.tree.resolve(), options.out.resolve()
-    if options.pgo and options.what == "rvg":
+    if options.pgo and options.what not in ("qemu", "all"):
         parser.error("--pgo requires qemu or all")
     if options.pgo == "use" and not (out / "qemu.profdata").is_file():
         parser.error(f"--pgo use requires {out / 'qemu.profdata'} (merge with llvm-profdata)")
@@ -151,6 +165,8 @@ def main():
             rvg(tree, out, options.jobs, options.priority)
         if options.what in ("qemu", "all"):
             print(f"done: {qemu(tree, out, options.jobs, options.priority, options.pgo)}")
+        if options.what in ("vusb", "all"):
+            print(f"done: {vusb(out, options.jobs, options.priority)}")
     except subprocess.CalledProcessError as error:
         sys.exit(f"build failed: {error}")
 
