@@ -6,19 +6,23 @@ Warwin runs the real iPhone operating system (iOS) in a window on your PC.
 STARTING
   Double-click Warwin.exe.
 
-  The first time, Warwin sets everything up for you and shows each step: it checks your graphics
-  card and disk space, downloads iOS from Apple (about 12 GB), builds your virtual iPhone and
-  starts it. This takes a while. If it gets interrupted, just open Warwin.exe again; it continues
-  where it stopped.
-
-  Warwin runs in the Rio terminal. If you don't have it, the first start installs it for you (for
-  your user only, no admin rights); if that isn't possible, it uses the normal Windows terminal.
+  The first time, Warwin sets everything up for you and shows each step:
+   - If you don't have the Rio terminal, it downloads Rio's official portable version into
+     runtime\rio (for your user only, no admin rights). If that fails, it uses the normal
+     Windows terminal.
+   - It checks your graphics card, free disk space (about 60 GB) and internet connection.
+   - With no iPhone yet, it offers to make one (and starts by itself after 15 seconds): it
+     downloads iOS from Apple (about 12 GB), installs it and starts your iPhone. This takes
+     about 3 hours. You can press q or close the window at any time; the next start continues
+     where it stopped.
+  Tip: if you already have Apple's two .ipsw files, put them in the downloads folder first.
 
   After that, your iPhone starts in about two minutes, unlocked on the Home Screen.
 
 IN THE WARWIN WINDOW
   s  save a screenshot (into the screenshots folder)
   i  install apps: pick .ipa files and they're installed on the iPhone
+  g  turn iOS's Liquid Glass effects off or on again
   r  restart the iPhone
   d  close this window but keep the iPhone running (open Warwin.exe again to come back)
   q  shut the iPhone down
@@ -34,7 +38,8 @@ FOLDERS
   phones\       your virtual iPhones
   screenshots\  screenshots you take
   logs\         a log of each session (useful if something goes wrong)
-  cache\        downloads and the graphics cache (safe to delete; refilled when needed)
+  downloads\    Apple's iOS files (can be deleted once your iPhone is made)
+  cache\        the graphics cache and setup work files (safe to delete)
   runtime\      the emulator and its helpers (don't change)
 
 YOU NEED
