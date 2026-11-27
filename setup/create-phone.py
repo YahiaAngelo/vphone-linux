@@ -753,14 +753,86 @@ class Creator:
                 marker.touch()
         run = self.vm.next_run("dfu")
         self.vm.start(run, "dfu", "--no-gfx")
+        cryptex = None
         try:
+            cryptex = self.start_cryptex_decrypt()
             self.cmd.tool("windows_vm.py", "wait", run, "dfu")
             self.cmd.tool("restore-windows.py", run, "--debug", "--timeout", str(self.options.restore_timeout),
                           "--idevicerestore", self.options.restore_exe)
             if not self.dry:
                 finished.touch()
         finally:
-            self.vm.stop(run)
+            try:
+                self.vm.stop(run)
+            finally:
+                self.finish_cryptex_decrypt(cryptex)
+
+    def cryptex_image(self):
+        """The restore tree's SystemOS cryptex (iPhone-BuildManifest's Cryptex1,SystemOS), which only
+        `cfw install` reads: the restore's own identity installs no cryptex."""
+        tree = restore_tree(self.path)
+        manifest = plistlib.loads((tree / "iPhone-BuildManifest.plist").read_bytes())
+        paths = {i["Manifest"]["Cryptex1,SystemOS"]["Info"]["Path"] for i in manifest["BuildIdentities"]
+                 if "Cryptex1,SystemOS" in i["Manifest"]}
+        restored = plistlib.loads((tree / "BuildManifest.plist").read_bytes())
+        if len(paths) != 1 or any("Cryptex1,SystemOS" in i["Manifest"] for i in restored["BuildIdentities"]):
+            return None
+        return tree / paths.pop()
+
+    def start_cryptex_decrypt(self):
+        """Decrypts the SystemOS cryptex beside the restore tree while the VM restores, so `cfw
+        install` finds it already plain (as after `restore --offline`) instead of decrypting it
+        itself; vphone-cli fetches its key from Apple's key service as cfw install would. Returns
+        (process, output, image, log) or None; a failure leaves the decryption to cfw install."""
+        if self.dry:
+            self.cmd.note("while the VM restores: vphone-cli fw aea-decrypt the SystemOS cryptex, then replace "
+                          "the encrypted image in the restore tree (cfw install reads a plain one as is)")
+            return None
+        try:
+            image = self.cryptex_image()
+            if not image or image.suffix != ".aea" or not image.is_file():
+                return None
+            with image.open("rb") as f:
+                if f.read(4) != b"AEA1":
+                    return None
+        except (OSError, KeyError, ValueError, plistlib.InvalidFileException) as exc:
+            self.cmd.note(f"not decrypting the SystemOS cryptex early: {exc}")
+            return None
+        output = image.with_name(f".{image.name}.plain")
+        log = self.path / ".cryptex-decrypt.log"
+        argv = (*self.cli, "fw", "aea-decrypt", "-i", image, "-o", output)
+        self.cmd.note(f"{command_text(argv)} (background, during the restore; log {log})")
+        with log.open("wb") as out:
+            process = subprocess.Popen(argv, cwd=REPO, env=self.env, stdin=subprocess.DEVNULL, stdout=out,
+                                       stderr=subprocess.STDOUT, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        return process, output, image, log
+
+    def finish_cryptex_decrypt(self, cryptex):
+        if not cryptex:
+            return
+        process, output, image, log = cryptex
+        try:
+            if process.poll() is None and (self.path / ".restore-finished").is_file():
+                self.cmd.note("waiting for the SystemOS cryptex decryption to finish")
+                process.wait()
+            if process.poll() == 0 and output.is_file():
+                # The plain image keeps the encrypted image's name, as `restore --offline` leaves
+                # it; cfw install tells the two apart by the AEA1 magic.
+                output.replace(image)
+                self.cmd.note(f"SystemOS cryptex decrypted in place: {image}")
+                return
+            self.cmd.note(f"SystemOS cryptex not decrypted early (see {log}); cfw install decrypts it")
+        finally:
+            if process.poll() is None:
+                # The restore failed or was interrupted. In a checkout vphone-cli runs under
+                # run-swift.py, so end the whole process tree.
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+                process.wait()
+            try:
+                output.unlink(missing_ok=True)
+            except OSError as exc:
+                self.cmd.note(f"could not remove {output}: {exc}")
 
     def tree_mode(self, mode, staging):
         self.cmd.tool("restore-tree-mode.py", self.path.parent, self.path.name, mode,

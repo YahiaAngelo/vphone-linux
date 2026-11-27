@@ -337,6 +337,30 @@ without serialization and avoids a cold boot when reopening Warwin. A background
 login would move the boot off the interactive path, not make it faster. Either approach retains
 host memory and GPU resources, and neither survives process exit or a host reboot.
 
+#### Phone creation time (2026-11-27)
+
+`setup/create-phone.py` now prints each step's wall time and appends it to `VM/.create-times`.
+Scratch phone `fs1` on this host (logs `dev/tmp/fastsetup-logs/`), Python USB/IP exporter:
+
+| Step | Before | After | What changed |
+|---|---|---|---|
+| firmware + gpu-driver | IPSW verify ~30 s + stock cloudOS restore in a VM ~6 min | 3 min 22 s with both IPSWs present; hidden behind the 11 GB iOS download on a fresh install | GPU driver read from the cloudOS System image (AEA with an embedded key) on the host, while the iOS IPSW downloads/verifies on a thread; downloads hash as they arrive |
+| prepare / patch | | 32 s / 1 min 54 s | |
+| restore | 34.5 min (final-1 dfu-3) | 30 min 40 s (fs1 dfu-4), same path; the difference is the RestoreRamDisk send (185 s vs 305 s, host load) | Also decrypts the SystemOS cryptex in the background (~7-10 min of Debug vphone-cli) so that `cfw install` skips it: a `cfw` saving, at no restore cost |
+
+Where the restore goes (fs1 dfu-4): RestoreRamDisk 232 MB over recovery-mode USB 185 s (0.76 MB/s
+with Python in final-1's 305 s run), kernel + restored start ~2 min, ASR 8.19 GB image 11 min
+(12.5 MB/s), then guest-side work: `seal_system_volume` (canonical metadata ~9 min + sealing ~4
+min) and the system key bag (~1.5 min) are guest CPU under TCG and cannot be skipped without
+changing what restored installs.
+
+In `cfw`, copying the cryptex trees into the guest over SFTP (dropbear in the SSH ramdisk offers
+only aes128/256-ctr with hmac-sha2, done in software in the guest under TCG) is the largest part:
+~35 min at ~2.6 MB/s with QEMU at ~230% CPU and the USB/IP exporter at 25-40%, so it is bound by
+the guest, not the host relay. Cipher choice cannot help (no cheaper cipher on the guest side);
+writing the cryptex trees into `Disk.img` offline is the remaining big lever. Not worth moving:
+the SSH ramdisk stage + build take 6 s in total.
+
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
 The release's GPU stack (reims-vgpu `310da07`, metal2vulkan `8279756`) against v0.4's (reims-vgpu
