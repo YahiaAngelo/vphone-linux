@@ -120,7 +120,7 @@ def qemu_command(options):
 def qemu_env(options, base):
     """QEMU's environment: `base` plus the launcher defaults (an existing value wins)."""
     env = dict(base, REIMS_VGPU_WINDOW="0" if options.headless or options.no_gfx else "1")
-    env.setdefault("REIMS_VGPU_WINDOW_TITLE", f"vphone – {options.vm.name}")
+    env.setdefault("REIMS_VGPU_WINDOW_TITLE", f"Warwin – {options.vm.name}")
     # Match vresearch101's builtin input topology without enabling the other
     # QEMU defaults. The guest sees port 2 as the internal touchscreen hub.
     env.setdefault("VPHONE_XHCI_NONREMOVABLE", "0x1fe")

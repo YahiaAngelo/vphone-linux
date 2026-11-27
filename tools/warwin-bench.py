@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""vphone-bench.py [--vm NAME] [--out FILE]: measure a running Windows VM's UI smoothness, hands off.
+"""warwin-bench.py [--vm NAME] [--out FILE]: measure a running Windows VM's UI smoothness, hands off.
 
-    python -B tools/vphone-bench.py [--vm final-1] [--input auto|swipe|touch|qmp] [--scrolls 4] [--pages 3]
+    python -B tools/warwin-bench.py [--vm final-1] [--input auto|swipe|touch|qmp] [--scrolls 4] [--pages 3]
 
 Drives the guest only through vphoned RPCs or QMP (never the host mouse or keyboard): wakes and
 unlocks it when it can, measures an idle window on the Home Screen, brings Settings to the front and
@@ -13,7 +13,7 @@ max frame gap (p95, max), window frames/s and window GPU ms. It also reports QEM
 (GetProcessTimes, and GetThreadTimes per thread) and the HMP 'info jit' counters' change (TB
 flushes). The TCG vCPU threads are those named 'CPU n/TCG' when QEMU names threads, else the
 cpuCount + 1 threads (the APs and the SEP core: -smp N,maxcpus=N+1) with the most CPU time since
-QEMU started. Writes a JSON file (default: the run directory's vphone-bench-<time>.json) and
+QEMU started. Writes a JSON file (default: the run directory's warwin-bench-<time>.json) and
 prints a table; minutes since boot are QEMU's process age.
 
 Input: --input auto tries vphoned's input.swipe (screen points), then input.touch_sequence with
@@ -431,7 +431,7 @@ class Bench:
     def run(self):
         a = self.a
         self.windows, self.notes = {}, []
-        out = {"tool": "vphone-bench", "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        out = {"tool": "warwin-bench", "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                "vm": str(self.t.vm), "run": self.t.run.name, "qemu_pid": self.pid,
                "minutes_since_boot": round(minutes_since_start(self.pid), 1),
                "vphoned_up_s": round(vphoned_uptime(self.t))}
@@ -561,7 +561,7 @@ def guestbench(t, runs):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--vm", help="VM name, bundle or run directory (default: the running one)")
-    ap.add_argument("--out", type=Path, help="JSON file (default: <run>/vphone-bench-<time>.json)")
+    ap.add_argument("--out", type=Path, help="JSON file (default: <run>/warwin-bench-<time>.json)")
     ap.add_argument("--runs", type=int, default=3, help="benchmark runs, one after another")
     ap.add_argument("--ready-after", type=float, default=720, metavar="T",
                     help="start once the guest's vphoned has been up T seconds (default 720: the first "
@@ -581,8 +581,8 @@ def main():
     ap.add_argument("--wait", type=float, default=600, help="seconds to wait for vphoned to answer")
     a = ap.parse_args()
     if sys.platform != "win32":
-        sys.exit("vphone-bench.py measures a Windows supervisor run (qemu.log, QMP, Win32 thread times)")
-    sim = importlib.import_module("vphone-sim")
+        sys.exit("warwin-bench.py measures a Windows supervisor run (qemu.log, QMP, Win32 thread times)")
+    sim = importlib.import_module("warwin-sim")
     t = sim.resolve(argparse.Namespace(vm=a.vm, vsock=None, cid=None))
     deadline = time.monotonic() + a.wait
     while True:
@@ -598,8 +598,8 @@ def main():
         print(f"vphoned up {up:.0f} s; waiting {a.ready_after - up:.0f} s more (--ready-after)", flush=True)
         time.sleep(a.ready_after - up)
         up = vphoned_uptime(t)
-    path = a.out or t.run / f"vphone-bench-{time.strftime('%Y%m%d-%H%M%S')}.json"
-    out = {"tool": "vphone-bench", "args": {k: str(v) for k, v in vars(a).items()},
+    path = a.out or t.run / f"warwin-bench-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    out = {"tool": "warwin-bench", "args": {k: str(v) for k, v in vars(a).items()},
            "vphoned_up_s_at_start": round(up), "runs": []}
     bench = Bench(a, t)
     try:

@@ -182,7 +182,7 @@ def main():
         ipa = package_app(output, bin_dir, args.signer, info)
         print(f"Signed and packaged: {time.perf_counter() - start:.2f} s\n{ipa}", flush=True)
         if args.run:
-            sim = [*python, TOOLS / "vphone-sim.py"]
+            sim = [*python, TOOLS / "warwin-sim.py"]
             for option in ("vm", "vsock", "cid"):
                 if (value := getattr(args, option)) is not None:
                     sim.extend((f"--{option}", value))

@@ -8,7 +8,7 @@ The archive is uploaded with `PUT /v1/files/content` to the guest's cache direct
 No Apple ID or host-side signing is needed, so an unsigned `xtool dev build --ipa` works.
 CID defaults to $CID or 3 (run-vphone.sh's default). The guest is reached over AF_VSOCK, or
 through QEMU's virtio-vsock-uds-pci when --vsock (default $VSOCK_UDS) names its host side, a
-Unix socket or tcp:HOST:PORT; that is the only way on Windows (run-vphone-windows.py
+Unix socket or tcp:HOST:PORT; that is the only way on Windows (run-warwin.py
 --vsock-uds / --vsock-tcp-port). On Linux, $VSOCK_DIR/$CID.sock is used when it exists.
 """
 import argparse

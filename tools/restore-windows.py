@@ -13,7 +13,8 @@ import time
 
 # The embedded Windows Python ignores the script directory on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windows_vm import (CLANG64, WORKSPACE, positive_seconds, read_state, restore_tree,
+from warwin_paths import WORKSPACE
+from windows_vm import (CLANG64, positive_seconds, read_state, restore_tree,
                         stage_matches, terminate, usb_device, usb_label)
 
 MUX = import_module("usbmux-connect")

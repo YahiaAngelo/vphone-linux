@@ -8,7 +8,7 @@ busy=, the guest CPUs the other processes used meanwhile: a run beside a busy pr
 (broadcast TLB flushes stop every vCPU). Build guestbench with build.sh first.
 
 On Windows (build it with build.py) the guest is reached through the running VM's vsock UDS
-(the run's v.sock, found as tools/vphone-sim.py finds it; --vm or --vsock choose), not
+(the run's v.sock, found as tools/warwin-sim.py finds it; --vm or --vsock choose), not
 AF_VSOCK, and a first line names the run, QEMU's PID and the minutes since QEMU started.
 """
 import argparse
@@ -95,11 +95,11 @@ if sys.platform == "win32":
     sys.path.insert(0, os.path.dirname(HERE))  # the embedded Python leaves tools/ off sys.path
     import importlib
     import vphoned_client
-    sim = importlib.import_module("vphone-sim")
+    sim = importlib.import_module("warwin-sim")
     TARGET = sim.resolve(argparse.Namespace(vm=a.vm, vsock=a.vsock, cid=None))
     rpc = uds_rpc
     if TARGET.state:
-        bench = importlib.import_module("vphone-bench")
+        bench = importlib.import_module("warwin-bench")
         pid = TARGET.state["pids"]["qemu"]
         print(f"# run={TARGET.run.name} qemu_pid={pid} "
               f"minutes_since_boot={bench.minutes_since_start(pid):.1f}", flush=True)

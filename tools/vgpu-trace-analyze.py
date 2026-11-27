@@ -31,7 +31,7 @@ emitting sites:
   wc <16 counters>            metal2vulkan work counts (at most every 100 ms)
   evset/evsig/evsched/evwait, tbuf, tobj, imp, impfree, deg: counted only
 
-Reports, for the whole range or each vphone-bench window (--bench, aligned by wall clock):
+Reports, for the whole range or each warwin-bench window (--bench, aligned by wall clock):
 frame cadence in 60 Hz vsync units; latency distributions along the chain (doorbell -> FIFO
 pickup -> handler -> commit -> submit -> completion seen -> handler -> stamp -> irq -> next guest
 doorbell); host-busy vs host-idle time per second and per frame (host-busy = some FIFO command,
@@ -581,7 +581,7 @@ def time_by_kind(model, a, b, guest_waits):
 # ------------------------------------------------------------------------------------- bench
 
 def bench_windows(path, tr, trace_path):
-    """[(name, a_ns, b_ns, stats_lines)] from a vphone-bench JSON, on the trace clock."""
+    """[(name, a_ns, b_ns, stats_lines)] from a warwin-bench JSON, on the trace clock."""
     j = json.loads(Path(path).read_text())
     st = os.stat(trace_path)
     birth = getattr(st, "st_birthtime", None) or st.st_ctime
@@ -591,7 +591,7 @@ def bench_windows(path, tr, trace_path):
             if "start_unix" in w:
                 wins.append((f"run{r_i + 1}.{name}", w["start_unix"], w["end_unix"], w.get("stats_lines", [])))
     if not wins:
-        sys.exit(f"{path}: no window has start_unix/end_unix (vphone-bench before 2026-11-26)")
+        sys.exit(f"{path}: no window has start_unix/end_unix (warwin-bench before 2026-11-26)")
     # first-event anchor: the file is created at the first event
     anchor = birth
 
@@ -727,7 +727,7 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("trace", nargs="?", type=Path)
-    ap.add_argument("--bench", type=Path, help="vphone-bench JSON: analyze each window it measured")
+    ap.add_argument("--bench", type=Path, help="warwin-bench JSON: analyze each window it measured")
     ap.add_argument("--from", dest="lo", type=float, help="seconds after the trace's first event")
     ap.add_argument("--to", dest="hi", type=float)
     ap.add_argument("--gap-ms", type=float, default=100, help="present gaps to detail (default 100)")

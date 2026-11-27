@@ -12,7 +12,7 @@ TOOLS = Path(__file__).resolve().parent
 WORKSPACE = TOOLS.parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(TOOLS))
-sim = import_module("vphone-sim")
+sim = import_module("warwin-sim")
 
 
 def run(script, *args):
@@ -57,7 +57,7 @@ def main():
                                   contains=args.log_contains, follow=args.log_seconds is None,
                                   seconds=args.log_seconds or 2, json=False)
         # Reuse the verified endpoint while the independent log captures run. Launch comes first so
-        # collection can start immediately; wait/inspect foreground separately with vphone-sim.
+        # collection can start immediately; wait/inspect foreground separately with warwin-sim.
         logs.vm, logs.vsock, logs.cid = target.vm, target.vsock, target.cid
         sim.cmd_logs(logs)
     except KeyboardInterrupt:

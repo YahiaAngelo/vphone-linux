@@ -31,7 +31,7 @@ def select_vm(name, library, disks):
             raise ValueError(f"no VM at {path}; use --list")
         return path.resolve()
     if not disks:
-        raise ValueError(f"no completed VMs in {library}; run create-vm-windows.py first")
+        raise ValueError(f"no completed phones in {library}; create one with setup/create-phone.py first")
     if len(disks) == 1:
         return disks[0].parent
     for i, disk in enumerate(disks, 1):

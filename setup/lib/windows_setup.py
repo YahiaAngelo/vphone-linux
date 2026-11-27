@@ -10,15 +10,16 @@ import time
 
 SETUP = Path(__file__).resolve().parents[1]
 REPO = SETUP.parent
-WORKSPACE = REPO.parent
 TOOLS = REPO / "tools"
-DEVICES = WORKSPACE / "vms"
 PYTHON = (sys.executable, "-B", "-u")
 # iOS's cached screen scale (ArtworkDeviceScaleFactor), removed when the scale changes.
 MOBILEGESTALT_CACHE = ("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache"
                        "/Library/Caches/com.apple.MobileGestalt.plist")
 sys.path.insert(0, str(TOOLS))
 from vphoned_client import request, rpc
+from warwin_paths import phones
+
+DEVICES = phones()
 
 # The Lock Screen's own gesture, as 0..1 fractions of the screen: a finger from near the bottom
 # edge to above the middle (the drag that unlocks from the QEMU window). It starts above the

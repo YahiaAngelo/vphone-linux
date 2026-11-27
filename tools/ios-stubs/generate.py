@@ -22,7 +22,7 @@ TOOLS = Path(__file__).resolve().parents[1]
 WORKSPACE = TOOLS.parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(TOOLS))
-sim = import_module("vphone-sim")
+sim = import_module("warwin-sim")
 
 CACHE = "/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e"
 FRAMEWORKS = "/System/Library/Frameworks/"

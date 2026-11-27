@@ -3,9 +3,9 @@
 vphone guest like an iOS Simulator: screenshots, the accessibility tree, touches, typing, buttons,
 apps, URLs, logs, files, status, boot and shutdown. No third-party modules.
 
-    python -B tools/vphone-mcp.py [--vm NAME|PATH] [--vsock TARGET] [--cid CID]
+    python -B tools/warwin-mcp.py [--vm NAME|PATH] [--vsock TARGET] [--cid CID]
 
-The guest is found as tools/vphone-sim.py finds it (--vm, $VPHONE_VM, or the only running VM in
+The guest is found as tools/warwin-sim.py finds it (--vm, $WARWIN_VM, or the only running VM in
 the library); it is looked up again on every call, so the server can start before the VM.
 Registration for Claude Code and Codex: docs/MCP.md.
 """
@@ -22,7 +22,7 @@ import traceback
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sim = importlib.import_module("vphone-sim")
+sim = importlib.import_module("warwin-sim")
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 SERVER = {"name": "vphone", "title": "vphone iOS VM", "version": "1.0.0"}
@@ -348,7 +348,7 @@ def handle(server, message):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--vm", help="VM name in the library, bundle path or run directory (default $VPHONE_VM)")
+    parser.add_argument("--vm", help="VM name in the library, bundle path or run directory (default $WARWIN_VM)")
     parser.add_argument("--vsock", help="vphoned's vsock socket (RUN/v.sock) or tcp:HOST:PORT")
     parser.add_argument("--cid", type=int)
     server = Server(parser.parse_args())

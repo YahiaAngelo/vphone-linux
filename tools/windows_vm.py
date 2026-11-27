@@ -20,13 +20,10 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 TOOLS = Path(__file__).resolve().parent
-REPO = TOOLS.parent
-WORKSPACE = REPO.parent
-CLANG64 = WORKSPACE / "toolchain/msys64/clang64/bin"
-# VPHONE_QEMU selects another build (e.g. a variant under build/variants) for every boot,
-# including the ones setup/start-vm-windows.py makes.
-QEMU = Path(os.environ.get("VPHONE_QEMU") or WORKSPACE / "build/qemu-pvg/qemu-system-aarch64.exe")
-INFERNO_MUX = WORKSPACE / "vendor/inferno-muxd"
+from warwin_paths import DLL_DIR as CLANG64, QEMU, workspace_path
+
+# Restore and recovery (developer workspace only) serve usbmuxd through Inferno's mux.
+INFERNO_MUX = workspace_path("vendor/inferno-muxd")
 STAGES = {"dfu": {0x1227}, "recovery": {0x1281}, "restoreos": {0x12AB, 0x12A8, 0x12AC}}
 DEVICE_RECORD = struct.Struct("!256s32sIIIHHHBBBBBB")
 
@@ -194,7 +191,7 @@ def _start_worker(run):
             try:
                 reservations = _reserve_ports(launch["ports"], resources)
                 ports = {key: sock.getsockname()[1] for key, sock in reservations.items()}
-                launcher = import_module("run-vphone-windows")
+                launcher = import_module("run-warwin")
                 opts = argparse.Namespace(vm=vm, qemu=Path(launch["qemu"]), qmp_port=ports["qmp"],
                                           vusb_port=ports.get("vusb"), no_gfx=launch["no_gfx"],
                                           headless=launch["headless"], cid=launch.get("cid", 3), vsock_tcp_port=None,
@@ -284,9 +281,9 @@ def start(options):
     if options.no_mux and options.mux_port:
         raise ValueError("--no-mux cannot be used with --mux-port")
     if options.vsock_uds:
-        help_text = subprocess.check_output(python_tool("run-vphone-windows.py", "--help"), text=True)
+        help_text = subprocess.check_output(python_tool("run-warwin.py", "--help"), text=True)
         if "--vsock-uds" not in help_text:
-            raise ValueError("run-vphone-windows.py does not support --vsock-uds")
+            raise ValueError("run-warwin.py does not support --vsock-uds")
     ports = {"qmp": options.qmp_port}
     if mode != "normal":
         ports.update(vusb=options.vusb_port, usbip=options.usbip_port)
@@ -296,11 +293,11 @@ def start(options):
     if len(explicit) != len(set(explicit)):
         raise ValueError("QMP, VUSB, USB/IP and mux must use distinct ports")
     launch = {
-        "vm": str(vm), "qemu": str(qemu), "name": "vphone-" + uuid.uuid4().hex,
+        "vm": str(vm), "qemu": str(qemu), "name": "warwin-" + uuid.uuid4().hex,
         "ports": ports, "mode": mode, "timeout": options.timeout,
         "no_gfx": options.no_gfx or not (options.gfx or options.headless or mode == "normal"),
         "headless": options.headless,
-        "inferno_mux": str(options.inferno_mux.resolve()),
+        "inferno_mux": str(options.inferno_mux.resolve()) if options.inferno_mux else None,
         "cid": getattr(options, "cid", 3),
         "vsock_uds": str(options.vsock_uds.resolve()) if options.vsock_uds else None,
     }

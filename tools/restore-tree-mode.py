@@ -14,7 +14,8 @@ import sys
 
 # The embedded Windows Python ignores the script directory on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from windows_vm import REPO, WORKSPACE, python_tool, restore_tree
+from windows_vm import python_tool, restore_tree
+from warwin_paths import SCRIPTS as REPO, WORKSPACE
 
 RAMDISK = REPO / "runs/sshramdisk"
 DEFAULT_VC = [sys.executable, "-B", WORKSPACE / "toolchain/run-swift.py",

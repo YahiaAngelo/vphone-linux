@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Talk to tools/vphone-mcp.py as an MCP client does and keep what it answers.
+"""Talk to tools/warwin-mcp.py as an MCP client does and keep what it answers.
 
-    python -B tools/test-vphone-mcp.py OUTDIR [--vm NAME] [--call TOOL JSON]...
+    python -B tools/test-warwin-mcp.py OUTDIR [--vm NAME] [--call TOOL JSON]...
 
 Runs initialize, notifications/initialized, tools/list, then tools/call screenshot and describe_ui
 (and every --call) against the running VM. Writes OUTDIR/transcript.jsonl (each request and reply,
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-SERVER = Path(__file__).resolve().parent / "vphone-mcp.py"
+SERVER = Path(__file__).resolve().parent / "warwin-mcp.py"
 
 
 def main():
@@ -54,7 +54,7 @@ def main():
 
     try:
         init = send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                   "clientInfo": {"name": "test-vphone-mcp", "version": "1"}})
+                                   "clientInfo": {"name": "test-warwin-mcp", "version": "1"}})
         print(f"initialize: {init['result']['serverInfo']} protocol {init['result']['protocolVersion']}")
         send("notifications/initialized", notify=True)
         tools = send("tools/list")["result"]["tools"]

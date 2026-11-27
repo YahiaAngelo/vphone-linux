@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Drive a running vphone guest like `xcrun simctl` (and idb) drive a Simulator, through vphoned.
 
-    python tools/vphone-sim.py [--vm NAME|PATH] [--vsock TARGET] [--cid CID] [--json] COMMAND ...
+    python tools/warwin-sim.py [--vm NAME|PATH] [--vsock TARGET] [--cid CID] [--json] COMMAND ...
 
 On Windows the running VM is found under the VM library (default D:/vphone-windows/vms, or
-$VSETUP_DEVICES): the only one with an active run, or the one --vm (or $VPHONE_VM) names, as
+$WARWIN_PHONES): the only one with an active run, or the one --vm (or $WARWIN_VM) names, as
 a name, a bundle path or a run directory. Its vphoned socket is the run's v.sock. --vsock (default
 $VSOCK_UDS) names a socket directly. On Linux, the guest is reached by CID (default $CID or 3)
 over AF_VSOCK or $VSOCK_DIR/CID.sock, as tools/vphoned_client.py does.
@@ -14,7 +14,7 @@ Coordinates are screen points (430x932 on the 3x iPhone17,3 guest), as in UIKit.
 Not offered, because neither vphoned nor QEMU can do them: `push` (no APNs/remote-notification
 simulation; `notify.post` posts a Darwin notification, which an app's push handlers never see),
 `privacy` grants (no TCC method), `ui appearance` (no method). `forward` needs the Windows run's QMP
-and a QEMU user-mode (slirp) netdev; it changes nothing in the guest. tools/vphone-mcp.py serves
+and a QEMU user-mode (slirp) netdev; it changes nothing in the guest. tools/warwin-mcp.py serves
 the same operations to coding agents over MCP.
 """
 import argparse
@@ -39,7 +39,7 @@ sys.path.insert(0, str(TOOLS.parent / "setup" / "lib"))
 from vphoned_client import connect, request, rpc
 from windows_setup import DEVICES, QMP, VM, Commands, lock_state, read_steps, unlock_guest
 
-START_VM = TOOLS.parent / "setup" / "start-vm-windows.py"
+START_VM = TOOLS.parent / "setup" / "warwin.py"
 SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist"
 # input.button names; "lock" is the side button, checked to have locked.
 BUTTONS = {"home": "home", "lock": "power", "power": "power", "volume-up": "volume-up",
@@ -159,14 +159,14 @@ def vm_path(name):
 def resolve(args):
     vsock = args.vsock or os.environ.get("VSOCK_UDS")
     cid = args.cid if args.cid is not None else int(os.environ.get("CID", "3"))
-    name = args.vm or os.environ.get("VPHONE_VM")
+    name = args.vm or os.environ.get("WARWIN_VM")
     if not name and (vsock or sys.platform != "win32"):
         return Target(cid, vsock)
     if name:
         path = vm_path(name)
         found = running(path)
         if not found:
-            raise RuntimeError(f"{path.name} is not running; start it with `boot` (setup/start-vm-windows.py)")
+            raise RuntimeError(f"{path.name} is not running; start it with `boot` (setup/warwin.py)")
     else:
         active = [(p, found) for p in sorted(library().glob("*/config.plist"))
                   if (found := running(p.parent))]
@@ -184,7 +184,7 @@ def emit(args, result, text):
     print(json.dumps(result, indent=2) if args.json else text)
 
 
-# Operations shared with tools/vphone-mcp.py: each returns data and prints nothing.
+# Operations shared with tools/warwin-mcp.py: each returns data and prints nothing.
 
 def status(t):
     health = t.health(30)
@@ -472,24 +472,24 @@ def list_files(t, path, bundle_id=None):
 
 
 def start_vm(name=None, unlock=True, window=True):
-    """setup/start-vm-windows.py: boot (or find the running) VM, then unlock it. Returns its output."""
-    argv = [sys.executable, "-B", "-u", START_VM, str(vm_path(name or os.environ.get("VPHONE_VM")))]
+    """setup/warwin.py: boot (or find the running) VM, then unlock it. Returns its output."""
+    argv = [sys.executable, "-B", "-u", START_VM, str(vm_path(name or os.environ.get("WARWIN_VM")))]
     argv += [] if unlock else ["--no-unlock"]
     argv += [] if window else ["--no-window"]
     done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3600)
     output = (done.stdout + done.stderr).strip()
     if done.returncode:
-        raise RuntimeError(output or f"start-vm-windows.py exited with {done.returncode}")
+        raise RuntimeError(output or f"warwin.py exited with {done.returncode}")
     return output
 
 
 def stop_vm(name=None, dry_run=False):
-    argv = [sys.executable, "-B", "-u", START_VM, str(vm_path(name or os.environ.get("VPHONE_VM"))), "--stop"]
+    argv = [sys.executable, "-B", "-u", START_VM, str(vm_path(name or os.environ.get("WARWIN_VM"))), "--stop"]
     done = subprocess.run(argv + (["--dry-run"] if dry_run else []), stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=600)
     output = (done.stdout + done.stderr).strip()
     if done.returncode:
-        raise RuntimeError(output or f"start-vm-windows.py --stop exited with {done.returncode}")
+        raise RuntimeError(output or f"warwin.py --stop exited with {done.returncode}")
     return output
 
 
@@ -657,7 +657,7 @@ def cmd_screenshot(args):
     if frame["mime_type"] == f"image/{kind}":
         out.write_bytes(data)
     elif kind == "png":
-        with tempfile.TemporaryDirectory(dir=out.parent, prefix=".vphone-sim-") as scratch:
+        with tempfile.TemporaryDirectory(dir=out.parent, prefix=".warwin-sim-") as scratch:
             source = Path(scratch) / "guest.jpg"
             source.write_bytes(data)
             powershell_capture(out, "-Convert", source)
@@ -874,10 +874,10 @@ def main():
 
     command(commands, "list", cmd_list, "VMs in the library and their state")
     command(commands, "status", cmd_status, "vphoned health, iOS version, lock state, screen and foreground app")
-    boot = command(commands, "boot", cmd_boot, "start the VM (setup/start-vm-windows.py) and unlock it")
+    boot = command(commands, "boot", cmd_boot, "start the VM (setup/warwin.py) and unlock it")
     boot.add_argument("--no-unlock", action="store_true")
     boot.add_argument("--no-window", action="store_true", help="keep the GPU attached without a window")
-    command(commands, "shutdown", cmd_shutdown, "shut the guest down (start-vm-windows.py --stop)").add_argument(
+    command(commands, "shutdown", cmd_shutdown, "shut the guest down (warwin.py --stop)").add_argument(
         "--dry-run", action="store_true", help="print what would run")
     command(commands, "unlock", cmd_unlock, "light the screen and dismiss the Lock Screen").add_argument(
         "--timeout", type=float, default=300)

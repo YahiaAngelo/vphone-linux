@@ -20,9 +20,12 @@ import zipfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from windows_setup import (Commands, DEVICES, PYTHON, REPO, SETUP, TOOLS, VM, WORKSPACE,
-                           command_text, read_steps)
+from windows_setup import (Commands, DEVICES, PYTHON, REPO, SETUP, TOOLS, VM, command_text, read_steps)
 from windows_vm import CLANG64, INFERNO_MUX, QEMU, restore_tree
+from warwin_paths import WORKSPACE
+
+if WORKSPACE is None:
+    sys.exit("creating a phone needs the developer workspace (D:\\warwin\\dev): run dev\\warwin\\setup\\create-phone.py")
 
 DEVICE = "iPhone17,3"
 IOS = "26.6.2"
