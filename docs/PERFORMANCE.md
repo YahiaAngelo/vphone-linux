@@ -764,3 +764,18 @@ correlation, not an independently attributed swapchain delay. The HID-to-frame
 interval can include guest event handling, guest rendering and GPU work. QEMU
 stores the guest's xHCI `IMOD` writes, but its interrupt-raise path does not consult
 that register; setting it lower would not make this virtual controller notify faster.
+
+## Windows package size
+
+`llvm-objdump -p` found each of the 65 staged creation PE images reachable from the
+creation tools' executables or the explicitly loaded `7z.dll` (the APFS handler).
+In particular `Foundation.dll` imports the 36.5 MiB `_FoundationICU.dll`; its size is
+not evidence that it can be left out. Removing restore or codec DLLs would leave an
+incomplete import graph. Keep the per-tool DLL search folders, including the supported
+cache-miss creation path.
+
+The unmodified Swift build's `vphone-cli.exe` was 143,191,040 bytes; shipping a copy
+with `llvm-strip --strip-debug` reduced it to 87,132,672 bytes. The original and
+stripped PE import table dumps were identical. `package-app.py --compress-create`
+optionally uses transparent filesystem compression, rather than changing how Windows
+or the creation scripts load those binaries.
