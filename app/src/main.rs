@@ -1,16 +1,20 @@
 //! Warwin.exe: opens itself in the Rio terminal (installing Rio per-user when it is missing),
 //! checks the runtime and the GPU, sets up a first phone when there is none, lets you pick a phone
-//! and its display, boots it through setup/warwin.py with friendly progress, then shows live
-//! status with [s]creenshot, [i]nstall app, [r]estart, [d]etach and [q]uit.
+//! and its display, boots it with friendly progress, then shows live status with [s]creenshot,
+//! [i]nstall app, [g]lass effects, [r]estart, [d]etach and [q]uit.
 
 mod dialog;
+mod guest;
 mod job;
 mod layout;
+mod native;
 mod phone;
 mod setup;
 mod status;
 mod term;
 mod ui;
+mod vm;
+mod vm_config;
 mod window;
 
 use std::collections::VecDeque;
@@ -40,6 +44,7 @@ const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
     missing, Warwin installs Rio's official portable build there (per-user, no administrator).\n\
     WARWIN_RIO=PATH uses that rio.exe; WARWIN_RIO=none never uses Rio (this console instead);\n\
     WARWIN_RIO=own uses only Warwin's own copy (installing it when missing).\n\
+    WARWIN_PYTHON=1 uses the Python launcher and supervisor as a fallback.\n\
     .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 
 const RIO_CONFIG: &str = include_str!("../res/rio.toml");
@@ -204,6 +209,12 @@ fn is_ipa(arg: &str) -> bool {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = env::args().skip(1).collect();
+    if let [flag, dir] = args.as_slice() && flag == "--supervise" {
+        return match vm::supervise(Path::new(dir)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
+        };
+    }
     if args.iter().any(|a| a == "-h" || a == "--help" || a == "/?") {
         if term::attached() {
             println!("{USAGE}");
@@ -394,11 +405,13 @@ impl App<'_> {
         let paths = match paths {
             Ok(p) => p,
             Err(e) => {
-                fail_and_wait(console, &mut steps, &format!("Python: {e}"));
+                fail_and_wait(console, &mut steps, &e);
                 return None;
             }
         };
-        row(&mut steps, Mark::Done, "Python", &paths.python_version);
+        if layout::python_fallback() {
+            row(&mut steps, Mark::Done, "Python", &paths.python_version);
+        }
         match qemu.unwrap_or_else(|| Err("was not checked".into())) {
             Ok(version) => row(&mut steps, Mark::Done, "QEMU", &version),
             Err(why) => {
@@ -440,6 +453,9 @@ impl App<'_> {
     }
 
     fn list(&self) -> Result<Vec<Phone>, String> {
+        if !layout::python_fallback() {
+            return self.native_list().map_err(|e| e.to_string());
+        }
         let out = self.setup(None).arg("--list").stderr(Stdio::piped()).stdout(Stdio::piped()).output();
         let out = out.map_err(|e| e.to_string())?;
         if !out.status.success() {
@@ -447,6 +463,28 @@ impl App<'_> {
             return Err(err.lines().last().unwrap_or("warwin.py --list failed").to_string());
         }
         Ok(phone::parse_list(&String::from_utf8_lossy(&out.stdout)))
+    }
+
+    fn native_list(&self) -> std::io::Result<Vec<Phone>> {
+        let entries = match fs::read_dir(&self.paths.phones) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            other => other?,
+        };
+        let mut phones = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if !path.join("Disk.img").is_file() { continue; }
+            let state = match fs::read_to_string(path.join(".create-state")) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            if !state.lines().any(|line| line == "booted") { continue; }
+            let mode = vm::active(&vm_config::resolve(&path)?)?.map(|(_, state)| state.mode);
+            phones.push(Phone::new(entry.file_name().to_string_lossy().into_owned(), mode));
+        }
+        phones.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        Ok(phones)
     }
 
     fn run(self) -> ExitCode {
@@ -820,19 +858,27 @@ impl App<'_> {
 
     fn boot(&self, steps: &mut Steps, name: &str, extra: &[&str]) -> Boot {
         let console = self.console;
-        let mut command = self.setup(Some(name));
-        command.args(extra);
-        if env::var_os("REIMS_VGPU_STATS").is_none() {
-            // One stderr line a second in qemu.log: the frame rate in the status line.
-            command.env("REIMS_VGPU_STATS", "1");
-        }
+        let python = layout::python_fallback() || !extra.is_empty();
+        let path = self.phone_dir(name);
         let started = Instant::now();
-        let already = phone::active_run(&self.phone_dir(name));
+        let already = phone::active_run(&path);
         steps.begin(if already.is_some() { "Connecting to the running phone" } else { "Preparing" });
-        let mut job = match Job::spawn(command, &self.log) {
+        let spawn = if python {
+            let mut command = self.setup(Some(name));
+            command.args(extra);
+            if env::var_os("REIMS_VGPU_STATS").is_none() {
+                command.env("REIMS_VGPU_STATS", "1");
+            }
+            Job::spawn(command, &self.log)
+        } else {
+            let paths = self.paths.clone();
+            let icon = self.layout.scripts.join("app/assets/warwin.png");
+            Job::native("boot", &self.log, move |out| native::boot(&path, &paths, icon, out))
+        };
+        let mut job = match spawn {
             Ok(j) => j,
             Err(e) => {
-                steps.fail(&format!("cannot run {}: {e}", self.layout.python.display()));
+                steps.fail(&format!("cannot start {name}: {e}"));
                 return Boot::Failed;
             }
         };
@@ -850,6 +896,7 @@ impl App<'_> {
                     Event::Exit(code) => {
                         return match (code, ready) {
                             (Some(0), Some(r)) => {
+                                job::log_line(&self.log, &format!("ready: {name}"));
                                 steps.done();
                                 steps.line(Mark::Done, &format!("{name} is ready  ·  {}", ui::elapsed(started.elapsed())));
                                 Boot::Ready(r)
@@ -857,7 +904,7 @@ impl App<'_> {
                             _ => {
                                 let why = error.unwrap_or_else(|| {
                                     let lines: Vec<String> = tail.iter().rev().take(6).rev().cloned().collect();
-                                    if lines.is_empty() { format!("warwin.py exited with {code:?}") } else { lines.join("\n") }
+                                    if lines.is_empty() { format!("boot exited with {code:?}") } else { lines.join("\n") }
                                 });
                                 steps.fail(&why);
                                 Boot::Failed
@@ -891,6 +938,24 @@ impl App<'_> {
             }
             steps.tick();
             if let Some(Key::Char('q') | Key::Interrupt) = console.key(Duration::from_millis(50)) {
+                if job.cancel_native() {
+                    steps.begin("Stopping safely");
+                    loop {
+                        match job.next(Duration::from_millis(100)) {
+                            Some(Event::Exit(Some(0))) => {
+                                // The task may have finished between the last poll and q.
+                                if let Some(run) = phone::active_run(&self.phone_dir(name)) {
+                                    self.stop(steps, name, Some(&run));
+                                }
+                                break;
+                            }
+                            Some(Event::Exit(_)) => break,
+                            Some(Event::Err(line)) if line != "error: cancelled" => steps.detail(line),
+                            _ => steps.tick(),
+                        }
+                    }
+                    return Boot::Cancelled;
+                }
                 job.kill();
                 steps.fail("Cancelled");
                 if let Some(run) = run.filter(|r| status::alive(r)) {
@@ -905,10 +970,10 @@ impl App<'_> {
         }
     }
 
-    /// Runs `command` as one step until it exits; true on success. Lines become the step's detail.
-    fn step(&self, steps: &mut Steps, label: &str, command: Command) -> Result<(), String> {
+    /// Runs a background task as one step until it exits. Lines become the step's detail.
+    fn step(&self, steps: &mut Steps, label: &str, job: std::io::Result<Job>) -> Result<(), String> {
         steps.begin(label);
-        let mut job = Job::spawn(command, &self.log).map_err(|e| e.to_string())?;
+        let mut job = job.map_err(|e| e.to_string())?;
         let mut last = String::new();
         loop {
             match job.next(Duration::from_millis(100)) {
@@ -935,9 +1000,15 @@ impl App<'_> {
 
     /// Shuts iOS down through vphoned; powers QEMU off if that fails.
     fn stop(&self, steps: &mut Steps, name: &str, run: Option<&Path>) {
-        let mut command = self.setup(Some(name));
-        command.arg("--stop");
-        if let Err(why) = self.step(steps, "Shutting down iOS", command) {
+        let job = if layout::python_fallback() {
+            let mut command = self.setup(Some(name));
+            command.arg("--stop");
+            Job::spawn(command, &self.log)
+        } else {
+            let Some(dir) = run.map(Path::to_path_buf).or_else(|| phone::active_run(&self.phone_dir(name))) else { return; };
+            Job::native("shutdown", &self.log, move |out| native::shutdown(&dir, out))
+        };
+        if let Err(why) = self.step(steps, "Shutting down iOS", job) {
             steps.line(Mark::Warn, &format!("graceful shutdown failed: {why}"));
             if let Some(run) = run.filter(|r| status::alive(r)) {
                 self.power_off(steps, run);
@@ -946,9 +1017,15 @@ impl App<'_> {
     }
 
     fn power_off(&self, steps: &mut Steps, run: &Path) {
-        let mut command = self.layout.python(&self.layout.tool("windows_vm.py"));
-        command.arg("stop").arg(run);
-        if let Err(why) = self.step(steps, "Powering QEMU off", command) {
+        let run = run.to_path_buf();
+        let job = if layout::python_fallback() {
+            let mut command = self.layout.python(&self.layout.tool("windows_vm.py"));
+            command.arg("stop").arg(run);
+            Job::spawn(command, &self.log)
+        } else {
+            Job::native("power off", &self.log, move |_| vm::power_off(&run))
+        };
+        if let Err(why) = self.step(steps, "Powering QEMU off", job) {
             steps.line(Mark::Fail, &why);
         }
     }
@@ -968,13 +1045,20 @@ impl App<'_> {
         // iOS's Liquid Glass (warwin-sim ui liquid-glass): its state, and the status or toggle
         // job asking for it (job, toggling, stdout, last stderr line).
         let mut glass: Option<bool> = None;
-        let glass_command = |action: &str| {
-            let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
-            command.arg("--vm").arg(self.phone_dir(name)).args(["--json", "ui", "liquid-glass", action]);
-            command
+        let python = layout::python_fallback();
+        let glass_task = |toggle: bool| {
+            if python {
+                let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
+                let action = if toggle { "toggle" } else { "status" };
+                command.arg("--vm").arg(self.phone_dir(name)).args(["--json", "ui", "liquid-glass", action]);
+                Job::spawn(command, &self.log)
+            } else {
+                let dir = run.to_path_buf();
+                Job::native("liquid glass", &self.log, move |out| native::glass(&dir, toggle, out))
+            }
         };
         let mut glass_job: Option<(Job, bool, String, String)> =
-            Job::spawn(glass_command("status"), &self.log).ok().map(|job| (job, false, String::new(), String::new()));
+            glass_task(false).ok().map(|job| (job, false, String::new(), String::new()));
         let mut status = String::new();
         let mut next = Instant::now();
         let say = |status: &str, mark: Mark, text: &str| {
@@ -1051,10 +1135,22 @@ impl App<'_> {
             }
             if install.is_none() {
                 if let Some(ipa) = self.installs.lock().unwrap().pop_front() {
-                    let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
-                    command.arg("install").arg(&ipa).arg("--launch").arg("--vm").arg(run);
+                    let run = run.to_path_buf();
+                    let job = if python {
+                        let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
+                        command.arg("install").arg(&ipa).arg("--launch").arg("--vm").arg(run);
+                        Job::spawn(command, &self.log)
+                    } else {
+                        let source = ipa.clone();
+                        Job::native("install IPA", &self.log, move |out| {
+                            let vm = vm::Run::read(&run)?;
+                            let bundle = vm.guest().with_cancel(out.cancel()).install(&source)?;
+                            out.out(format!("launched {bundle}"));
+                            Ok(())
+                        })
+                    };
                     let file = ipa.file_name().map_or_else(|| ipa.display().to_string(), |n| n.to_string_lossy().into_owned());
-                    match Job::spawn(command, &self.log) {
+                    match job {
                         Ok(job) => {
                             say(&status, Mark::Info, &format!("Installing {file} ..."));
                             install = Some((job, ipa, String::new(), None));
@@ -1101,9 +1197,18 @@ impl App<'_> {
                     let dir = self.paths.app.join("screenshots");
                     let file = dir.join(format!("{name}-{}.png", stamp()));
                     let _ = fs::create_dir_all(&dir);
-                    let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
-                    command.args(["io", "screenshot"]).arg(&file).arg("--vm").arg(run);
-                    match Job::spawn(command, &self.log) {
+                    let job = if python {
+                        let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
+                        command.args(["io", "screenshot"]).arg(&file).arg("--vm").arg(run);
+                        Job::spawn(command, &self.log)
+                    } else {
+                        let dest = file.clone();
+                        let run = run.to_path_buf();
+                        Job::native("screenshot", &self.log, move |out| {
+                            vm::Run::read(&run)?.guest().with_cancel(out.cancel()).screenshot(&dest)
+                        })
+                    };
+                    match job {
                         Ok(job) => {
                             say(&status, Mark::Info, "Taking a screenshot ...");
                             shot = Some((job, file, String::new()));
@@ -1113,7 +1218,7 @@ impl App<'_> {
                 }
                 Some(Key::Char('g')) if glass_job.is_none() => {
                     let to = if glass == Some(false) { "on" } else { "off" };
-                    match Job::spawn(glass_command("toggle"), &self.log) {
+                    match glass_task(true) {
                         Ok(job) => {
                             say(&status, Mark::Info, &format!("Turning Liquid Glass {to}: the Home Screen restarts (about a minute) ..."));
                             glass_job = Some((job, true, String::new(), String::new()));
