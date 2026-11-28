@@ -1197,3 +1197,45 @@ measuring the hit/miss mix. A Windows host model was 26% faster with all tables
 empty, but 19% to 53% slower with 25% to 75% of tables empty and randomly
 interleaved. No production change to the victim scan was retained.
 
+
+## Windows guest graphics path (GpuPath, 2026-11-28)
+
+**The Settings gap95 is mostly idle time, not stalls.** `warwin-bench.py`'s `guest_gap_p95_ms` is the
+p95 of a window's ~11 per-second longest gaps, which is their maximum. Over 111 archived Settings
+windows (`logs/perf/**`, `logs/agents/**`, `logs/traces/**`) the maximum fell on the window's last
+stats second in 62: the 1.5 s tail after the final swipe, where the scroll has come to rest and iOS
+drops to about 1 Hz (values cluster at 970–980 ms). In most other warm runs it fell on the first
+second, whose gap reaches back to a frame seconds before the window (4–5.7 s). Median reported
+gap95 914 ms; 389 ms without the last second. Warm runs (2 and 3) without the first and last second
+peak at ~150–200 ms. `tools/bench-gap-score.py` scores runs that way (first stats second dropped,
+seconds ending after `wall − tail + 0.5 s` dropped) and reports run 1 apart from the warm runs.
+Home page sweeps keep their inter-swipe idle (no swipe timestamps in the JSON): their act_gapmed is
+~400 ms in every run.
+
+**Run 1's slow first sweep tracks guest background load, not GPU first use.** In 39 archived run-1
+Settings sweeps, all on the warm persistent GPU cache, the 31 with non-render guest processes
+(SpringBoard, siriactionsd, runningboardd, …) at ≥ 0.5 cores — all taken 10.3–10.8 min after boot
+with `--ready-after 600` — had median active fps 23.7 and active max gap 1067 ms (vCPU host time
+4.4–6.4 cores); the 8 with that load ≤ 0.3 cores (10.4–14.6 min) had 49.3 fps and 244 ms, about
+warm. Their Settings scroll was also the boot's first. Correlation of that load with run-1 fps
+−0.59. A/B runs whose boots shift by a minute move run 1 in or out of this burst; use
+`--ready-after 840` and report run 1 separately.
+
+**The GPU path is mostly idle in long gaps.** In the 3x trace (`logs/traces/vgpu-D.trace`) run-1
+Settings gaps of 515–598 ms had 49–149 ms of host work outstanding (FIFO commands, doorbell
+pickups, command buffers); FIFO handlers over 5 ms summed to 299 ms in run 1 and 122 ms in run 2.
+Pipeline makings (`creation_pipelines_made` +3..7, `variant_pipelines_made` +3..8 per gap) appear
+only in run 1.
+
+**A persistent pipeline/shader cache already exists and survives boots.** reims-vgpu-vulkan keeps
+translations and per-pipeline driver records in `$HOME/.cache/reims-vgpu-vulkan` and its pipeline
+records in `$HOME/.cache/reims-vgpu-vulkan-pipelines`; the launcher pins `HOME` to
+`D:\warwin\Warwin\cache` (`WARWIN_CACHE` overrides), and each device runs a warm pass over the
+records at open. Diagnostics: `METAL2VULKAN_LOG_PIPELINES=1` (one line per render `VkPipeline`:
+wall ms, wait, record loaded or missed), `REIMS_VGPU_LOG=off,reims_vgpu_vulkan::records=info`
+(warm pass summary).
+
+**IOSurface ring trace.** The IOSurface device's ring (map/unmap of guest IOSurfaces) is a
+guest-visible round trip that `REIMS_VGPU_TRACE` did not record, so a trace counted it as host
+idle. reims-vgpu `agent-GpuPath` adds `sfdb` (its doorbell) and `sfcmd` (each command's ring read
+to its interrupt); `tools/vgpu-trace-analyze.py` counts them as host busy.
