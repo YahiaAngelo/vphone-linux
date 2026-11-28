@@ -83,14 +83,30 @@ and 40.5.10 (`22G86`). The 26.1 driver cannot load against iOS 18's IOGPU framew
 the standard preset adapts the calls from the 18.6 driver to the 26.1 kernel. Each driver is
 verified against the exact cloudOS build and cached separately from the 26.4 beta's driver.
 
-The retail cloudOS 26.4–26.6 research-board pairings are not alternate GPU bundles for the
-Windows route. They lack `vphone600` and require the same kind of kernel-collection rebuild
-as the iOS 18-kernel recipes. The stock iPhone IPSW kernel targets real hardware, and the PCC
-research kernel lacks the virtual iPhone kexts. KDK extraction can reconstruct the standalone
-kernel and kext files, but [the recipe still needs Apple's `kmutil`][kmutil] to link a bootable
-Mach-O collection, including its kext dependencies and layout. The iOS 18 collections are
-*kernel-first* (macOS 15-era linker); Windows and vphone-linux provide no native replacement.
-The upstream Mac SSH option, where present, still links on a Mac.
+**An iOS 18 kernel is a different route.** The PCC 18.6 research kernel already contains
+`AppleParavirtGPUIOGPUFamily` and `AppleParavirtIOSurface`; the missing pieces include
+touch, audio and FairPlay kexts. In the stock archives checked here, the iPhone 16
+18.6.2 kernel has none of the virtual GPU or platform entries and targets a different
+chip/board. It cannot replace the PCC kernel as-is.
+
+The research-board patch rebuilds the installed **boot kernel collection**, not an AuxKC.
+`fw kernelcache` can extract the base and donor KDK files in-process, but the collection
+still has to be linked in Apple's kernel-first layout. Matching [macOS `kmutil`][kmutil]
+links the recipe's kexts before `fw patch` can apply the ordinary kernel patches. An
+[AuxKC][auxkc] is a separate macOS mechanism; the checked PCC restore manifest has no
+such entry. An SSH builder still requires a Mac. There is no native replacement in
+vphone-cli or vphone-linux; the standalone [xnulinux linker][kclink] is relevant research,
+but it has not linked these cross-release donor binaries into a bootable iOS 18 collection.
+Retail cloudOS 26.4–26.6 likewise omit `vphone600` and need their own collection rebuild.
+
+**iOS 17.7 is a software desktop experiment.** The upstream iPhone 15 pairing boots the
+cloudOS 26.1 iBoot and prelinked kernel with the standard boot-chain patches, plus
+older-userland display and service patches. That is not a native iOS 17 kernel or a
+compatible Metal driver. Public PCC
+firmware starts in the [iOS 18 era][pcc-launch]; no iOS 17-era driver is known for this
+virtual board. A port could first prove serial/vsock operation and then test software
+frames and input through the virtual display transport. `--no-window` keeps the graphics
+device attached; removing it is not a software-rendering switch.
 
 Apple CDN availability and physical iPhone signing are different. For the earlier builds
 above, the CDN can still serve the IPSWs even when [physical-device signing][ipsw] is closed.
@@ -106,6 +122,9 @@ an IPSW does not establish that a restore will succeed.
 [kmutil]: https://lakr233.github.io/vphone-cli/firmware/firmware-preparation#the-kmutil-that-links-the-mix
 [ipsw]: https://ipsw.me/iPhone17,3/
 [tss]: https://github.com/Lakr233/vphone-cli/blob/2.17.1/Research/Restore/native_restore_architecture.md
+[auxkc]: https://support.apple.com/guide/security/securely-extending-the-kernel-sec8e454101b/web
+[kclink]: https://github.com/AFK-surf/xnulinux/blob/main/docs/free-kc.md
+[pcc-launch]: https://security.apple.com/blog/pcc-security-research/
 
 ### Display and setup steps
 
