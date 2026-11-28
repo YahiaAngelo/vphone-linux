@@ -337,10 +337,10 @@ This rules out a throughput gain from the exporter alone at that tested mux rate
 savings. In a separate earlier real-guest comparison, sending the 232.8 MB restore ramdisk took
 305 s with Python and 175 s with Rust. That Rust run stopped waiting for RestoreOS USB to enumerate,
 so the ramdisk result was not a completed-restore speedup. Raw timing records:
-`D:/warwin/dev/tmp/rustport-mux-ab.txt` and `D:/warwin/dev/tmp/rustport-restore-ab.txt`.
+`dev/logs/perf/rustport/rustport-mux-ab.txt` and `dev/logs/perf/rustport/rustport-restore-ab.txt`.
 After the reset-acknowledgement and stage-rediscovery fixes, the native exporter took a scratch
 phone through DFU → recovery → recovery → RestoreOS (05ac:12ac) to `Restore Finished` in 24 min 9 s
-(ramdisk 173 s); it is now the Windows default (logs `D:/warwin/dev/tmp/UsbVerify-evidence/`).
+(ramdisk 173 s); it is now the Windows default (logs `dev/logs/UsbVerify-evidence/`).
 
 #### Windows startup and fast resume
 
@@ -363,7 +363,7 @@ document launchd retry storms, broken widgets, and failed app launches after dis
 dependencies.
 
 Measured 2026-11-27, packaged QEMU, final-1 at 1x, three cold starts per arm, interleaved
-(`D:\warwin\dev\tmp\bootfast\boot-timing.py`, logs `dev\logs\perf\bootfast\`):
+(script and logs in `dev/logs/perf/bootfast/`):
 
 | Arm | vphoned up (s) | unlock (s) | whole launcher (s) |
 |---|---|---|---|
@@ -399,7 +399,7 @@ host memory and GPU resources, and neither survives process exit or a host reboo
 #### Phone creation time (2026-11-27)
 
 `setup/create-phone.py` now prints each step's wall time and appends it to `VM/.create-times`.
-Scratch phone `fs1` on this host (logs `dev/tmp/fastsetup-logs/`), Python USB/IP exporter:
+Scratch phone `fs1` on this host (logs `dev/logs/fastsetup-logs/`), Python USB/IP exporter:
 
 | Step | Before | After | What changed |
 |---|---|---|---|
@@ -453,13 +453,13 @@ compression; the staged Dropbear binary contains `zlib@openssh.com`. A host-only
 probe of the decompressed AppOS regular files reduced 12,175,619 bytes to 7,946,602 bytes
 (35%). On SystemOS, eight evenly spaced 256 KiB windows in each of 74 numbered dyld
 chunks reduced 146,800,640 bytes to 66,110,550 bytes (55%). These byte ratios are not
-guest decode cost or SSH timings. Host probe logs: `dev/tmp/cfwfast-phones/_probe/`
+guest decode cost or SSH timings. Host probe logs: `dev/logs/perf/cfwfast-probe/`
 (`sealed-and-transfer.log`, `sparse-readback.log`, `compression.log`,
 `systemos-compression.log`).
 
 **SSH compression was slower on the scratch phone.** The 5,253,365,760-byte SystemOS
 image expands to 6,372,213,920 bytes of regular-file contents, 6,277,206,907 bytes of
-which are dyld cache files (`dev/tmp/cfwfast-phones/_probe/systemos-inventory.log`). On
+which are dyld cache files (`dev/logs/perf/cfwfast-probe/systemos-inventory.log`). On
 scratch `uv` in the SSH ramdisk with native USB/IP, four parallel SFTP sessions uploaded
 the same four 16 MiB dyld slices into a temporary directory on `/mnt1` each round. Each
 session used 32 KiB writes with up to 32 requests outstanding. Only writes and close were
