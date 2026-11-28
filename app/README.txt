@@ -18,6 +18,9 @@ STARTING
   Tip: if you already have Apple's two .ipsw files, put them in the downloads folder first.
 
   After that, your iPhone starts in about two minutes, unlocked on the Home Screen.
+  Starting an existing phone at its current display scale and using the keys below do not
+  require Python. First-time setup and changes to the saved display scale still use the setup
+  tools. If you need the old launcher, set WARWIN_PYTHON=1 before opening Warwin.exe.
 
 IN THE WARWIN WINDOW
   s  save a screenshot (into the screenshots folder)

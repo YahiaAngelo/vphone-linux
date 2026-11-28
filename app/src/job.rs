@@ -1,11 +1,12 @@
-//! A child process whose stdout and stderr lines arrive as events, so the UI keeps animating
-//! and reading keys while it runs. Every line also goes to the session log.
+//! Tasks whose output arrives as events, so the UI keeps animating and reading keys while they
+//! run. First-run and fallback tasks use a child process; everyday native tasks use a thread.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -23,6 +24,7 @@ pub enum Event {
 enum Raw {
     Line(bool, String),
     Closed,
+    NativeExit(i32),
 }
 
 pub type Log = Arc<Mutex<Option<File>>>;
@@ -34,11 +36,27 @@ pub fn log_line(log: &Log, text: &str) {
 }
 
 pub struct Job {
-    child: Child,
+    worker: Worker,
     rx: Receiver<Raw>,
     open: u8,
     log: Log,
     done: bool,
+}
+
+enum Worker {
+    Child(Child),
+    Thread(Arc<AtomicBool>, Option<thread::JoinHandle<()>>),
+}
+
+pub struct Emitter {
+    tx: Sender<Raw>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Emitter {
+    pub fn out(&self, line: String) { let _ = self.tx.send(Raw::Line(false, line)); }
+    pub fn err(&self, line: String) { let _ = self.tx.send(Raw::Line(true, line)); }
+    pub fn cancel(&self) -> &AtomicBool { &self.cancel }
 }
 
 fn pump(stream: impl Read + Send + 'static, is_err: bool, tx: Sender<Raw>) {
@@ -63,7 +81,28 @@ impl Job {
         let (tx, rx) = mpsc::channel();
         pump(child.stdout.take().unwrap(), false, tx.clone());
         pump(child.stderr.take().unwrap(), true, tx);
-        Ok(Job { child, rx, open: 2, log: log.clone(), done: false })
+        Ok(Job { worker: Worker::Child(child), rx, open: 2, log: log.clone(), done: false })
+    }
+
+    pub fn native(label: &str, log: &Log, run: impl FnOnce(&Emitter) -> std::io::Result<()> + Send + 'static) -> std::io::Result<Job> {
+        log_line(log, &format!("$ native {label}"));
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let out = Emitter { tx, cancel: cancel.clone() };
+        let worker = thread::Builder::new().spawn(move || {
+            let code = match run(&out) {
+                Ok(()) => 0,
+                Err(e) => { out.err(format!("error: {e}")); 1 }
+            };
+            let _ = out.tx.send(Raw::NativeExit(code));
+        })?;
+        Ok(Job { worker: Worker::Thread(cancel, Some(worker)), rx, open: 1, log: log.clone(), done: false })
+    }
+
+    pub fn cancel_native(&self) -> bool {
+        let Worker::Thread(cancel, _) = &self.worker else { return false; };
+        cancel.store(true, Ordering::Relaxed);
+        true
     }
 
     /// Like `spawn`, in a new console process group so that `interrupt` reaches it (and the
@@ -75,9 +114,9 @@ impl Job {
 
     /// Sends Ctrl+Break to a `spawn_group` job's process group (Python: SIGBREAK).
     pub fn interrupt(&self) {
-        if !self.done {
+        if !self.done && let Worker::Child(child) = &self.worker {
             log_line(&self.log, "ctrl+break");
-            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, self.child.id()) };
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) };
         }
     }
 
@@ -93,12 +132,20 @@ impl Job {
                     return Some(if is_err { Event::Err(line) } else { Event::Out(line) });
                 }
                 Ok(Raw::Closed) => self.open -= 1,
+                Ok(Raw::NativeExit(code)) => return self.finish(Some(code)),
                 Err(RecvTimeoutError::Timeout) => return None,
                 Err(RecvTimeoutError::Disconnected) => self.open = 0,
             }
         }
+        let code = match &mut self.worker {
+            Worker::Child(child) => child.wait().ok().and_then(|s| s.code()),
+            Worker::Thread(..) => None,
+        };
+        self.finish(code)
+    }
+
+    fn finish(&mut self, code: Option<i32>) -> Option<Event> {
         self.done = true;
-        let code = self.child.wait().ok().and_then(|s| s.code());
         log_line(&self.log, &format!("exit {code:?}"));
         Some(Event::Exit(code))
     }
@@ -106,8 +153,18 @@ impl Job {
     /// Ends the process (not its detached children, such as the VM supervisor).
     pub fn kill(&mut self) {
         if !self.done {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+            match &mut self.worker {
+                Worker::Child(child) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                Worker::Thread(cancel, worker) => {
+                    cancel.store(true, Ordering::Relaxed);
+                    if let Some(worker) = worker.take() {
+                        let _ = worker.join();
+                    }
+                }
+            }
             self.done = true;
             log_line(&self.log, "killed");
         }

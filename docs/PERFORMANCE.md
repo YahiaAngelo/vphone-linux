@@ -789,3 +789,17 @@ with `llvm-strip --strip-debug` reduced it to 87,132,672 bytes. The original and
 stripped PE import table dumps were identical. `package-app.py --compress-create`
 optionally uses transparent filesystem compression, rather than changing how Windows
 or the creation scripts load those binaries.
+
+## Native Windows launcher
+
+At its saved display scale, an existing phone starts through a Rust launcher worker and a
+detached Rust supervisor (`Warwin.exe --supervise`); QEMU is the only child the supervisor owns.
+The normal-boot arguments and environment match the Python launcher's. Python is still used
+for provisioning (first setup, restore and changing the saved display scale) and is available
+for ordinary startup and controls with `WARWIN_PYTHON=1`. Shut down the current run before
+switching backends: attaching to a running phone keeps its original supervisor.
+
+The supervisor still publishes `launch.json` and `state.json`, serves QMP on loopback, and uses
+the existing `v.sock`, `stop`, `stopped` and `pause-on-minimize` files. Python tools do not need
+to know which supervisor started the phone. Keeping the supervisor detached retains the ability
+to close Warwin's terminal without stopping the guest.

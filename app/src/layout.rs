@@ -13,7 +13,8 @@ pub struct Layout {
     pub scripts: PathBuf,
 }
 
-/// What tools/warwin_paths.py reports: the one place the Python side and this exe agree on paths.
+/// Runtime locations, following tools/warwin_paths.py's packaged and developer layout.
+#[derive(Clone)]
 pub struct Paths {
     pub python_version: String,
     pub qemu: PathBuf,
@@ -27,6 +28,10 @@ pub struct Paths {
 
 fn checkout(dir: &Path) -> Option<PathBuf> {
     [dir.to_path_buf(), dir.join("warwin")].into_iter().find(|d| d.join("setup/warwin.py").is_file())
+}
+
+pub fn python_fallback() -> bool {
+    env::var_os("WARWIN_PYTHON").is_some_and(|value| value == "1")
 }
 
 fn dev_python(scripts: &Path) -> Option<PathBuf> {
@@ -50,7 +55,7 @@ impl Layout {
         let exe = env::current_exe().map_err(|e| format!("cannot locate Warwin.exe: {e}"))?;
         let exe_dir = exe.parent().ok_or("Warwin.exe has no folder")?.to_path_buf();
         let runtime = exe_dir.join("runtime");
-        if runtime.join("python/python.exe").is_file() && runtime.join("warwin/setup/warwin.py").is_file() {
+        if runtime.join("qemu").is_dir() {
             return Ok(Layout {
                 python: runtime.join("python/python.exe"),
                 scripts: runtime.join("warwin"),
@@ -62,7 +67,7 @@ impl Layout {
             .or_else(|| exe_dir.ancestors().find_map(checkout))
             .ok_or_else(|| format!("no runtime folder at {} and no Warwin checkout above it", runtime.display()))?;
         let python = dev_python(&scripts)
-            .ok_or_else(|| format!("no Python in {}", scripts.parent().unwrap_or(&scripts).join("toolchain").display()))?;
+            .unwrap_or_else(|| scripts.join("../toolchain/python-3.14.10/python.exe"));
         Ok(Layout { runtime: None, python, scripts })
     }
 
@@ -89,6 +94,30 @@ impl Layout {
     }
 
     pub fn paths(&self) -> Result<Paths, String> {
+        if !python_fallback() {
+            let (app, downloads, qemu_dir, dlls, phones) = if let Some(runtime) = &self.runtime {
+                let app = runtime.parent().ok_or("runtime folder has no parent")?.to_path_buf();
+                let qemu = runtime.join("qemu");
+                (app.clone(), app.join("downloads"), qemu.clone(), qemu, app.join("phones"))
+            } else {
+                let workspace = self.scripts.parent().ok_or("developer checkout has no workspace")?;
+                let app = workspace.parent().ok_or("developer workspace has no parent")?.join("Warwin");
+                let phones = app.join("phones");
+                (app, workspace.join("firmware"), workspace.join("build/qemu-pvg"),
+                    workspace.join("toolchain/msys64/clang64/bin"),
+                    if phones.is_dir() { phones } else { workspace.join("vms") })
+            };
+            let selected = |key, fallback| env::var_os(key).filter(|s| !s.is_empty())
+                .map_or(fallback, |value| self.scripts.join(value));
+            return Ok(Paths {
+                python_version: String::new(),
+                qemu: selected("WARWIN_QEMU", qemu_dir.join("qemu-system-aarch64.exe")),
+                dlls,
+                phones: selected("WARWIN_PHONES", phones),
+                app,
+                downloads,
+            });
+        }
         const QUERY: &str = "import sys; sys.path.insert(0, sys.argv[1]); import warwin_paths as p; \
             print(sys.version.split()[0]); print(p.QEMU); print(p.DLL_DIR); print(p.phones()); print(p.APP); \
             print(p.DOWNLOADS)";
