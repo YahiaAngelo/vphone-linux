@@ -14,6 +14,8 @@ use std::{fs, io, thread};
 const SPRINGBOARD: &str = "com.apple.springboard.finishedstartup";
 const POLL: Duration = Duration::from_millis(250);
 const WATCHDOG: &str = "FBLaunchWatchdogScale";
+/// Seconds the boot waits for vphoned before it powers the guest off (healthy boots: about 1 min).
+const HEALTH: u64 = 900;
 
 fn step(out: &Emitter, name: &str) { out.out(format!("[setup] {name}")); }
 fn warn(out: &Emitter, message: &str) { out.err(format!("warning: {message}")); }
@@ -46,6 +48,9 @@ impl<'a> BootWatch<'a> {
         check_cancel(self.cancel)?;
         if !crate::status::alive(self.run) {
             return Err(io::Error::other(format!("VM exited; see {} and supervisor.log", self.qemu_log.display())));
+        }
+        if crate::status::qemu_pid(self.run).is_some_and(|pid| !vm::process_alive(pid)) {
+            return Err(io::Error::other(format!("VM exited (QEMU is gone); see {} and supervisor.log", self.qemu_log.display())));
         }
         let mut f = match fs::File::open(&self.qemu_log) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -290,9 +295,30 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Res
         let mut watch = BootWatch::new(&dir, out.cancel());
         let g = run.guest().with_cancel(out.cancel());
         step(out, "waiting for vphoned health");
-        watch.wait(timeout(900), timeout(1), "vphoned health", |remaining| {
-            Ok(g.healthy(remaining.min(timeout(10)))?.then_some(()))
-        })?;
+        let (started, mut refused, mut noted) = (Instant::now(), false, false);
+        let health = watch.wait(timeout(HEALTH), timeout(1), "vphoned health", |remaining| {
+            if !noted && started.elapsed() >= timeout(180) {
+                step(out, &format!("still waiting for vphoned health after 3 min; giving up after {} min", HEALTH / 60));
+                noted = true;
+            }
+            let answer = g.healthy(remaining.min(timeout(10)));
+            refused = answer.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
+            Ok(answer?.then_some(()))
+        });
+        if let Err(e) = health {
+            if e.kind() != io::ErrorKind::TimedOut { return Err(e); }
+            // Nothing else could reach or stop this guest: power it off and say what happened.
+            step(out, "vphoned never answered; powering the VM off");
+            vm::power_off(&dir)?;
+            let why = if refused {
+                "it never accepted a connection on vphoned's vsock port 1339 (vphoned was not listening)".to_owned()
+            } else {
+                format!("vphoned did not answer ({e})")
+            };
+            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("iOS did not come up within {} min: {why}. \
+                The phone was powered off; start it again (iOS replays its file system journal, which takes seconds). \
+                If this repeats, see {}", HEALTH / 60, dir.join("qemu.log").display())));
+        }
         guest_up = true;
         unlock_for_boot(&run, &mut watch, out)?;
         watchdog(&run, &mut watch, out)?;
@@ -312,13 +338,29 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Res
     result
 }
 
+/// Whether launchd has begun shutting iOS down in this run (its serial log says so).
+fn shutting_down(dir: &Path) -> bool {
+    let Ok(log) = fs::read(dir.join("qemu.log")) else { return false };
+    let has = |needle: &[u8]| log.windows(needle.len()).any(|w| w == needle);
+    has(b"<Notice>: shutdown ") || has(b"System reboot initiated by")
+}
+
+/// Shuts iOS down through vphoned; powers QEMU off if that fails. A refused vsock connection never
+/// reached vphoned, so nothing is shutting iOS down unless launchd already is (an earlier shutdown
+/// ends vphoned first): then the power-off comes at once instead of after two minutes.
 pub fn shutdown(dir: &Path, out: &Emitter) -> io::Result<()> {
     if dir.join("stopped").is_file() { return Ok(()); }
     vm::remove_pause_marker(dir)?;
     let run = vm::Run::read(dir)?;
     let failure = run.guest().rpc("system.shutdown", json!({"force":true}), timeout(120)).err();
-    if let Err(e) = vm::wait_stopped(dir, timeout(120)) {
-        warn(out, &format!("graceful shutdown failed: {}", failure.unwrap_or(e)));
+    let unreachable = failure.as_ref().is_some_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) && !shutting_down(dir);
+    if let Err(e) = vm::wait_stopped(dir, if unreachable { Duration::ZERO } else { timeout(120) }) {
+        let why = match failure {
+            Some(failure) if unreachable => format!("vphoned is not running ({failure})"),
+            Some(failure) => failure.to_string(),
+            None => e.to_string(),
+        };
+        warn(out, &format!("graceful shutdown failed: {why}; powering the VM off"));
         vm::power_off(dir)?;
     }
     Ok(())
@@ -351,4 +393,77 @@ pub fn glass(dir: &Path, toggle: bool, out: &Emitter) -> io::Result<()> {
     } else { g.glass_enabled()? };
     out.out(format!("{{\"liquid_glass\":\"{}\"}}", if enabled { "on" } else { "off" }));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::job::{Event, Job, Log};
+    use crate::vm::test_support::*;
+    use socket2::{Domain, SockAddr, Socket, Type};
+    use std::io::Read;
+    use std::net::TcpStream;
+    use std::sync::{Arc, Mutex};
+
+    /// virtio-vsock-uds's host side for a guest port nobody listens on: it reads CONNECT and
+    /// closes the connection without "OK".
+    fn refusing_vsock(path: &Path) -> thread::JoinHandle<()> {
+        let listener = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        listener.bind(&SockAddr::unix(path).unwrap()).unwrap();
+        listener.listen(4).unwrap();
+        thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            let _ = TcpStream::from(sock).read(&mut [0; 13]);
+        })
+    }
+
+    fn run_shutdown(run: &Path) -> (Option<i32>, Vec<String>, Duration) {
+        let log: Log = Arc::new(Mutex::new(None));
+        let dir = run.to_path_buf();
+        let started = Instant::now();
+        let mut job = Job::native("shutdown", &log, move |out| shutdown(&dir, out)).unwrap();
+        let mut errors = Vec::new();
+        loop {
+            match job.next(Duration::from_secs(1)) {
+                Some(Event::Exit(code)) => return (code, errors, started.elapsed()),
+                Some(Event::Err(line)) => errors.push(line),
+                _ => assert!(started.elapsed() < Duration::from_secs(150), "shutdown hung"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_vsock_powers_off_at_once() {
+        let (_scratch, run) = scratch();
+        let qemu = sleeper();
+        let pid = qemu.id();
+        write_run(&run, &qemu);
+        let vsock = refusing_vsock(&run.join("v.sock"));
+        let supervisor = fake_supervisor(run.clone(), qemu);
+        let (code, errors, took) = run_shutdown(&run);
+        supervisor.join().unwrap();
+        vsock.join().unwrap();
+        assert_eq!(code, Some(0), "{errors:?}");
+        assert!(errors.iter().any(|l| l.contains("vphoned is not running")), "{errors:?}");
+        assert!(took < Duration::from_secs(20), "took {took:?}");
+        assert!(run.join("stopped").is_file() && !vm::process_alive(pid));
+    }
+
+    #[test]
+    fn a_guest_already_shutting_down_gets_its_time() {
+        let (_scratch, run) = scratch();
+        let qemu = sleeper();
+        write_run(&run, &qemu);
+        fs::write(run.join("qemu.log"),
+            "com.apple.xpc.launchd|2026-11-28 06:44:00.0 (system) <Notice>: System reboot initiated by: vphoned[93]\n").unwrap();
+        let vsock = refusing_vsock(&run.join("v.sock"));
+        let supervisor = fake_supervisor(run.clone(), qemu);
+        let stop = run.join("stop");
+        let guest = thread::spawn(move || { thread::sleep(Duration::from_secs(2)); fs::File::create(stop).unwrap(); });
+        let (code, errors, took) = run_shutdown(&run);
+        for job in [supervisor, vsock, guest] { job.join().unwrap(); }
+        assert_eq!(code, Some(0), "{errors:?}");
+        assert!(errors.is_empty(), "powered off a guest that was shutting down: {errors:?}");
+        assert!(took >= Duration::from_secs(2));
+    }
 }

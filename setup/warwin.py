@@ -84,32 +84,33 @@ def main():
             elif active[1]["mode"] != "normal":
                 raise RuntimeError(f"not a normal boot; stop the owning run with tools/windows_vm.py stop {active[0]}")
             else:
-                vm.shutdown(active[0], 120)
-                print(f"{path.name}: {'would shut down' if options.dry_run else 'stopped'}")
+                forced = vm.shutdown(active[0], 120, power_off=True)
+                print(f"{path.name}: {'would shut down' if options.dry_run else 'stopped'}"
+                      + (f" (powered off: {forced})" if forced else ""))
             return
         graphics = "--headless" if options.no_window else "--gfx"
         run = vm.normal(graphics)
         if not options.dry_run and (not options.no_unlock or options.profile or options.scale):
             (run / PAUSE_READY).unlink(missing_ok=True)
         if options.profile:
-            vm.health(run, 900)
+            vm.boot_health(run, 900)
             try:
                 vm.guest_tool(run, "service-profile.py", str(vm.cid), options.profile)
             except subprocess.CalledProcessError:
                 print("warning: service profile was not fully applied", file=sys.stderr)
-            vm.shutdown(run, 120)
+            vm.shutdown(run, 120, power_off=True)
             run = vm.normal(graphics, after=run)
         if options.scale:
-            vm.health(run, 900)
+            vm.boot_health(run, 900)
             size = vm.scale(run, options.scale, options.align32)
             print(f"{path.name}: display {size} at {options.scale}x; restarting")
             run = vm.normal(graphics, after=run)
             if options.scale == 1:
                 # iOS has no 1x boot logo; write ones halved from the guest's own @2x images.
-                vm.health(run, 900)
+                vm.boot_health(run, 900)
                 vm.guest_tool(run, "guest-1x-logo.py", str(vm.cid))
         if not options.no_unlock:
-            vm.health(run, 900)
+            vm.boot_health(run, 900)
             vm.unlock(run)
             vm.launch_watchdog(run)
             vm.network(run)

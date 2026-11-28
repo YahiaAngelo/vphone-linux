@@ -88,11 +88,16 @@ impl<'a> Guest<'a> {
         wire.write_all(b"CONNECT 1339\n")?;
         let mut response = BufReader::new(wire);
         let mut hello = Vec::with_capacity(64);
-        line(&mut response, &mut hello, 64)?;
-        if !hello.starts_with(b"OK ") {
-            return Err(io::Error::new(io::ErrorKind::ConnectionRefused, "guest vsock port 1339 refused the connection"));
+        // virtio-vsock-uds closes the connection without "OK" (or resets it) when the guest refuses
+        // the port, as it does while nothing listens there, or does not answer within 5 s.
+        let refused = || io::Error::new(io::ErrorKind::ConnectionRefused, "guest vsock port 1339 refused the connection");
+        let read = (&mut response).take(64).read_until(b'\n', &mut hello);
+        match read {
+            Ok(_) if hello.starts_with(b"OK ") && hello.ends_with(b"\n") => Ok(response),
+            Ok(_) => Err(refused()),
+            Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => Err(refused()),
+            Err(e) => Err(e),
         }
-        Ok(response)
     }
 
     fn request(&self, method: &str, path: &str, body: Option<(&str, u64, &mut dyn Read)>, timeout: Duration) -> io::Result<Value> {
@@ -127,7 +132,7 @@ impl<'a> Guest<'a> {
     pub fn rpc(&self, method: &str, params: Value, timeout: Duration) -> io::Result<Value> {
         let body = serde_json::to_vec(&json!({"method": method, "id": 1, "params": params})).map_err(io::Error::other)?;
         let mut reply = self.request("POST", "/v1/rpc", Some(("application/json", body.len() as u64, &mut body.as_slice())), timeout)
-            .map_err(|e| io::Error::other(format!("{method}: {e}")))?;
+            .map_err(|e| io::Error::new(e.kind(), format!("{method}: {e}")))?;
         reply.as_object_mut().and_then(|o| o.remove("result"))
             .ok_or_else(|| io::Error::other(format!("{method}: missing result")))
     }

@@ -157,8 +157,10 @@ pub fn display(phone: &Path) -> Option<(u32, String)> {
     Some((scale, format!("{w}x{h}")))
 }
 
-/// The phone's active supervisor run, if any.
+/// The phone's active supervisor run, if any, after finishing any run an unclean stop left behind.
 pub fn active_run(phone: &Path) -> Option<PathBuf> {
+    // Best effort here (a UI query); vm::active, which every boot goes through, reports failures.
+    let _ = crate::vm::recover_stale(phone);
     fs::read_dir(phone.join(".windows-runs"))
         .ok()?
         .flatten()

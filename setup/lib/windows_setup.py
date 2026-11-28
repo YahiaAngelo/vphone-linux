@@ -18,7 +18,7 @@ MOBILEGESTALT_CACHE = ("/private/var/containers/Shared/SystemGroup/systemgroup.c
 sys.path.insert(0, str(TOOLS))
 from vphoned_client import request, rpc
 from warwin_paths import phones
-from windows_vm import PAUSE_READY
+from windows_vm import PAUSE_READY, process_alive, recover_stale
 
 DEVICES = phones()
 
@@ -283,8 +283,12 @@ class VM:
         self.cid = cid
         self.runs = path / ".windows-runs"
         self.scanned = {}
+        self.started = None
 
     def running(self):
+        if not self.commands.dry_run:
+            for run in recover_stale(self.path):
+                self.commands.note(f"finished {run.name}, which an unclean stop left behind (see its supervisor.log)")
         live = [p for p in self.runs.glob("*/state.json") if not (p.parent / "stopped").exists()]
         if not live:
             return None
@@ -328,11 +332,16 @@ class VM:
             return run
         run = self.next_run("normal", after=after)
         self.start(run, "normal", graphics)
+        self.started = run
         return run
 
     def assert_running(self, run):
-        if not (run / "state.json").is_file():
-            raise RuntimeError(f"VM exited; see {run / 'qemu.log'} and {run / 'supervisor.log'}")
+        try:
+            state = json.loads((run / "state.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise RuntimeError(f"VM exited; see {run / 'qemu.log'} and {run / 'supervisor.log'}") from None
+        if not process_alive(state["pids"]["qemu"]):
+            raise RuntimeError(f"VM exited (QEMU is gone); see {run / 'qemu.log'} and {run / 'supervisor.log'}")
         # A panicked guest stays up (it does not reboot), so waits would only run out.
         log = run / "qemu.log"
         start = self.scanned.get(run, 0)
@@ -364,11 +373,35 @@ class VM:
             return
         self.wait_until(run, "vphoned health", timeout,
                         lambda remaining: request(self.cid, str(self.socket_for(run)), "GET", "/v1/health",
-                                                  timeout=min(10, remaining)).get("status") == "ok", 1)
+                                                  timeout=min(10, remaining)).get("status") == "ok", 1, slow=180)
 
-    def wait_until(self, run, label, timeout, ready, interval):
+    def boot_health(self, run, timeout):
+        """health() for a boot the launcher waits on. A guest whose vphoned never answers is
+        powered off (nothing else could reach or stop it), and so is the one this launcher started
+        when it is interrupted before iOS is up; the error says what happened."""
+        try:
+            self.health(run, timeout)
+        except TimeoutError as exc:
+            if self.commands.dry_run:
+                raise
+            refused = isinstance(exc.last_error, ConnectionRefusedError)
+            self.commands.note("vphoned never answered; powering the VM off")
+            self.stop(run)
+            raise RuntimeError(
+                f"iOS did not come up within {timeout // 60:.0f} min: "
+                + ("it never accepted a connection on vphoned's vsock port 1339 (vphoned was not listening)"
+                   if refused else f"vphoned did not answer ({exc.last_error or 'no reply'})")
+                + f". The phone was powered off; start it again (iOS replays its file system journal, which "
+                f"takes seconds). If this repeats, see {run / 'qemu.log'}") from exc
+        except KeyboardInterrupt:
+            if not self.commands.dry_run and run == self.started and (run / "state.json").is_file():
+                self.stop(run)
+            raise
+
+    def wait_until(self, run, label, timeout, ready, interval, *, slow=None):
         self.commands.note(f"waiting for {label}; guest log: {run / 'qemu.log'}")
-        deadline = time.monotonic() + timeout if timeout else float("inf")
+        started = time.monotonic()
+        deadline = started + timeout if timeout else float("inf")
         last_error = None
         while (remaining := deadline - time.monotonic()) > 0:
             self.assert_running(run)
@@ -377,11 +410,17 @@ class VM:
                     return
             except (OSError, ValueError) as exc:
                 last_error = exc
+            if slow is not None and time.monotonic() - started >= slow:
+                self.commands.note(f"still waiting for {label} after {slow // 60:.0f} min "
+                                   f"(last error: {last_error}); giving up after {timeout // 60:.0f} min")
+                slow = None
             delay = min(interval, deadline - time.monotonic())
             if delay > 0:
                 time.sleep(delay)
-        raise TimeoutError(f"timed out waiting for {label}; see {run / 'qemu.log'}"
-                           + (f" (last error: {last_error})" if last_error else ""))
+        error = TimeoutError(f"timed out waiting for {label}; see {run / 'qemu.log'}"
+                             + (f" (last error: {last_error})" if last_error else ""))
+        error.last_error = last_error
+        raise error
 
     def unlock(self, run, timeout=600):
         if self.commands.dry_run:
@@ -455,7 +494,7 @@ class VM:
             self.rpc(run, "files.remove", path=MOBILEGESTALT_CACHE, force=True)
         except (OSError, ValueError) as exc:
             self.commands.note(f"no MobileGestalt cache removed ({exc})")
-        self.shutdown(run, 120)
+        self.shutdown(run, 120, power_off=True)
         self.commands.tool("display-scale.py", self.path / "nvram.bin", "0" if scale == 3 else str(scale))
         if self.commands.dry_run:
             self.commands.note(f"write {size} to {self.path / 'gfx-res'}")
@@ -493,7 +532,22 @@ class VM:
             return
         self.commands.note(f"guest network: {address()}")
 
-    def shutdown(self, run, timeout):
+    def shutting_down(self, run):
+        """Whether launchd has begun shutting iOS down in this run (its serial log says so)."""
+        try:
+            log = (run / "qemu.log").read_bytes()
+        except FileNotFoundError:
+            return False
+        return b"<Notice>: shutdown " in log or b"System reboot initiated by" in log
+
+    def shutdown(self, run, timeout, *, power_off=False):
+        """Shut iOS down through vphoned and wait for the supervisor's stopped marker.
+
+        A refused vsock connection never reached vphoned, so nothing is shutting iOS down unless
+        launchd already is (a shutdown asked for earlier ends vphoned first): that is known at
+        once instead of after `timeout`. With power_off, such a guest, or one that does not finish
+        in time, is powered off through QMP (iOS replays its APFS journal on the next start), and
+        the reason is returned; without it, TimeoutError."""
         if not self.commands.dry_run:
             (run / PAUSE_READY).unlink(missing_ok=True)
         try:
@@ -504,13 +558,22 @@ class VM:
             failure = exc
         else:
             failure = None
-        if not self.commands.dry_run:
-            deadline = time.monotonic() + timeout
-            while not (run / "stopped").is_file():
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"VM did not shut down; see {run / 'qemu.log'}"
-                                       + (f" (shutdown request: {failure})" if failure else ""))
-                time.sleep(1)
+        if self.commands.dry_run:
+            return None
+        unreachable = isinstance(failure, ConnectionRefusedError) and not self.shutting_down(run)
+        deadline = time.monotonic() + (0 if unreachable else timeout)
+        while not (run / "stopped").is_file():
+            if time.monotonic() >= deadline:
+                reason = (f"vphoned is not running ({failure})" if unreachable
+                          else f"iOS did not finish within {timeout} s"
+                          + (f"; shutdown request: {failure}" if failure else ""))
+                if not power_off:
+                    raise TimeoutError(f"VM did not shut down; see {run / 'qemu.log'} ({reason})")
+                self.commands.note(f"iOS could not shut down ({reason}); powering the VM off")
+                self.stop(run)
+                return reason
+            time.sleep(1)
+        return None
 
     def guest_tool(self, run, script, *args, env=None, **options):
         env = os.environ.copy() if env is None else dict(env)

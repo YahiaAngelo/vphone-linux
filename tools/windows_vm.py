@@ -74,6 +74,164 @@ def read_state(run):
         raise RuntimeError(f"no running VM state in {path.parent}; see supervisor.log") from exc
 
 
+def _kernel32():
+    import ctypes
+    from ctypes import wintypes as wt
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+    k32.OpenProcess.restype = wt.HANDLE
+    k32.WaitForSingleObject.argtypes = (wt.HANDLE, wt.DWORD)
+    k32.TerminateProcess.argtypes = (wt.HANDLE, wt.UINT)
+    k32.CloseHandle.argtypes = (wt.HANDLE,)
+    k32.QueryFullProcessImageNameW.argtypes = (wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+    return k32
+
+
+SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_QUERY_LIMITED_INFORMATION, WAIT_TIMEOUT = 0x100000, 0x1, 0x1000, 0x102
+
+
+def process_alive(pid):
+    """Whether process `pid` still runs (os.kill would end it on Windows)."""
+    k32 = _kernel32()
+    handle = k32.OpenProcess(SYNCHRONIZE, False, pid) if pid else None
+    if not handle:
+        return False
+    try:
+        return k32.WaitForSingleObject(handle, 0) == WAIT_TIMEOUT
+    finally:
+        k32.CloseHandle(handle)
+
+
+def supervisor_alive(vm):
+    """Whether a supervisor (this module's or Warwin.exe's) runs for bundle `vm`: each holds an
+    exclusive lock on the first byte of .windows-qemu.lock from before it writes state.json until
+    after QEMU is gone, and Windows drops the lock when the process dies, however it dies."""
+    import msvcrt
+
+    path = Path(vm) / ".windows-qemu.lock"
+    if not path.is_file():
+        return False
+    with path.open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return True
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+    return False
+
+
+def _end_orphan_qemu(run, state, launch):
+    """Power off a QEMU whose supervisor died: QMP quit, else terminate it, but only a process
+    that is this run's QEMU executable (the PID may have been reused since)."""
+    import ctypes
+    from ctypes import wintypes as wt
+
+    pid = (state.get("pids") or {}).get("qemu")
+    k32 = _kernel32()
+    handle = k32.OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid) if pid else None
+    if not handle:
+        return False
+    try:
+        if k32.WaitForSingleObject(handle, 0) != WAIT_TIMEOUT:
+            return False
+        try:
+            with _qmp(state["ports"], launch["name"]) as command:
+                command("quit")
+            if k32.WaitForSingleObject(handle, 8000) != WAIT_TIMEOUT:
+                return True
+        except (OSError, ValueError, KeyError, RuntimeError):
+            pass
+        size = wt.DWORD(32768)
+        image = ctypes.create_unicode_buffer(size.value)
+        if not k32.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+            return False
+        if os.path.normcase(os.path.realpath(image.value)) != os.path.normcase(os.path.realpath(launch["qemu"])):
+            return False
+        k32.TerminateProcess(handle, 1)
+        k32.WaitForSingleObject(handle, 8000)
+        return True
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _recover_run(run, reason):
+    """Finish a run whose supervisor is gone: power off its QEMU if it still runs, then publish
+    the same end state the supervisor would (no state.json, a stopped marker)."""
+    run = Path(run)
+    try:
+        state = json.loads((run / "state.json").read_text(encoding="utf-8"))
+        launch = json.loads((run / "launch.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state, launch = {}, {}
+    ended = _end_orphan_qemu(run, state, launch) if state and launch else False
+    with (run / "supervisor.log").open("a", encoding="utf-8") as log:
+        log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} recovered by PID {os.getpid()}: {reason}"
+                  f"{'; powered off its QEMU' if ended else ''}\n")
+    (run / "state.json").unlink(missing_ok=True)
+    (run / "stopped").touch()
+    return ended
+
+
+def recover_stale(vm):
+    """Clean up the runs of bundle `vm` that an unclean stop left behind (a supervisor killed by
+    Task Manager, a logoff or a host crash): with no supervisor alive, a state.json without a
+    stopped marker is stale. Returns the recovered run directories."""
+    runs = [s.parent for s in (Path(vm) / ".windows-runs").glob("*/state.json")
+            if not (s.parent / "stopped").exists()]
+    if not runs or supervisor_alive(vm):
+        return []
+    for run in runs:
+        _recover_run(run, "its supervisor had exited without finishing the run")
+    return runs
+
+
+def _kill_on_close_job():
+    """A job object that ends its processes when its last handle closes. Only the supervisor
+    holds it, and Windows closes it when the supervisor exits for any reason, so QEMU and the USB
+    helpers cannot outlive their supervisor and keep the phone's disk open. Returns (assign,
+    close); without a job (an error is printed) assign does nothing and the run goes on."""
+    import ctypes
+    from ctypes import wintypes as wt
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("per_process_user_time", ctypes.c_int64), ("per_job_user_time", ctypes.c_int64),
+                    ("limit_flags", wt.DWORD), ("min_working_set", ctypes.c_size_t),
+                    ("max_working_set", ctypes.c_size_t), ("active_process_limit", wt.DWORD),
+                    ("affinity", ctypes.c_size_t), ("priority_class", wt.DWORD), ("scheduling_class", wt.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("basic", Basic), ("io", ctypes.c_uint64 * 6), ("process_memory_limit", ctypes.c_size_t),
+                    ("job_memory_limit", ctypes.c_size_t), ("peak_process_memory", ctypes.c_size_t),
+                    ("peak_job_memory", ctypes.c_size_t)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wt.HANDLE
+    k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wt.LPCWSTR)
+    k32.SetInformationJobObject.argtypes = (wt.HANDLE, ctypes.c_int, ctypes.c_void_p, wt.DWORD)
+    k32.AssignProcessToJobObject.argtypes = (wt.HANDLE, wt.HANDLE)
+    k32.CloseHandle.argtypes = (wt.HANDLE,)
+    limits = Extended()
+    limits.basic.limit_flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    job = k32.CreateJobObjectW(None, None)
+    # 9: JobObjectExtendedLimitInformation
+    if not job or not k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        print(f"No kill-on-close job ({ctypes.WinError(ctypes.get_last_error())}); QEMU could outlive "
+              "this supervisor", flush=True)
+        if job:
+            k32.CloseHandle(job)
+        return (lambda process: None), (lambda: None)
+
+    def assign(process):
+        if not k32.AssignProcessToJobObject(job, int(process._handle)):
+            print(f"Could not tie PID {process.pid} to the supervisor "
+                  f"({ctypes.WinError(ctypes.get_last_error())})", flush=True)
+
+    return assign, lambda: k32.CloseHandle(job)
+
+
 def usb_device(usbip_port, timeout=0.5):
     """Return (vendor, product) from a USB/IP devlist without importing the device."""
     with socket.create_connection(("127.0.0.1", usbip_port), timeout) as sock, sock.makefile("rb") as stream:
@@ -422,6 +580,9 @@ def _start_worker(run):
                 usbip = (usbip_tool(env, f"tcp:{ports['vusb']}", "--port", ports["usbip"])
                          if "usbip" in ports else None)
 
+                add_to_job, close_job = _kill_on_close_job()
+                resources.callback(close_job)
+
                 def spawn(key, argv, cwd, *release):
                     with (run / f"{key}.log").open("wb") as log:
                         for port_key in release:
@@ -431,6 +592,7 @@ def _start_worker(run):
                         children[key] = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                                          stdout=log, stderr=subprocess.STDOUT,
                                                          creationflags=subprocess.CREATE_NO_WINDOW)
+                    add_to_job(children[key])
 
                 _check_workers(run, children)
                 qemu_ports = ("qmp", "vusb") if opts.vusb_port else ("qmp",)
@@ -544,18 +706,32 @@ def start(options):
     raise RuntimeError(f"VM startup failed; see {run / 'supervisor.log'}")
 
 
-def stop(run):
-    """Ask the run's supervisor to QMP quit and reap only its own children."""
+def stop(run, grace=3):
+    """Ask the run's supervisor to QMP quit and reap only its own children. A run whose supervisor
+    is gone (no process holds the bundle lock for `grace` seconds) is finished here instead."""
     run = Path(run).resolve()
     if not (run / "launch.json").is_file():
         raise ValueError(f"not a Windows VM run: {run}")
-    if not (run / "stopped").exists():
-        (run / "stop").touch()
-        deadline = time.monotonic() + 40
-        while not (run / "stopped").exists():
-            if time.monotonic() >= deadline:
-                raise TimeoutError(f"VM supervisor did not finish stopping; see {run / 'supervisor.log'}")
-            time.sleep(0.1)
+    if (run / "stopped").exists():
+        return
+    vm = Path(json.loads((run / "launch.json").read_text(encoding="utf-8"))["vm"])
+    (run / "stop").touch()
+    deadline = time.monotonic() + 40
+    orphaned_since = None
+    while not (run / "stopped").exists():
+        now = time.monotonic()
+        if supervisor_alive(vm):
+            orphaned_since = None
+        elif orphaned_since is None:
+            orphaned_since = now
+        elif now - orphaned_since >= grace:
+            # Startup holds the lock before it writes state.json, and shutdown writes stopped
+            # right after it lets go, so a free lock for this long means no supervisor.
+            _recover_run(run, "stop requested and no supervisor was running")
+            return
+        if now >= deadline:
+            raise TimeoutError(f"VM supervisor did not finish stopping; see {run / 'supervisor.log'}")
+        time.sleep(0.1)
 
 
 def main():

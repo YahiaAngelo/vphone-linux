@@ -11,9 +11,17 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx};
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT};
+use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, UnlockFile};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
+    TerminateProcess, WaitForSingleObject,
+};
 use windows_sys::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation, TIME_ZONE_ID_INVALID};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
 use std::os::windows::io::AsRawHandle;
@@ -22,6 +30,10 @@ const QMP_TIMEOUT: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(200);
 const START_TIMEOUT: f64 = 180.0;
 pub const PAUSE_READY: &str = "pause-on-minimize";
+/// How long a stop request waits with no supervisor holding the bundle lock before it finishes the
+/// run itself (startup takes the lock before it writes state.json; shutdown writes stopped right
+/// after it lets go).
+const ORPHAN_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Serialize, Deserialize)]
 pub struct Launch {
@@ -102,7 +114,9 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
+/// The bundle's live normal or setup run, after finishing any run an unclean stop left behind.
 pub fn active(vm: &Path) -> io::Result<Option<(PathBuf, State)>> {
+    recover_stale(vm)?;
     let entries = match fs::read_dir(vm.join(".windows-runs")) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -125,6 +139,107 @@ pub fn active(vm: &Path) -> io::Result<Option<(PathBuf, State)>> {
         active = Some((dir, state));
     }
     Ok(active)
+}
+
+struct Handle(HANDLE);
+impl Drop for Handle {
+    fn drop(&mut self) { unsafe { CloseHandle(self.0) }; }
+}
+
+/// Whether process `pid` still runs.
+pub fn process_alive(pid: u32) -> bool {
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if raw.is_null() { return false; }
+    let process = Handle(raw);
+    unsafe { WaitForSingleObject(process.0, 0) == WAIT_TIMEOUT }
+}
+
+/// Whether a supervisor (Warwin.exe's or tools/windows_vm.py's) runs for bundle `vm`: each holds
+/// an exclusive lock on the first byte of .windows-qemu.lock from before it writes state.json until
+/// after QEMU is gone, and Windows drops the lock when the process dies, however it dies.
+pub fn supervisor_alive(vm: &Path) -> bool {
+    let Ok(file) = fs::OpenOptions::new().read(true).append(true).open(vm.join(".windows-qemu.lock")) else {
+        return false;
+    };
+    let mut overlapped = unsafe { std::mem::zeroed() };
+    let handle = file.as_raw_handle();
+    if unsafe { LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &mut overlapped) } == 0 {
+        return true;
+    }
+    unsafe { UnlockFile(handle, 0, 0, 1, 0) };
+    false
+}
+
+/// Powers off a QEMU whose supervisor died: QMP quit, else terminate it, but only a process that
+/// is this run's QEMU executable (the PID may have been reused since).
+fn end_orphan_qemu(state: &Value, launch: &Value) -> bool {
+    let Some(pid) = state["pids"]["qemu"].as_u64().and_then(|pid| u32::try_from(pid).ok()) else { return false };
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() { return false; }
+    let process = Handle(raw);
+    if unsafe { WaitForSingleObject(process.0, 0) } != WAIT_TIMEOUT { return false; }
+    if let (Some(port), Some(name)) = (state["ports"]["qmp"].as_u64().and_then(|p| u16::try_from(p).ok()), launch["name"].as_str()) {
+        if Qmp::connect(port, name).and_then(|mut qmp| qmp.call("quit", json!({}))).is_ok()
+            && unsafe { WaitForSingleObject(process.0, 8000) } != WAIT_TIMEOUT {
+            return true;
+        }
+    }
+    let mut image = vec![0u16; 32768];
+    let mut size = image.len() as u32;
+    if unsafe { QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, image.as_mut_ptr(), &mut size) } == 0 {
+        return false;
+    }
+    let image = PathBuf::from(String::from_utf16_lossy(&image[..size as usize]));
+    let ours = launch["qemu"].as_str().is_some_and(|qemu| {
+        matches!((fs::canonicalize(&image), fs::canonicalize(qemu)), (Ok(a), Ok(b)) if a == b)
+    });
+    if !ours { return false; }
+    unsafe {
+        TerminateProcess(process.0, 1);
+        WaitForSingleObject(process.0, 8000);
+    }
+    true
+}
+
+/// Finishes a run whose supervisor is gone: powers off its QEMU if it still runs, then publishes
+/// the end state the supervisor would have (no state.json, a stopped marker).
+fn recover_run(dir: &Path, reason: &str) -> io::Result<bool> {
+    let read = |name: &str| fs::read(dir.join(name)).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let ended = match (read("state.json"), read("launch.json")) {
+        (Some(state), Some(launch)) => end_orphan_qemu(&state, &launch),
+        _ => false,
+    };
+    let mut log = fs::OpenOptions::new().create(true).append(true).open(dir.join("supervisor.log"))?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    writeln!(log, "unix time {now}: recovered by PID {}: {reason}{}", std::process::id(),
+        if ended { "; powered off its QEMU" } else { "" })?;
+    match fs::remove_file(dir.join("state.json")) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    fs::File::create(dir.join("stopped"))?;
+    Ok(ended)
+}
+
+/// Finishes the runs of bundle `vm` that an unclean stop left behind (a supervisor ended by Task
+/// Manager, a logoff or a host crash): with no supervisor alive, a state.json without a stopped
+/// marker is stale. Returns the recovered run directories.
+pub fn recover_stale(vm: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(vm.join(".windows-runs")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut stale = Vec::new();
+    for entry in entries {
+        let dir = entry?.path();
+        if crate::status::alive(&dir) { stale.push(dir); }
+    }
+    if stale.is_empty() || supervisor_alive(vm) { return Ok(Vec::new()); }
+    for dir in &stale {
+        recover_run(dir, "its supervisor had exited without finishing the run")?;
+    }
+    Ok(stale)
 }
 
 pub fn remove_pause_marker(dir: &Path) -> io::Result<()> {
@@ -165,13 +280,29 @@ pub fn launch(vm: &Path, paths: &Paths, icon: PathBuf, headless: bool) -> io::Re
     unreachable!()
 }
 
+/// Asks the run's supervisor to QMP quit. A run whose supervisor is gone is finished here instead.
 pub fn power_off(dir: &Path) -> io::Result<()> {
-    if !dir.join("launch.json").is_file() {
-        return Err(io::Error::other(format!("not a Windows VM run: {}", dir.display())));
-    }
-    if !dir.join("stopped").is_file() {
-        fs::File::create(dir.join("stop"))?;
-        wait_stopped(dir, Duration::from_secs(40))?;
+    let launch = fs::read(dir.join("launch.json")).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .ok_or_else(|| io::Error::other(format!("not a Windows VM run: {}", dir.display())))?;
+    if dir.join("stopped").is_file() { return Ok(()); }
+    let vm = PathBuf::from(launch["vm"].as_str().unwrap_or_default());
+    fs::File::create(dir.join("stop"))?;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut orphaned_since = None;
+    while !dir.join("stopped").is_file() {
+        let now = Instant::now();
+        if supervisor_alive(&vm) {
+            orphaned_since = None;
+        } else if orphaned_since.is_some_and(|since: Instant| now - since >= ORPHAN_GRACE) {
+            recover_run(dir, "stop requested and no supervisor was running")?;
+            return Ok(());
+        } else if orphaned_since.is_none() {
+            orphaned_since = Some(now);
+        }
+        if now >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("VM supervisor did not finish stopping; see {}", dir.join("supervisor.log").display())));
+        }
+        thread::sleep(POLL);
     }
     Ok(())
 }
@@ -248,6 +379,35 @@ impl Drop for OwnedQemu {
         eprintln!("QMP did not stop QEMU; terminating owned process");
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// A job object that ends its processes when its handle closes. Only the supervisor holds it and
+/// Windows closes it when the supervisor exits for any reason, so QEMU cannot outlive its
+/// supervisor and keep the phone's disk open. Without one (an error is logged) the run goes on.
+struct KillOnClose(Handle);
+impl KillOnClose {
+    fn new() -> Option<Self> {
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            eprintln!("No kill-on-close job ({}); QEMU could outlive this supervisor", io::Error::last_os_error());
+            return None;
+        }
+        let job = Handle(raw);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if unsafe { SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) } == 0 {
+            eprintln!("No kill-on-close job ({}); QEMU could outlive this supervisor", io::Error::last_os_error());
+            return None;
+        }
+        Some(Self(job))
+    }
+
+    fn assign(&self, child: &Child) {
+        if unsafe { AssignProcessToJobObject((self.0).0, child.as_raw_handle()) } == 0 {
+            eprintln!("Could not tie PID {} to the supervisor ({})", child.id(), io::Error::last_os_error());
+        }
     }
 }
 
@@ -485,7 +645,10 @@ fn run_supervisor(dir: &Path, launch: Launch) -> io::Result<()> {
     let log2 = log.try_clone()?;
     println!("$ {cmd:?}");
     drop(reserve);
+    // Declared before `qemu`, so it closes (ending a QEMU that is somehow left) after OwnedQemu's quit.
+    let job = KillOnClose::new();
     let child = cmd.stdin(Stdio::null()).stdout(log).stderr(log2).creation_flags(CREATE_NO_WINDOW).spawn()?;
+    if let Some(job) = &job { job.assign(&child); }
     let mut qemu = OwnedQemu { child, port, name: launch.name.clone() };
     loop {
         if stop.is_file() { return Ok(()); }
@@ -525,9 +688,157 @@ pub fn supervise(dir: &Path) -> io::Result<()> {
     result
 }
 
+/// Runs and supervisors without QEMU for the lifecycle tests: a scratch bundle, a sleeping
+/// stand-in "QEMU" and a supervisor thread that follows the run-directory protocol.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub struct Scratch(pub PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    /// A bundle with an empty run normal-1 (short paths: the run's v.sock must fit 107 bytes).
+    pub fn scratch() -> (Scratch, PathBuf) {
+        let vm = env::current_dir().unwrap().join(format!(".lc-{}", &vm_config::nonce().unwrap()[..8]));
+        let run = vm.join(".windows-runs").join("normal-1");
+        fs::create_dir_all(&run).unwrap();
+        (Scratch(vm), run)
+    }
+
+    pub fn ping() -> PathBuf {
+        PathBuf::from(env::var_os("SystemRoot").unwrap()).join("System32").join("PING.EXE")
+    }
+
+    pub fn sleeper() -> Child {
+        Command::new(ping()).args(["-n", "120", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    pub fn wait_exit(child: &mut Child, timeout: Duration) -> bool {
+        let end = Instant::now() + timeout;
+        while Instant::now() < end {
+            if child.try_wait().unwrap().is_some() { return true; }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    /// launch.json and state.json as a supervisor writes them, with `qemu` as the run's QEMU.
+    pub fn write_run(run: &Path, qemu: &Child) {
+        let vm = run.parent().unwrap().parent().unwrap();
+        fs::write(run.join("launch.json"), json!({
+            "vm": vm, "qemu": ping(), "name": "warwin-test", "ports": {"qmp": null}, "mode": "normal",
+            "timeout": 180.0, "no_gfx": false, "headless": true, "inferno_mux": null, "cid": 3,
+            "vsock_uds": run.join("v.sock"),
+        }).to_string()).unwrap();
+        fs::write(run.join("state.json"), json!({
+            "vm": vm, "run": run, "mode": "normal", "ports": {"qmp": 1}, "ecid": "0x1",
+            "initial_usb": null, "pids": {"qemu": qemu.id()},
+        }).to_string()).unwrap();
+    }
+
+    pub fn hold_lock(vm: &Path) -> fs::File {
+        let lock = fs::OpenOptions::new().read(true).append(true).create(true).open(vm.join(".windows-qemu.lock")).unwrap();
+        let mut overlapped = unsafe { std::mem::zeroed() };
+        assert_ne!(unsafe { LockFileEx(lock.as_raw_handle(), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0, 1, 0, &mut overlapped) }, 0);
+        lock
+    }
+
+    /// A supervisor that holds the bundle lock until a stop request, then ends its QEMU and
+    /// publishes stopped, as Warwin.exe's and windows_vm.py's do.
+    pub fn fake_supervisor(run: PathBuf, mut qemu: Child) -> thread::JoinHandle<()> {
+        let lock = hold_lock(run.parent().unwrap().parent().unwrap());
+        thread::spawn(move || {
+            while !run.join("stop").is_file() { thread::sleep(Duration::from_millis(50)); }
+            let _ = qemu.kill();
+            let _ = qemu.wait();
+            drop(lock);
+            let _ = fs::remove_file(run.join("state.json"));
+            fs::File::create(run.join("stopped")).unwrap();
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::test_support::*;
+
+    #[test]
+    fn a_live_supervisor_keeps_its_run() {
+        let (scratch, run) = scratch();
+        let mut qemu = sleeper();
+        write_run(&run, &qemu);
+        let lock = hold_lock(&scratch.0);
+        assert!(supervisor_alive(&scratch.0));
+        assert!(recover_stale(&scratch.0).unwrap().is_empty());
+        assert!(run.join("state.json").is_file() && process_alive(qemu.id()));
+        drop(lock);
+        assert!(!supervisor_alive(&scratch.0));
+        let _ = qemu.kill();
+        let _ = qemu.wait();
+    }
+
+    #[test]
+    fn a_stale_run_is_finished_and_its_qemu_powered_off() {
+        let (scratch, run) = scratch();
+        let mut qemu = sleeper();
+        write_run(&run, &qemu);
+        assert_eq!(recover_stale(&scratch.0).unwrap(), vec![run.clone()]);
+        assert!(run.join("stopped").is_file() && !run.join("state.json").exists());
+        assert!(wait_exit(&mut qemu, Duration::from_secs(10)), "the orphaned QEMU still runs");
+        assert!(fs::read_to_string(run.join("supervisor.log")).unwrap().contains("recovered by PID"));
+        assert!(active(&scratch.0).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_process_that_is_not_the_runs_qemu_is_left_alone() {
+        let (scratch, run) = scratch();
+        let mut other = Command::new(env::var_os("ComSpec").unwrap()).args(["/c", "pause"]).stdin(Stdio::piped())
+            .stdout(Stdio::null()).spawn().unwrap();
+        write_run(&run, &other);
+        assert_eq!(recover_stale(&scratch.0).unwrap().len(), 1);
+        assert!(process_alive(other.id()), "a reused PID was terminated");
+        let _ = other.kill();
+        let _ = other.wait();
+    }
+
+    #[test]
+    fn power_off_finishes_a_run_without_supervisor() {
+        let (_scratch, run) = scratch();
+        let mut qemu = sleeper();
+        write_run(&run, &qemu);
+        let started = Instant::now();
+        power_off(&run).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(15));
+        assert!(run.join("stopped").is_file() && !run.join("state.json").exists());
+        assert!(wait_exit(&mut qemu, Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn power_off_asks_a_live_supervisor() {
+        let (_scratch, run) = scratch();
+        let qemu = sleeper();
+        let pid = qemu.id();
+        write_run(&run, &qemu);
+        let supervisor = fake_supervisor(run.clone(), qemu);
+        power_off(&run).unwrap();
+        supervisor.join().unwrap();
+        assert!(run.join("stopped").is_file() && !process_alive(pid));
+        assert!(!run.join("supervisor.log").exists(), "a live supervisor's run was recovered");
+    }
+
+    #[test]
+    fn the_job_ends_qemu_with_its_supervisor() {
+        let mut qemu = sleeper();
+        let job = KillOnClose::new().unwrap();
+        job.assign(&qemu);
+        assert!(process_alive(qemu.id()));
+        drop(job);
+        assert!(wait_exit(&mut qemu, Duration::from_secs(5)), "QEMU outlived its job");
+    }
 
     #[test]
     fn accepts_existing_python_launch_files() {
