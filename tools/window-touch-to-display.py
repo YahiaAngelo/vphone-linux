@@ -208,6 +208,9 @@ def aggregate(trials):
             "first_guest_frame_before_desktop_delta_ms": distribution([
                 r["first_change_ns"] - r["guest_frames_before_first_change_ns"][0] for r in ok
                 if r["guest_frames_before_first_change_ns"]]),
+            "nearest_guest_frame_before_desktop_delta_ms": distribution([
+                r["first_change_ns"] - r["guest_frames_before_first_change_ns"][-1] for r in ok
+                if r["guest_frames_before_first_change_ns"]]),
             "per_trial_max_changed_desktop_gap_ms": distribution([
                 max(r["changed_desktop_gap_ns"]) for r in ok
                 if r["changed_desktop_gap_ns"] and not r["accumulated_desktop_updates"]]),

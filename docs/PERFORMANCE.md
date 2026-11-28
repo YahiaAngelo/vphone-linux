@@ -856,6 +856,43 @@ was 99.20 ms. The single 13.60 ms wheel delivery outlier spent 13.56 ms before H
 not waiting for the advertised endpoint interval. Evidence:
 `D:/warwin/dev/logs/perf/inputlag-tune2/control-{drag125,drag1000,wheel}.json`.
 
+The `bInterval=1` arm (touchscreen and keyboard) had 20 quiet 125 Hz drags:
+post → changed desktop **131.32/244.28/283.59 ms** median/p95/max,
+HID report → first guest graphics notification **106.07/147.96/218.95 ms**, and
+callback → report **0.10/0.12/1.89 ms**. The nearest notification preceding changed
+pixels was **4.29/6.58/6.95 ms** earlier, with two candidate notifications per trial at
+the median. That is not a frame-ID match or a measurement of swapchain delay.
+The data locate the large delay downstream of HID, often before even the first notification,
+without dividing guest input dispatch, render and host presentation exactly.
+
+Wheel post → desktop fell from 178.29/231.03 to 153.07/162.36 ms median/p95, and p95
+of the longest changed-frame gap fell from 99.20 to 77.00 ms. The wheel already spent
+0.03 ms median from enqueue to report in both arms; other-host load fell from 4.83 to
+1.74 cores, so this is **not** a win for faster touchscreen polling. In the control wheel
+samples alone, latency medians split at 4.83 other-host cores were 166.67 ms (at/below)
+and 187.24 ms (above); the Pearson correlation was 0.82, descriptive of that run only.
+Raw data: `D:/warwin/dev/logs/perf/inputlag-tune2/fast-hid-{drag125,wheel}.json`.
+
+The standard Settings scroll benchmark's gap95 was not lower in the fast HID arm:
+control 568.8/979.0/433.3 ms (other-host cores 1.24/1.04/4.69), fast
+533.6/605.9/913.9 ms (2.19/1.97/1.82). Those are all three runs in recording order,
+not percentiles; the run-to-run spread and differing host loads preclude a useful claim.
+
+The keyboard measured a clear change even at higher competing host load. Three
+independent 15-character bursts at 12 ms per character, posted after unlock
+(no touch input during the test), yielded:
+
+| High-speed boot keyboard interval | Callback → press report, per-burst median / p95 (ms) | Other-host cores |
+| --- | --- | --- |
+| 8 ms (stock keyboard interval, keep-moves boot) | 57.36 / 86.14; 63.12 / 91.31; 59.55 / 87.91 | 3.13; 2.71; 3.18 |
+| 125 µs (fast HID boot) | 0.10 / 28.26; 0.08 / 0.13; 0.08 / 0.46 | 4.00; 4.51; 3.67 |
+
+All six bursts delivered all 15 presses without overflow and ended with the all-keys-up
+report. With 15 observations per burst, nearest-rank p95 is also the maximum. These
+measure HID reports, not changed text pixels; Settings' accessibility search field
+query failed during the campaign. Raw data:
+`D:/warwin/dev/logs/perf/inputlag-tune2/{fast-hid,keep-moves}-keyboard-hid-only.json`.
+
 ## Windows package size
 
 `llvm-objdump -p` found each of the 65 staged creation PE images reachable from the
