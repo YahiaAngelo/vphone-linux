@@ -150,6 +150,10 @@ def qemu_env(options, base):
     # Poll the boot keyboard every 125 us instead of 8 ms: key presses reach iOS in ~0.1 ms
     # instead of ~60 ms (docs/PERFORMANCE.md, input). VPHONE_KBD_FAST_POLL=0 restores the 8 ms interval.
     env.setdefault("VPHONE_KBD_FAST_POLL", "1")
+    # Keep each touch contact's start and end when the HID poller catches up after a stall, so a
+    # two-finger drag from the bottom edge no longer falls back to Home (false Home 2/2 boots off,
+    # 0/2 on; normal Home, Back, Control Center unchanged). VPHONE_TOUCH_PRESERVE_EDGES=0 turns it off.
+    env.setdefault("VPHONE_TOUCH_PRESERVE_EDGES", "1")
     # The TCG switches run-vphone.sh sets (docs/PERFORMANCE.md, "Launcher switches"):
     # 16 KiB target pages with the page-count range-flush check, checked cross-page links,
     # inline return-address prefetch, and broadcast TLB flushes as a barrier. Each one's
