@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -194,12 +195,32 @@ class _PhoneWindow:
         return bool(hwnd and self.IsIconic(hwnd))
 
 
+def _offer_host_clock(cid, vsock):
+    """The guest's clock stood still while paused and timed may take hours to notice: offer it
+    the host's time (vphoned's time.clock, as the Linux window does every minute)."""
+    from vphoned_client import rpc
+
+    for attempt in range(3):
+        try:
+            answer = rpc(cid, vsock, "time.clock", timeout=30, time=time.time())
+        except (OSError, ValueError) as exc:
+            if attempt == 2:
+                print(f"Could not give iOS the host's time: {exc}", flush=True)
+            time.sleep(2)
+        else:
+            if answer.get("changed"):
+                print(f"Moved the iOS clock {answer.get('offset', 0):.0f} s to the host's time", flush=True)
+            return
+
+
 class _IdlePause:
-    def __init__(self, pid, run, ports, name):
+    def __init__(self, pid, run, ports, name, cid, vsock):
         self.window = _PhoneWindow(pid)
         self.ready = run / PAUSE_READY
         self.ports = ports
         self.name = name
+        self.cid = cid
+        self.vsock = vsock
         self.owned = False
         self.minimized = False
         self.retry_at = 0
@@ -220,6 +241,9 @@ class _IdlePause:
                     elif not minimized and state == "paused":
                         command("cont")
                         print("Resumed iOS", flush=True)
+                        if self.vsock:
+                            threading.Thread(target=_offer_host_clock, args=(self.cid, self.vsock),
+                                             daemon=True).start()
             if not minimized:
                 self.owned = False
             self.minimized = minimized
@@ -332,7 +356,8 @@ def _start_worker(run):
                     "initial_usb": usb_label(device) if "usbip" in ports else None,
                     "pids": {key: child.pid for key, child in children.items()},
                 })
-                pause = (_IdlePause(children["qemu"].pid, run, ports, name)
+                pause = (_IdlePause(children["qemu"].pid, run, ports, name, opts.cid,
+                                    str(opts.vsock_uds) if opts.vsock_uds else None)
                          if mode == "normal" and not (opts.headless or opts.no_gfx)
                          and env.get("WARWIN_PAUSE_ON_MINIMIZE", "1") != "0" else None)
                 while children["qemu"].poll() is None and not (run / "stop").exists():

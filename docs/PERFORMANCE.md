@@ -111,6 +111,10 @@ See [ADVANCED.md](ADVANCED.md#background-services):
   out, about 10 screens per frame; at 448 they are aliased. Copies fell from about 246 million to
   1.3 million texels per 30 s at idle.
 - **Reduce Motion** and **Reduce Transparency**.
+  On Windows at 1x (final-1, iOS 26.6.2), one pass each with Reduce Motion off and on
+  (`warwin-sim.py ui reduce-motion`) showed no speed gain. Settings launched in 8.6 s with it off
+  and 12.3 s with it on, with 147 and 170 guest frames. The app switcher took 48 and 55 frames.
+  Evidence: `D:/warwin/dev/logs/idle-smart3/motion.log`.
 
 ### Host GPU
 
@@ -199,6 +203,12 @@ to 2.5x (the first Settings scroll of a boot is the slowest), so read small diff
   `EfficiencyClass=0` on all 16 logical processors (eight physical cores). Preferred-core
   scheduling ranks differ, but they are not separate performance/efficiency cores.
   Evidence: `D:/warwin/dev/logs/idle-smart/topology.json`.
+- **A minimized iPhone window pauses the VM** (`tools/windows_vm.py`, QMP `stop`/`cont`). On final-1
+  at 1x, idle QEMU used 0.56-0.78 of a core over 60 s windows while shown, and 0.001-0.002 while
+  minimized. After 10 min 55 s paused, the guest rendered and vphoned answered with no panic, and
+  the guest clock was 654 s behind until the supervisor's `time.clock` offer, added after this run.
+  A later 2-minute pause was corrected within 4 s of restore.
+  Evidence: `D:/warwin/dev/logs/idle-smart3/` (`pause.log`, `restore3.log`, `clockfix.log`).
 - **From 3x on, the frame rate was bound by the GPU reading guest memory.** A trace
   (`REIMS_VGPU_TRACE`, `tools/vgpu-trace-analyze.py`) of a warm Settings scroll at 3x: about 10
   command buffers per frame on one serial queue, busy 70% of the time, while every present imports

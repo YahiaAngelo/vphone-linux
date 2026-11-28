@@ -142,7 +142,11 @@ resumes it. Minimizing the Warwin terminal or putting another window in front of
 doesn't pause it. While paused, guest downloads, timers and simulator commands cannot advance.
 Restore the iPhone before using `warwin-sim.py`, or start the phone with
 `WARWIN_PAUSE_ON_MINIMIZE=0` in the environment if it should run while minimized. Headless
-and restore runs are unaffected.
+and restore runs are unaffected. iOS's clock stands still while paused, and iOS's own time
+sync left it up to 11 minutes behind, sometimes for longer than 10 minutes. On resume, the
+supervisor therefore sends the host's time through vphoned (`time.clock`), as the Linux
+window does every minute; `supervisor.log` in the run directory records "Moved the iOS clock N
+s to the host's time".
 
 Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
 buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on

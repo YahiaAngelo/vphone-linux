@@ -13,6 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import windows_vm
 
 
+class ImmediateThread:
+    """Runs the clock offer at start(), so a test sees it."""
+
+    def __init__(self, target, args, daemon):
+        self.target, self.args = target, args
+
+    def start(self):
+        self.target(*self.args)
+
+
 class IdlePauseTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent.parent)
@@ -26,7 +36,11 @@ class IdlePauseTest(unittest.TestCase):
         self.enterContext(redirect_stdout(StringIO()))
         self.enterContext(patch.object(windows_vm, "_qmp", self.qmp))
         self.window = self.enterContext(patch.object(windows_vm, "_PhoneWindow")).return_value
-        self.pause = windows_vm._IdlePause(123, self.run, {}, "phone")
+        self.offered = []
+        self.enterContext(patch.object(windows_vm, "_offer_host_clock",
+                                       lambda cid, vsock: self.offered.append((cid, vsock))))
+        self.enterContext(patch.object(windows_vm.threading, "Thread", ImmediateThread))
+        self.pause = windows_vm._IdlePause(123, self.run, {}, "phone", 3, "v.sock")
 
     @contextmanager
     def qmp(self, _ports, _name):
@@ -54,12 +68,14 @@ class IdlePauseTest(unittest.TestCase):
         self.set_minimized(False)
         self.set_minimized(False)
         self.assertEqual(self.commands, ["query-status", "stop", "query-status", "cont"])
+        self.assertEqual(self.offered, [(3, "v.sock")])
 
     def test_do_not_resume_a_manual_pause(self):
         self.status = "paused"
         self.set_minimized(True)
         self.set_minimized(False)
         self.assertEqual(self.commands, ["query-status"])
+        self.assertEqual(self.offered, [])
         self.assertEqual(self.status, "paused")
 
     def test_disarm_resumes_without_restoring_the_window(self):
