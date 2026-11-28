@@ -3,6 +3,7 @@
 //! and its display, boots it with friendly progress, then shows live status with [s]creenshot,
 //! [i]nstall app, [g]lass effects, [r]estart, [d]etach and [q]uit.
 
+mod bootlog;
 mod dialog;
 mod guest;
 mod job;
@@ -750,6 +751,8 @@ impl App<'_> {
             }
         };
         let mut creation = Creation::default();
+        // The first boot ("booted" step) runs as a normal-* run of the new phone.
+        let mut first_boot = bootlog::Follow::new(&self.phone_dir(name), true);
         let mut error = None;
         let mut tail: VecDeque<String> = VecDeque::new();
         let mut stopping: Option<Instant> = None;
@@ -789,7 +792,11 @@ impl App<'_> {
                 match creation.line(&line) {
                     Action::Step(label) => {
                         let hint = phone::create_hint(&label);
-                        steps.begin(label);
+                        first_boot.live = label == phone::CREATE_STEPS[phone::CREATE_STEPS.len() - 1].1;
+                        match phone::CREATE_STEPS.iter().position(|(_, l, _)| *l == label) {
+                            Some(i) => steps.begin(format!("{}/{}  {label}", i + 1, phone::CREATE_STEPS.len())),
+                            None => steps.begin(label),
+                        }
                         if !hint.is_empty() {
                             steps.detail(hint);
                         }
@@ -800,6 +807,9 @@ impl App<'_> {
                     Action::Error(t) => error = Some(t),
                     Action::Run(_) | Action::Ready(_) | Action::Ignore => {}
                 }
+            }
+            if stopping.is_none() {
+                first_boot.tick(steps);
             }
             steps.tick();
             match stopping {
@@ -864,6 +874,7 @@ impl App<'_> {
         let path = self.phone_dir(name);
         let started = Instant::now();
         let already = phone::active_run(&path);
+        let mut ios = bootlog::Follow::new(&path, already.is_none());
         steps.begin(if already.is_some() { "Connecting to the running phone" } else { "Preparing" });
         let spawn = if python {
             let mut command = self.setup(Some(name));
@@ -924,6 +935,7 @@ impl App<'_> {
                     Action::Step(label) => {
                         guest_up |= label.starts_with("Unlocking") || label.starts_with("Giving apps");
                         let booting = label == "Booting iOS";
+                        ios.live = booting;
                         steps.begin(label);
                         if booting {
                             steps.detail("usually 1-3 minutes");
@@ -938,6 +950,7 @@ impl App<'_> {
                     Action::Ignore => {}
                 }
             }
+            ios.tick(steps);
             steps.tick();
             if let Some(Key::Char('q') | Key::Interrupt) = console.key(Duration::from_millis(50)) {
                 if job.cancel_native() {
