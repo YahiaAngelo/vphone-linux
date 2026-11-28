@@ -19,7 +19,7 @@ use std::os::windows::io::AsRawHandle;
 
 const QMP_TIMEOUT: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(200);
-const START_TIMEOUT: u64 = 180;
+const START_TIMEOUT: f64 = 180.0;
 pub const PAUSE_READY: &str = "pause-on-minimize";
 
 #[derive(Serialize, Deserialize)]
@@ -29,7 +29,8 @@ pub struct Launch {
     pub name: String,
     ports: LaunchPorts,
     mode: String,
-    timeout: u64,
+    // Python represents an explicitly supplied windows_vm.py --timeout as a float.
+    timeout: f64,
     no_gfx: bool,
     pub headless: bool,
     inferno_mux: Option<PathBuf>,
@@ -342,6 +343,9 @@ fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
 }
 
 fn run_supervisor(dir: &Path, launch: Launch) -> io::Result<()> {
+    let deadline = Duration::try_from_secs_f64(launch.timeout).ok()
+        .and_then(|timeout| Instant::now().checked_add(timeout))
+        .ok_or_else(|| io::Error::other("invalid supervisor startup timeout"))?;
     let lock = fs::OpenOptions::new().read(true).append(true).create(true).open(launch.vm.join(".windows-qemu.lock"))?;
     let mut overlapped = unsafe { std::mem::zeroed() };
     if unsafe { LockFileEx(lock.as_raw_handle(), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
@@ -359,7 +363,6 @@ fn run_supervisor(dir: &Path, launch: Launch) -> io::Result<()> {
     drop(reserve);
     let child = cmd.stdin(Stdio::null()).stdout(log).stderr(log2).creation_flags(CREATE_NO_WINDOW).spawn()?;
     let mut qemu = OwnedQemu { child, port, name: launch.name.clone() };
-    let deadline = Instant::now() + Duration::from_secs(launch.timeout);
     loop {
         if stop.is_file() { return Ok(()); }
         if let Some(code) = qemu.child.try_wait()? {
