@@ -408,7 +408,7 @@ engine wrote four 4 KiB blocks at the start, immediately below 4 GiB, at 4 GiB, 
 and 5 GiB + 4 KiB logical size. That proves large offsets on the supported volume, not a
 dense 5 GiB write or writes to a sealed iOS volume. The injector also buffers its entire
 tar and applies ramdisk-specific deletes and recursive ownership changes; it is not a CFW
-tree writer. No guest disk was modified and there is no accelerated CFW or boot timing.
+tree writer. No offline write was attempted on a guest disk.
 
 **Other transfer costs.** The 5,986 MiB dyld mirror was seeded locally in the baseline;
 39,140 KiB of guest samples and 1,168 KiB of logged changed-block writes crossed SFTP,
@@ -423,6 +423,20 @@ chunks reduced 146,800,640 bytes to 66,110,550 bytes (55%). These byte ratios ar
 guest decode cost or SSH timings. Host probe logs: `dev/tmp/cfwfast-phones/_probe/`
 (`sealed-and-transfer.log`, `sparse-readback.log`, `compression.log`,
 `systemos-compression.log`).
+
+**SSH compression was slower on the scratch phone.** The 5,253,365,760-byte SystemOS
+image expands to 6,372,213,920 bytes of regular-file contents, 6,277,206,907 bytes of
+which are dyld cache files (`dev/tmp/cfwfast-phones/_probe/systemos-inventory.log`). On
+scratch `uv` in the SSH ramdisk with native USB/IP, four parallel SFTP sessions uploaded
+the same four 16 MiB dyld slices into a temporary directory on `/mnt1` each round. Each
+session used 32 KiB writes with up to 32 requests outstanding. Only writes and close were
+timed; SHA-256 was checked on complete readback of all four files after every round.
+Uncompressed / `zlib@openssh.com` / `zlib@openssh.com` / uncompressed took **17.839 /
+19.716 / 19.295 / 17.787 s** respectively. Compression was about **9.5% slower** in this
+upload probe despite shrinking the data on the host. Keep the uncompressed default.
+This was not a full CFW or Home Screen boot test. Logs: `ssh-ab-retry.log` (transfer,
+SHA-256 and guest stop), `ssh-ab-samples.log` (source offsets and hashes), and
+`ssh-{round}-{lane}.log` (negotiated SSH algorithms) under the same probe directory.
 
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
