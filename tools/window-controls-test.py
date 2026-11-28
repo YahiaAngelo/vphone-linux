@@ -35,7 +35,7 @@ def run_gesture(w, trace, fn, settle=1.5):
     tr = il.read_trace(trace, start - 400_000_000)
     pre = sum(1 for x in tr if x[0] < start and x[1] == "frame")
     tr = [x for x in tr if x[0] >= start]
-    r = il.analyze(tr, [p for p in w.posts if p[0] >= start])
+    r = il.analyze(tr, [p for p in w.posts if p[0] >= start], w.guest)
     r["frames_400ms_before"] = pre
     return r, tr
 

@@ -220,13 +220,20 @@ def summary(values):
 
 
 def fingers(args):
-    """touch-cb / touch-rep arguments: (down mask, x0, y0)."""
+    """The down mask and slot 0 as logged (guest pixels in touch-cb, HID axes otherwise)."""
     return int(args[0], 16), int(args[1]), int(args[2])
 
 
-def analyze(trace, posts, settle_from=None):
+def window_fingers(args, guest_mode):
+    """Apply apple_gfx_input_touch's conversion from guest pixels to 15-bit HID axes."""
+    width, height = guest_mode
+    mask, x, y = fingers(args)
+    return mask, min(x, width - 1) * 0x7fff // width, min(y, height - 1) * 0x7fff // height
+
+
+def analyze(trace, posts, guest_mode):
     """Latency of each stage, and the guest's frames, for the posts of one gesture."""
-    cbs = [(t, fingers(a)) for t, k, a in trace if k == "touch-cb"]
+    cbs = [(t, window_fingers(a, guest_mode)) for t, k, a in trace if k == "touch-cb"]
     syncs = [(t, fingers(a)) for t, k, a in trace if k == "touch-sync"]
     reps = [(t, fingers(a)) for t, k, a in trace if k == "touch-rep"]
     frames = [t for t, k, a in trace if k == "frame"]
@@ -410,7 +417,7 @@ def main():
     pre = [x for x in trace if x[0] < start]
     trace = [x for x in trace if x[0] >= start]
     posts = [p for p in w.posts if p[0] >= start]
-    r = analyze(trace, posts)
+    r = analyze(trace, posts, w.guest)
     r["frames_400ms_before"] = sum(1 for x in pre if x[1] == "frame")
     r.update(cmd=a.cmd, args={k: v for k, v in vars(a).items() if k not in ("trace", "dir")},
              guest=w.guest, client=w.client())

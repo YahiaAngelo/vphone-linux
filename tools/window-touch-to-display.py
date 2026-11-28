@@ -109,7 +109,7 @@ def trace_window(stream, start, end):
     return sorted(events, key=lambda e: e[0])
 
 
-def input_stages(trace, workload, down, trigger):
+def input_stages(trace, workload, down, trigger, guest_mode):
     if workload == "keys":
         # The workload types lowercase 'x' once: USB HID usage 0x1b.
         for t, k, args in trace:
@@ -118,16 +118,21 @@ def input_stages(trace, workload, down, trigger):
                             and "1b" in a[1:3]), None)
                 return t, None, rep
         return None, None, None
-    callbacks = [(t, il.fingers(a)) for t, k, a in trace if k == "touch-cb" and t >= down]
+    callbacks = [(t, il.window_fingers(a, guest_mode)) for t, k, a in trace if k == "touch-cb" and t >= down]
     initial = next((state for _, state in callbacks if state[0] & 1), None)
     motions = [(t, f) for t, f in callbacks if f[0] & 1 and t >= trigger and
                (workload == "wheel" or f != initial)]
     if not motions:
         return None, None, None
     callback = motions[0][0]
-    syncs = {il.fingers(a): t for t, k, a in trace if k == "touch-sync" and t >= callback}
+    syncs = {}
     for t, k, a in trace:
-        if t < callback or k != "touch-rep":
+        if t < callback:
+            continue
+        if k == "touch-sync":
+            syncs[il.fingers(a)] = t
+            continue
+        if k != "touch-rep":
             continue
         state = il.fingers(a)
         matching = next((c for c, f in motions if c <= t and f == state), None)
@@ -137,8 +142,8 @@ def input_stages(trace, workload, down, trigger):
     return callback, None, None
 
 
-def trial_result(trace, frames, workload, down, trigger, end):
-    cb, sync, report = input_stages(trace, workload, down, trigger)
+def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
+    cb, sync, report = input_stages(trace, workload, down, trigger, guest_mode)
     guest = [t for t, k, _ in trace if k == "frame" and trigger <= t <= end]
     # Include the last baseline; skip desktop compositor presents that didn't change this ROI.
     changed = [b[0] for a, b in zip(frames, frames[1:]) if a[2] != b[2]]
@@ -259,7 +264,7 @@ def main():
                 if bounds(window, a.roi) != region:
                     raise RuntimeError("phone moved or resized during capture")
                 trace = trace_window(input_trace, down, end)
-                trial = trial_result(trace, capture.frames, a.workload, down, trigger, end)
+                trial = trial_result(trace, capture.frames, a.workload, down, trigger, end, window.guest)
                 trial.update(posts=window.posts[:], trace=trace)
                 trials.append(trial)
                 print(f"{i + 1}/{a.samples}: {trial['status']}", flush=True)
