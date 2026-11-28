@@ -37,8 +37,8 @@ class AXRetryTest(unittest.TestCase):
             raise result
         return result
 
-    def test_default_off(self):
-        os.environ.pop("WARWIN_AX_RETRY")
+    def test_zero_turns_retry_off(self):
+        os.environ["WARWIN_AX_RETRY"] = "0"
         self.replies = iter([ax_error(-25215)])
         with self.assertRaises(VphonedError):
             sim.describe_ui(self)

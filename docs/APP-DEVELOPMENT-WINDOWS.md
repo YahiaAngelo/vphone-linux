@@ -243,10 +243,10 @@ as vphoned edge touches: from the plain touchscreen SpringBoard starts no system
 `screen.screenshot` reads black for a few seconds while the switcher animates.
 Text typed before a field has focus is lost: tap the field, wait for it, then `ui type` (or
 `--paste`). RunningBoard can report an app foregrounded before it answers accessibility queries.
-Set `WARWIN_AX_RETRY=1` to opt in to bounded backoff for the transient `AX element query failed`
-(`-25215`/`-25216`) reply in `ui describe`, `ui tap-element` and `ui wait`. A tap is retried only
-when the guest reports that element lookup failed before it could tap; transport timeouts are
-not retried. A failed query does not satisfy `ui wait --gone`.
+`ui describe`, `ui tap-element` and `ui wait` retry the transient `AX element query failed`
+(`-25215`/`-25216`) reply with a bounded backoff (`WARWIN_AX_RETRY=0` turns this off). A tap is
+retried only when the guest reports that element lookup failed before it could tap; transport
+timeouts are not retried. A failed query does not satisfy `ui wait --gone`.
 
 ### Unlock on Windows boots
 

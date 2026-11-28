@@ -231,7 +231,7 @@ def compact(element):
 
 def _ax_rpc(t, method, timeout=90, **params):
     """Retry only an explicit, pre-action flat AX list failure, never an ambiguous dispatch."""
-    if os.environ.get("WARWIN_AX_RETRY") != "1":
+    if os.environ.get("WARWIN_AX_RETRY") == "0":
         return t.rpc(method, timeout=timeout, **params)
 
     # IcliKit queries the verified foreground app's flat AX list before selecting
