@@ -273,4 +273,40 @@ mod tests {
             assert!(read_response(&mut frame, "/").is_err());
         }
     }
+
+    #[test]
+    fn windows_vsock_transport_handles_a_delayed_reply() {
+        let dir = std::env::current_dir().unwrap();
+        let path = dir.join(format!(".v-{}.sock", crate::vm_config::nonce().unwrap()));
+        struct Endpoint(std::path::PathBuf);
+        impl Drop for Endpoint {
+            fn drop(&mut self) { let _ = fs::remove_file(&self.0); }
+        }
+        let endpoint = Endpoint(path);
+        let listener = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        listener.bind(&SockAddr::unix(&endpoint.0).unwrap()).unwrap();
+        listener.listen(1).unwrap();
+        let server = thread::spawn(move || {
+            let (sock, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut wire = BufReader::new(TcpStream::from(sock));
+            let mut input = String::new();
+            wire.read_line(&mut input).unwrap();
+            assert_eq!(input, "CONNECT 1339\n");
+            wire.get_mut().write_all(b"OK 7\n").unwrap();
+            input.clear();
+            wire.read_line(&mut input).unwrap();
+            assert_eq!(input, "GET /v1/health HTTP/1.1\r\n");
+            while input != "\r\n" {
+                input.clear();
+                assert_ne!(wire.read_line(&mut input).unwrap(), 0);
+            }
+            thread::sleep(Duration::from_millis(550));
+            wire.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{\"status\":\"ok\"}").unwrap();
+        });
+        let cancel = AtomicBool::new(false);
+        let result = Guest::new(&endpoint.0).with_cancel(&cancel).healthy(Duration::from_secs(3));
+        server.join().unwrap();
+        assert!(result.unwrap());
+    }
 }
