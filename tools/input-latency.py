@@ -171,25 +171,11 @@ def open_window(vm):
     wins = [w for w in hwnd_of(pid) if w[2].startswith("SDL")]
     if len(wins) != 1:
         raise SystemExit(f"want one SDL window of QEMU {pid}, found {hwnd_of(pid)}")
-    metrics = t.rpc("display.metrics", timeout=30)
-    try:
-        guest = guest_mode(metrics)
-    except SystemExit:
-        # The screen's points: their aspect is the image's, which is all the mapping needs.
-        _, meta = sim.screenshot(t, max_dimension=64)
-        guest = (meta["point_width"], meta["point_height"])
+    # The launcher supplies this exact mode to apple-gfx; UIKit points can be narrower
+    # than the scanout (e.g. the 448x932 aligned 1x mode has 430x932 logical points).
+    width, height = (t.vm / "gfx-res").read_text(encoding="ascii").strip().split("x")
+    guest = int(width), int(height)
     return t, Window(wins[0][0], guest)
-
-
-def guest_mode(metrics):
-    for key in ("pixels", "pixel_size", "size_pixels"):
-        if key in metrics:
-            v = metrics[key]
-            return (v["width"], v["height"]) if isinstance(v, dict) else tuple(v)
-    if "width" in metrics and "height" in metrics:
-        scale = metrics.get("scale", 1)
-        return round(metrics["width"] * scale), round(metrics["height"] * scale)
-    raise SystemExit(f"no pixel size in display.metrics: {metrics}")
 
 
 # ---- the trace ----
