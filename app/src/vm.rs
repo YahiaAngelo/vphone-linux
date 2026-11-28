@@ -400,3 +400,29 @@ pub fn supervise(dir: &Path) -> io::Result<()> {
     fs::File::create(dir.join("stopped"))?;
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_existing_python_launch_files() {
+        let config = json!({
+            "vm": "D:\\phones\\final-1",
+            "qemu": "D:\\runtime\\qemu\\qemu-system-aarch64.exe",
+            "name": "warwin-python-boot",
+            "ports": {"qmp": null},
+            "mode": "normal",
+            "timeout": 180.5,
+            "no_gfx": false,
+            "headless": false,
+            "inferno_mux": "D:\\runtime\\create\\inferno-muxd",
+            "cid": 3,
+            "vsock_uds": "D:\\phones\\final-1\\.windows-runs\\normal-1\\v.sock"
+        });
+        let launch: Launch = serde_json::from_value(config).unwrap();
+        assert_eq!(launch.cid, 3);
+        assert_eq!(launch.timeout, 180.5);
+        assert!(launch.dlls.as_os_str().is_empty());
+    }
+}
