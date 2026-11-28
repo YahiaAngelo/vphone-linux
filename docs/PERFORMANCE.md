@@ -1062,6 +1062,22 @@ A still-changing or dropped-present tail is censored, not counted as settled. Pa
 with settled Settings row displacement from accessibility; pixel-change timing alone does not
 measure scroll velocity. The two-contact bottom-edge test independently checks for false Home.
 
+Fresh A/B/A/B at 1× on one executable (`D:/warwin/dev/logs/perf/gestures-round3-capped/`):
+the two-finger bottom-edge swipe falsely returned to Home in both A boots and neither B boot;
+both arms sent `[3,0]` with 40 reports/trial, and the single-finger Home swipe succeeded in
+all four boots. Screenshots verified Control Center in one A and both B boots, and a left-edge
+Back from General in one valid boot per arm; unavailable or late accessibility observations
+prevent comparing the other trials. The long-press setup did not resolve SpringBoard's Settings
+icon; it was not posted, and the synthetic pinch verified HID contact shape but not guest zoom.
+
+Fractional-wheel DXGI first-change median/p95, in boot order: 162.48/173.20,
+148.71/203.45, 154.21/174.03, 164.36/217.95 ms (other-host cores 0.81/0.54/0.80/2.38).
+Final post → HID lift medians were 39.53/161.78/39.90/160.96 ms; desktop motion settled before
+the cutoff in 1/6, 6/6, 1/6 and 5/6 trials. Under two extra CPU workers the treatment's signed
+Settings displacement was 195/194 points in both boots, stock 176/622 then 484/0. The precision
+mode traded later lift and worse first-change/gap p95 for predictable distance and less visible
+inertia; this does not justify enabling it by default. The HID edge fix is a separate change.
+
 ## Windows package size
 
 `llvm-objdump -p` found each of the 65 staged creation PE images reachable from the
