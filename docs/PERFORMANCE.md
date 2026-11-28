@@ -128,10 +128,22 @@ disabling CommCenter prevents the screen from sleeping; and disabling `cloudd`
 increases retry writes. `audioclocksyncd` was already tested on trimmed iOS 26
 upstream: stopping it saved no measurable host CPU.
 
+Do not infer Store compatibility from the app reaching the foreground.
+Windows' [stock storefront already reports Cannot Connect](APP-DEVELOPMENT-WINDOWS.md#4-debug-network-and-services).
+Upstream's `app_store` group is meant for templates that remove those apps;
+its [Store service allowlist](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/installd_and_store_download_repair.md#store-services-built-in-app-placeholder-downloads)
+repaired built-in app downloads on iOS 27.1, not Apple Account sign-in or
+third-party storefront use on this iOS 26.6.2 guest.
+
 Do not bypass `setup.status`'s `data_migration_done` check to make first-run setup
 look faster. Setup Assistant is skipped after migration, and `launchctl disable`
 overrides take effect at the next boot; moving the existing `trimmed` request
 earlier within that setup boot would not remove the work from that boot.
+Upstream [avoided the Setup Assistant respring](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/setup_assistant_skip.md#the-first-boot-after-a-restore)
+by calling `setup.skip` *during* data migration, then waiting for migration to
+finish. That would skip a restart, not migration itself. Treat it as a
+first-boot experiment on a fresh restore, not a normal-boot optimization;
+the Windows creator's current ordering stays unchanged without that A/B.
 
 Writing `serial=0` to the stopped phone's NVRAM is not a stock Windows A/B:
 `tools/windows_vm.py` runs `nvram-autoboot.py --auto-boot true` before starting
