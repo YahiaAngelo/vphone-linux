@@ -166,5 +166,5 @@ profile-guided build (faster CPU work but no smoother scrolling), are documented
 | `docs/` | Detailed guides; start with `CREATE-ON-WINDOWS.md` and `APP-DEVELOPMENT-WINDOWS.md` |
 | `examples/` | Sample apps (SwiftUI and Objective-C) |
 | `linux-create/` | The Windows and Linux builds of vphone-cli's firmware tools |
-| `qemu/`, `reims-vgpu/`, `metal2vulkan/` | The emulator and the graphics translator (submodules) |
+| `qemu/`, `reims-vgpu/`, `metal2vulkan/` | The emulator and the graphics translator (folders from the forks credited in the README) |
 

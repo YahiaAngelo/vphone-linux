@@ -217,12 +217,13 @@ jobs:
         run: |
           set -e
           bad=0
-          # tracked files whose names look like Apple software or guest state
+          # tracked files whose names look like Apple software or guest state. QEMU's own
+          # firmware images (qemu/pc-bios/, e.g. vof-nvram.bin) are not Apple's and are exempt.
           bad_name() {
             local p
             for p in "$@"; do
-              if git ls-files | grep -iqE "$p"; then
-                git ls-files | grep -iE "$p"
+              if git ls-files | grep -v '^qemu/pc-bios/' | grep -iqE "$p"; then
+                git ls-files | grep -v '^qemu/pc-bios/' | grep -iE "$p"
                 bad=1
               fi
             done

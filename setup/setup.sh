@@ -196,9 +196,11 @@ do_phase sources && {
     git clone --branch "$VPHONE_LINUX_BRANCH" \
       https://github.com/YahiaAngelo/vphone-linux.git "$VSETUP_SRC"
   fi
-  log " Fetching submodules (single level — NOT --recursive)"
-  git -C "$VSETUP_SRC" submodule update --init
-  git -C "$VSETUP_SRC/qemu" submodule update --init util/mlib
+  if [ -f "$VSETUP_SRC/.gitmodules" ]; then  # a published Warwin checkout has plain folders
+    log " Fetching submodules (single level — NOT --recursive)"
+    git -C "$VSETUP_SRC" submodule update --init
+    git -C "$VSETUP_SRC/qemu" submodule update --init util/mlib
+  fi
 }
 
 # --------------------------------------------------------------- 3. build ---

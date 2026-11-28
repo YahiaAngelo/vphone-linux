@@ -7,25 +7,26 @@ The details [SETUP.md](SETUP.md) leaves out.
 `./build.sh` runs these steps.
 
 ```sh
-git clone https://github.com/YahiaAngelo/vphone-linux.git
-cd vphone-linux
-git submodule update --init            # qemu, reims-vgpu, metal2vulkan
-git -C qemu submodule update --init util/mlib
+git clone https://github.com/jprocks101/warwin.git
+cd warwin
 ```
 
-Do **not** use `--recursive`. reims-vgpu has its own `vendor/qemu` submodule, a separate QEMU tree that
-vphone-linux does not use, and QEMU's `roms/` submodules are not needed for this machine.
+`qemu/`, `reims-vgpu/` and `metal2vulkan/` are ordinary folders in this one repository (QEMU's
+`util/mlib` included); there are no submodules to fetch. They come from these forks and upstreams:
 
-The submodules are pinned to these commits (each fork's `vphone` branch):
+| Folder | Fork | Upstream |
+|---|---|---|
+| `qemu` | [YahiaAngelo/qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone) | [ChefKissInc/QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon), plus Inferno's native A64 FP/NEON (ported) |
+| `reims-vgpu` | [YahiaAngelo/reims-vgpu](https://github.com/YahiaAngelo/reims-vgpu) | [steelbrain/reims-vgpu](https://github.com/steelbrain/reims-vgpu) |
+| `metal2vulkan` | [YahiaAngelo/metal2vulkan](https://github.com/YahiaAngelo/metal2vulkan) | [steelbrain/metal2vulkan](https://github.com/steelbrain/metal2vulkan) |
 
-| Submodule | Fork | Upstream | Fork branch | Commit |
-|---|---|---|---|---|
-| `qemu` | [YahiaAngelo/qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone) | [ChefKissInc/QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon) `master` @ `cc4302a9`, plus Inferno's native A64 FP/NEON (`2eed395`, ported) | `vphone` | `74a7cda52b41843da77fc1091c439c03dd56104d` |
-| `reims-vgpu` | [YahiaAngelo/reims-vgpu](https://github.com/YahiaAngelo/reims-vgpu) | [steelbrain/reims-vgpu](https://github.com/steelbrain/reims-vgpu) `development` @ `dabc7cf8` | `vphone-next4` | `310da076ade2ef2a008b287b5bb001e59637878c` |
-| `metal2vulkan` | [YahiaAngelo/metal2vulkan](https://github.com/YahiaAngelo/metal2vulkan) | [steelbrain/metal2vulkan](https://github.com/steelbrain/metal2vulkan) `development` @ `b10227d0` | `vphone-next4` | `82797567b123ed53710000a5dff0aa2d9b90e16b` |
+Large test data is left out to keep the repository small: metal2vulkan's validation corpus
+(`crates/metal2vulkan-validation/corpus`) and reims-vgpu's generated test suite
+(`tests/suite/generated`, `tests/suite/expected`). Take them from the upstream repositories to run
+those test suites.
 
-reims-vgpu's `Cargo.toml` has a `[patch]` section that takes metal2vulkan from `../metal2vulkan`, so the
-`vphone` metal2vulkan is used only when both submodules sit side by side, as they do here.
+reims-vgpu's `Cargo.toml` has a `[patch]` section that takes metal2vulkan from `../metal2vulkan`, so
+the folders must stay side by side, as they do here.
 
 The order matters, because QEMU links reims-vgpu **statically**.
 

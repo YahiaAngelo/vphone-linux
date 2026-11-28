@@ -2,7 +2,7 @@
 
 # Warwin
 
-**An iPhone emulator for Windows.** Real iOS, in a window on your PC. No Mac, no WSL, no admin rights.
+**The iOS 26 Emulator for Windows.** Real iOS, in a window on your PC. No Mac, no WSL, no admin rights.
 
 </div>
 
@@ -50,7 +50,8 @@ and test apps (about 57 frames per second scrolling Settings; a real iPhone show
 
 ## Getting started
 
-1. Put the `Warwin` folder where you want it (for example `D:\Warwin`).
+1. Download **`Warwin-windows-x64.zip`** from this repository's
+   [Releases](../../releases/latest) page and unzip it where you want it (for example `D:\Warwin`).
 2. Double-click **`Warwin.exe`**.
 
 The first time, Warwin sets everything up for you and shows each step as it goes:
@@ -100,7 +101,8 @@ Home Screen. While it runs, the Warwin window shows live stats; press:
 | `d` | close this window and leave the iPhone running (open `Warwin.exe` again to come back) |
 | `q` | shut the iPhone down |
 
-Your iPhones live in the `phones\` folder next to `Warwin.exe`.
+Your iPhones live in the `phones\` folder next to `Warwin.exe`. Minimizing the iPhone's window
+pauses it, so it uses almost no CPU until you bring it back.
 
 ## Controls
 
@@ -143,18 +145,20 @@ To change it, from the developer checkout: `python setup/warwin.py myphone --sca
 
 ## For developers
 
-The source lives in this repository; a full development setup (toolchains, builds, firmware) is
-described in [docs/TOOLS.md](docs/TOOLS.md#windows-host-bring-up). With it, run these in PowerShell
-from the checkout:
+Everything is in this one repository: the launcher (`app/`), the setup and simulator tools, the
+emulator (`qemu/`) and the graphics translator (`reims-vgpu/`, `metal2vulkan/`). The toolchains a
+Windows build needs (MSYS2 CLANG64, Rust nightly, Python, Swift for the firmware tools) are listed in
+[docs/TOOLS.md](docs/TOOLS.md#windows-host-bring-up). With them, in PowerShell from the checkout:
 
 ```powershell
-python tools/build-windows.py all          # build the graphics library and the emulator
+python tools/build-windows.py all            # build the graphics library and the emulator
 python tools/package-app.py --app D:\Warwin  # make the Warwin folder (Warwin.exe + runtime)
 python setup/create-phone.py --name myphone  # create a virtual iPhone from the command line
 python setup/warwin.py myphone               # start it (--stop, --list, --scale 1|2|3)
 ```
 
-Step-by-step details: [docs/CREATE-ON-WINDOWS.md](docs/CREATE-ON-WINDOWS.md).
+Step-by-step details: [docs/CREATE-ON-WINDOWS.md](docs/CREATE-ON-WINDOWS.md). The release zip is
+exactly what `tools/package-app.py` produces.
 
 ### Building apps
 
@@ -193,17 +197,26 @@ Windows, and how it was made smooth.
 
 ## Credits
 
-This project stands on a lot of other people's work:
+Warwin stands on a lot of other people's work. Their code is included in this repository under
+their own licenses, or downloaded or used as listed:
 
-- [vphone-linux](https://github.com/YahiaAngelo/vphone-linux) by Yahia: the Linux version this
-  fork is based on. Its original README is kept as [README.vphone-linux.md](README.vphone-linux.md).
-- [vphone-cli](https://github.com/Lakr233/vphone-cli) by Lakr233: the virtual iPhone tooling.
-- [QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon) by ChefKiss: the iPhone
-  hardware emulation in QEMU.
-- [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and
-  [metal2vulkan](https://github.com/steelbrain/metal2vulkan) by steelbrain: the graphics, which
-  turn the iPhone's drawing commands into ones your graphics card understands.
-- [QEMU](https://www.qemu.org/), the emulator underneath it all.
+| Project | What Warwin uses it for |
+|---|---|
+| [vphone-linux](https://github.com/YahiaAngelo/vphone-linux) by Yahia | The Linux version Warwin is ported from (its README: [README.vphone-linux.md](README.vphone-linux.md)) |
+| [vphone-cli](https://github.com/Lakr233/vphone-cli) by Lakr233 | Virtual iPhone tooling: firmware patching, restore, CFW, vphoned, OpenAVB/OpenSEP boot ROMs |
+| [QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon) by ChefKiss, via [qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone) | The iPhone hardware emulation (`qemu/`) |
+| [Inferno](https://github.com/MakrSas/Inferno-iOS) | Native A64 FP/NEON in QEMU, and the usbmuxd stand-in (`inferno-muxd`) |
+| [QEMU](https://www.qemu.org/) | The emulator underneath it all |
+| [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and [metal2vulkan](https://github.com/steelbrain/metal2vulkan) by steelbrain, via [YahiaAngelo's forks](https://github.com/YahiaAngelo/reims-vgpu) | Turning the iPhone's Metal drawing into Vulkan for your graphics card (`reims-vgpu/`, `metal2vulkan/`) |
+| [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice), [idevicerestore](https://github.com/libimobiledevice/idevicerestore), [libtatsu](https://github.com/libimobiledevice/libtatsu), [usbmuxd](https://github.com/libimobiledevice/usbmuxd) | Installing iOS onto the virtual iPhone |
+| [winapfs](https://github.com/christofilojohn/winapfs) | Reading and editing the iPhone's APFS disk on Windows |
+| [MachOKit](https://github.com/p-x9/MachOKit), [lzfse](https://github.com/lzfse/lzfse) | Firmware parsing and decompression |
+| [apple-platform-rs (rcodesign)](https://github.com/indygreg/apple-platform-rs) | Code signing on Windows |
+| [7-Zip](https://www.7-zip.org/) | Reading Apple's disk images |
+| [SDL](https://github.com/libsdl-org/SDL) | The iPhone window and its input |
+| [Rio](https://github.com/raphamorim/rio) | The terminal Warwin runs in |
+| [MSYS2](https://www.msys2.org/) / [LLVM](https://llvm.org/), [Rust](https://www.rust-lang.org/), [Swift](https://www.swift.org/), [Python](https://www.python.org/) | Building and running it all on Windows |
+| [resvg](https://github.com/linebender/resvg) | Rendering Warwin's icon |
 
 ## License and legal
 

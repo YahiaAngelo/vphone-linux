@@ -6,8 +6,12 @@ cd "$(dirname "$0")"
 # Use the system clang/lld, not the copies in a swiftly Swift toolchain on PATH.
 PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -e '/swiftly/bin$' -e '/swiftly/toolchains/' | paste -sd:)
 
-git submodule update --init qemu reims-vgpu metal2vulkan   # not --recursive
-git -C qemu submodule update --init util/mlib
+# A development checkout has qemu/, reims-vgpu/ and metal2vulkan/ as submodules; the published
+# Warwin repository has them as plain folders (no .gitmodules), so there is nothing to fetch.
+if [ -f .gitmodules ]; then
+  git submodule update --init qemu reims-vgpu metal2vulkan   # not --recursive
+  git -C qemu submodule update --init util/mlib
+fi
 
 echo "== reims-vgpu (the first build takes a while)"
 make -C reims-vgpu

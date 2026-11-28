@@ -6,13 +6,13 @@ advice; each project's own license files are authoritative.
 | Part | Where | License |
 |---|---|---|
 | Glue: `run-vphone.sh`, `build.sh`, `tools/`, `docs/`, `patches/`, `linux-create/`, `examples/`, and `kvm/` except the kernel files below | this repository | **MIT** ([`LICENSE`](../LICENSE)) |
-| QEMU fork | `qemu/` submodule: [qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone), a fork of [ChefKissInc/QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon) | **GPL-3.0** overall. The upstream project's own code: **AGPL-3.0**. QEMU's code keeps its original licenses, mostly GPL-2.0-or-later. The files vphone-linux added (`hw/vmapple/vresearch101.c`, `vpiop.c`, `sep-storage.c`, ...) carry `SPDX-License-Identifier: GPL-2.0-or-later` headers. See `qemu/LICENSE` and `qemu/COPYING*`. |
+| QEMU fork | `qemu/` folder, from [qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone), a fork of [ChefKissInc/QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon) | **GPL-3.0** overall. The upstream project's own code: **AGPL-3.0**. QEMU's code keeps its original licenses, mostly GPL-2.0-or-later. The files vphone-linux added (`hw/vmapple/vresearch101.c`, `vpiop.c`, `sep-storage.c`, ...) carry `SPDX-License-Identifier: GPL-2.0-or-later` headers. See `qemu/LICENSE` and `qemu/COPYING*`. |
 | KVM backend in the QEMU fork | `qemu/target/arm/apple-virt.c`, `qemu/hw/arm/apple-silicon/virt_patches.c` (from ChefKiss Inferno's KVM backend, with vphone changes); `qemu/accel/accel-private.c` | `apple-virt.c` and `virt_patches.c`: **AGPL-3.0-or-later** (their headers). `accel-private.c`: **GPL-2.0-or-later**, QEMU's terms (its header) |
 | Linux kernel patch | `kvm/linux-aurora-kvm/0001-kvm-arm64-userspace-exits-for-apple-guests.patch`, and the kernel code `kvm/apply-kernel-edits.py` inserts | **GPL-2.0**, Linux's license, as a change to Linux |
 | Kernel package files | `kvm/linux-aurora-kvm/` (`PKGBUILD`, `config`, `configure.sh`, `bindgen-kernel.py`, `validate-config.py`, `rust-toolchain.toml`) | Adapted from Omarchy-M's `linux-aurora` package, which builds on asahi-alarm's `linux-asahi` (see `PKGBUILD`); they keep those packages' terms. `config` is a Linux kernel configuration |
 | KVM test and measurement tools | `kvm/` (everything else: `kvm-exits-test.c`, `hvc-stress*`, `fetchtest/`, the scripts) | **MIT**, like the glue. They use Linux's UAPI headers, which carry the syscall exception (`Linux-syscall-note`) |
-| reims-vgpu fork | `reims-vgpu/` submodule ([YahiaAngelo/reims-vgpu](https://github.com/YahiaAngelo/reims-vgpu)) | **GPL-2.0-or-later OR LGPL-3.0-or-later** (`reims-vgpu/LICENSE`, `LICENSES/`) |
-| metal2vulkan fork | `metal2vulkan/` submodule ([YahiaAngelo/metal2vulkan](https://github.com/YahiaAngelo/metal2vulkan)) | **GPL-2.0-or-later OR LGPL-3.0-or-later** (`metal2vulkan/LICENSE`) |
+| reims-vgpu fork | `reims-vgpu/` folder, from [YahiaAngelo/reims-vgpu](https://github.com/YahiaAngelo/reims-vgpu) | **GPL-2.0-or-later OR LGPL-3.0-or-later** (`reims-vgpu/LICENSE`, `LICENSES/`) |
+| metal2vulkan fork | `metal2vulkan/` folder, from [YahiaAngelo/metal2vulkan](https://github.com/YahiaAngelo/metal2vulkan) | **GPL-2.0-or-later OR LGPL-3.0-or-later** (`metal2vulkan/LICENSE`) |
 | vphone-cli | not included: used on the Mac, or linked from a checkout by `linux-create/sync-sources.sh` | MIT |
 | `linux-create/` | this repository (Linux build files, shims, overlays and edits for vphone-cli) | **MIT**; its overlays are modified vphone-cli files, also MIT |
 | OpenAVB, OpenSEP | not included: unzipped from vphone-cli's release by the user | See each one's `LICENSE` (OpenAVB includes APSL-2.0 parts) |
@@ -27,9 +27,11 @@ advice; each project's own license files are authoritative.
   this patch.
 - **The QEMU binary combines all three.** QEMU links `libreims_vgpu.a` (which contains metal2vulkan)
   statically. reims-vgpu and metal2vulkan may be used under GPL-2.0-or-later, and therefore under
-  GPLv3, so they can be combined with qemu-vphone's GPL-3.0/AGPL-3.0 code. vphone-linux distributes
-  source only; anyone distributing binaries takes on the GPL-3.0/AGPL-3.0 source obligations of the
-  combination.
+  GPLv3, so they can be combined with qemu-vphone's GPL-3.0/AGPL-3.0 code. Warwin's release
+  (`Warwin.exe` plus its `runtime\`) ships that combined QEMU binary; its complete source is this
+  repository at the release's tag. The release also bundles third-party runtime files (Python,
+  MSYS2/CLANG64 DLLs, idevicerestore and libimobiledevice, 7-Zip, rcodesign, Swift runtime); their
+  license texts are under `runtime\create\licenses\` in the release.
 - **Branding.** Per the upstream project's branding notice (`ui/icons/CKBrandingNotice.md` in
   ChefKissInc/QEMUAppleSilicon), qemu-vphone removed the upstream project's name and boot-splash
   artwork (commit "qemu-vphone: remove the upstream project's name and artwork"). qemu-vphone is not
