@@ -166,6 +166,8 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
         ("VPHONE_TLB_RANGE_PAGES", "1"),
         ("VPHONE_XPAGE_LINKS", "1"), ("VPHONE_RET_PREFETCH", "2"), ("QEMU_TLB_UNSYNCED", "2"),
         ("REIMS_VGPU_LOW_LATENCY_BOOST", "1"), ("REIMS_VGPU_STATS", "1"),
+        // Windows TCG (see tools/run-warwin.py qemu_env): BQL-free exceptions/ERET, lazy cross-vCPU work.
+        ("VPHONE_EXC_NOBQL", "1"), ("VPHONE_LAZY_WORK", "128"), ("VPHONE_WORK_IN_LOOP", "1"),
     ] { default(&mut cmd, k, v); }
     if launch.icon.is_file() && env::var_os("REIMS_VGPU_WINDOW_ICON").is_none() {
         cmd.env("REIMS_VGPU_WINDOW_ICON", &launch.icon);

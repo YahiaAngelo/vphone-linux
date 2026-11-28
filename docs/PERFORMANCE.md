@@ -1171,6 +1171,26 @@ iOS 18.6 also needs an older Metal driver and the matching ABI adapter; iOS 17.7
 upstream desktop experiment has no compatible Metal driver. See
 [Earlier iOS versions](CREATE-ON-WINDOWS.md#earlier-ios-versions).
 
+## Windows TCG lock and wake-up switches (on by default)
+
+`VPHONE_EXC_NOBQL=1` (synchronous exceptions and ERET without the BQL when no EL-change hook needs it),
+`VPHONE_LAZY_WORK=128` (halted vCPUs are flagged, not woken, for queued TLB work) and
+`VPHONE_WORK_IN_LOOP=1` (a running vCPU does that work inside its execution loop) are set by
+`tools/run-warwin.py` and `app/src/vm_config.rs` on Windows; each `0` restores QEMU's behaviour. The
+getenv-once fix for `VR_GXF_CALLS` and the Windows MXCSR restore after `longjmp` need no switch.
+
+Same-session A/B on `final-1` at 1x, two holds in both orders (`logs/perf/tcgcore-ab1`), fresh boot
+per arm, other host load 0.6–1.0 cores in every sweep, guestbench checksum equal in all 12 runs:
+
+| | stock A1 | stock A2 | switches B1 | switches B2 |
+|---|---|---|---|---|
+| guestbench s (3 runs) | 7.40 / 8.18 / 8.16 | 8.44 / 7.58 / 8.23 | 7.86 / 7.72 / 7.26 | 7.08 / 7.18 / 7.21 |
+| Settings fps, warm runs 2–3 | 44.8 / 51.4 | 54.6 / 51.8 | 55.1 / 58.1 | 57.4 / 58.3 |
+| Home fps, warm runs 2–3 | 35.6 / 32.3 | 35.6 / 27.0 | 37.9 / 40.2 | 50.1 / 42.4 |
+| QEMU host cores during warm Settings | 4.47 / 3.18 | 3.11 / 3.09 | 2.99 / 3.04 | 2.93 / 3.05 |
+
+Boot to unlocked (112.9 / 113.9 vs 91.6 / 128.4 s) did not change measurably.
+
 ## Windows TCG post-lock profile
 
 The profiled iOS 26.6.2 guestbench pair in `logs/perf/tcgcore-ab1` used the same

@@ -158,6 +158,12 @@ def qemu_env(options, base):
                         ("VPHONE_XPAGE_LINKS", "1"), ("VPHONE_RET_PREFETCH", "2"),
                         ("QEMU_TLB_UNSYNCED", "2")):
         env.setdefault(name, value)
+    # Windows TCG: synchronous exceptions and ERET without the BQL when no EL-change hook needs it,
+    # and cross-vCPU TLB work done lazily inside the running vCPU's loop. Same-session A/B (two holds,
+    # both orders): guestbench 7.26 vs 8.16 s median, warm Settings ~57 vs ~51 fps, Home ~43 vs ~33 fps,
+    # checksums equal (docs/PERFORMANCE.md). Each switch's 0 restores QEMU's behaviour.
+    for name, value in (("VPHONE_EXC_NOBQL", "1"), ("VPHONE_LAZY_WORK", "128"), ("VPHONE_WORK_IN_LOOP", "1")):
+        env.setdefault(name, value)
     # NVIDIA otherwise keeps the GPU at idle clocks between the guest's bursts (P5, 300-870 MHz);
     # this asks the driver to hold clocks while the window presents, without admin rights or
     # driver settings (docs/PERFORMANCE.md, Windows host). About 40 W instead of 23 W while
