@@ -792,17 +792,22 @@ or the creation scripts load those binaries.
 
 ## Native Windows launcher
 
-At its saved display scale, an existing phone starts through a Rust launcher worker and a
-detached Rust supervisor (`Warwin.exe --supervise`); QEMU is the only child the supervisor owns.
-The normal-boot arguments and environment match the Python launcher's. Python is still used
-for provisioning (first setup, restore and changing the saved display scale) and is available
-for ordinary startup and controls with `WARWIN_PYTHON=1`. Shut down the current run before
-switching backends: attaching to a running phone keeps its original supervisor.
+`WARWIN_NATIVE=1` starts an existing phone at its saved display scale through a Rust launcher
+worker and a detached Rust supervisor (`Warwin.exe --supervise`). QEMU is the only child the
+supervisor owns. The normal-boot arguments and environment follow the Python launcher's.
+Python remains the default during rollout; `WARWIN_PYTHON=1` explicitly forces it. First setup,
+restore and changing the saved display scale use Python in either mode. Shut down the current
+run before switching backends: attaching to a running phone keeps its original supervisor.
 
 The supervisor still publishes `launch.json` and `state.json`, serves QMP on loopback, and uses
 the existing `v.sock`, `stop`, `stopped` and `pause-on-minimize` files. Python tools do not need
 to know which supervisor started the phone. Keeping the supervisor detached retains the ability
 to close Warwin's terminal without stopping the guest.
+
+The host-only launch comparison matched the Python QEMU argument vector, effective environment
+and NVRAM bytes on binary-plist 1x/NAT/windowed and XML-plist 2x/no-NIC/headless test bundles.
+The transport test also confirms the Windows AF_UNIX Firecracker greeting and fixed-length
+HTTP response survive more than one cancellation-poll interval without a reconnect.
 
 ## Windows frame pacing diagnostics
 
