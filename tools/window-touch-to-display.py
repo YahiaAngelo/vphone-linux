@@ -117,14 +117,14 @@ def input_stages(trace, workload, down, trigger, guest_mode):
             if t >= trigger and k == "key-cb" and args == ["1b", "1"]:
                 rep = next((r for r, name, a in trace if r >= t and name == "kbd-rep"
                             and "1b" in a[1:3]), None)
-                return t, None, rep
-        return None, None, None
+                return t, t, None, rep
+        return None, None, None, None
     callbacks = [(t, il.window_fingers(a, guest_mode)) for t, k, a in trace if k == "touch-cb" and t >= down]
     initial = next((state for _, state in callbacks if state[0] & 1), None)
     motions = [(t, f) for t, f in callbacks if f[0] & 1 and t >= trigger and
                (workload == "wheel" or f != initial)]
     if not motions:
-        return None, None, None
+        return None, None, None, None
     callback = motions[0][0]
     syncs = {}
     for t, k, a in trace:
@@ -139,12 +139,12 @@ def input_stages(trace, workload, down, trigger, guest_mode):
         matching = next((c for c, f in motions if c <= t and f == state), None)
         if matching is not None:
             sync = syncs.get(state)
-            return matching, sync if sync is not None and matching <= sync <= t else None, t
-    return callback, None, None
+            return callback, matching, sync if sync is not None and matching <= sync <= t else None, t
+    return callback, None, None, None
 
 
 def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
-    cb, sync, report = input_stages(trace, workload, down, trigger, guest_mode)
+    first_cb, cb, sync, report = input_stages(trace, workload, down, trigger, guest_mode)
     release = None
     if workload == "keys" and report is not None:
         release = next((t for t, k, a in trace if t > report and k == "kbd-rep"
@@ -162,6 +162,7 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
               "no_visible_change" if first is None else "change_before_hid" if first < report else "ok")
     candidates = [t for t in guest if report is not None and t >= report and (first is None or t <= first)]
     return {"status": status, "trigger_ns": trigger, "first_change_ns": first, "callback_ns": cb,
+            "first_callback_ns": first_cb,
             "sync_ns": sync, "report_ns": report, "key_release_report_ns": release,
             "guest_frames_before_first_change_ns": candidates,
             "first_guest_frame_after_hid_ns": next((t for t in guest if report is not None and t >= report), None),
@@ -180,6 +181,7 @@ def aggregate(trials):
         return distribution([r[b] - r[a] for r in rows if r[a] is not None and r[b] is not None])
 
     return {"post_to_first_changed_desktop_ms": between("trigger_ns", "first_change_ns", ok),
+            "post_to_first_callback_ms": between("trigger_ns", "first_callback_ns", trials),
             "post_to_matched_callback_ms": between("trigger_ns", "callback_ns", trials),
             "callback_to_hid_enqueue_ms": between("callback_ns", "sync_ns", trials),
             "hid_enqueue_to_report_ms": between("sync_ns", "report_ns", trials),
@@ -315,6 +317,12 @@ def main():
               "guest": window.guest, "client": window.client(), "qpc_frequency": capture.frequency,
               "summary": aggregate(trials), "desktop_frames": capture.frames, "trials": trials}
     if burst is not None:
+        try:
+            values = (e.get("value") for e in il.sim.describe_ui(target)["elements"])
+            burst["guest_value_matches"] = any(burst["text"] in str(value) for value in values if value)
+        except (KeyError, OSError, ValueError, RuntimeError) as exc:
+            # Preserve the timed results even if guest accessibility is unavailable.
+            burst["guest_value_error"] = str(exc)
         result["key_burst"] = burst
     a.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], indent=1))
