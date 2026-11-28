@@ -159,7 +159,8 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
     cmd.env("REIMS_VGPU_WINDOW", if launch.headless { "0" } else { "1" });
     for (k, v) in [
         ("REIMS_VGPU_WINDOW_TITLE", "Warwin for Windows"), ("REIMS_VGPU_SIM_TITLE_HINT", "0"),
-        ("VPHONE_XHCI_NONREMOVABLE", "0x1fe"), ("VPHONE_TARGET_PAGE_BITS", "14"), ("VPHONE_TLB_RANGE_PAGES", "1"),
+        ("VPHONE_XHCI_NONREMOVABLE", "0x1fe"), ("VPHONE_KBD_FAST_POLL", "1"), ("VPHONE_TARGET_PAGE_BITS", "14"),
+        ("VPHONE_TLB_RANGE_PAGES", "1"),
         ("VPHONE_XPAGE_LINKS", "1"), ("VPHONE_RET_PREFETCH", "2"), ("QEMU_TLB_UNSYNCED", "2"),
         ("REIMS_VGPU_LOW_LATENCY_BOOST", "1"), ("REIMS_VGPU_STATS", "1"),
     ] { default(&mut cmd, k, v); }

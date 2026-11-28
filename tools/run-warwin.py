@@ -145,6 +145,9 @@ def qemu_env(options, base):
     # Match vresearch101's builtin input topology without enabling the other
     # QEMU defaults. The guest sees port 2 as the internal touchscreen hub.
     env.setdefault("VPHONE_XHCI_NONREMOVABLE", "0x1fe")
+    # Poll the boot keyboard every 125 us instead of 8 ms: key presses reach iOS in ~0.1 ms
+    # instead of ~60 ms (docs/PERFORMANCE.md, input). VPHONE_KBD_FAST_POLL=0 restores the 8 ms interval.
+    env.setdefault("VPHONE_KBD_FAST_POLL", "1")
     # The TCG switches run-vphone.sh sets (docs/PERFORMANCE.md, "Launcher switches"):
     # 16 KiB target pages with the page-count range-flush check, checked cross-page links,
     # inline return-address prefetch, and broadcast TLB flushes as a barrier. Each one's
