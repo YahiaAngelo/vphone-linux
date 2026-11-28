@@ -112,6 +112,11 @@ fi
 true'''
 
 
+def setup_progress(text):
+    if os.environ.get("WARWIN_SETUP_PROGRESS") == "1":
+        print(f"setup-progress: {text}", flush=True)
+
+
 def digest(path, algorithm, label=None):
     """The file's hex digest; with label, prints `verify: ...` progress lines while hashing."""
     h = hashlib.new(algorithm)
@@ -153,6 +158,8 @@ class Meter:
         text = f"{self.verb}: {self.label} {gb(done)}"
         if self.total:
             text += f" of {gb(self.total)} ({100 * done // self.total}%)"
+            if self.verb == "verify" and rate > 0 and done < self.total and os.environ.get("WARWIN_SETUP_PROGRESS") == "1":
+                text += f", about {duration((self.total - done) / rate)} left"
         if self.verb == "download" and rate > 0:
             text += f", {rate / 1e6:.1f} MB/s"
             if self.total and done < self.total:
@@ -569,26 +576,45 @@ class Creator:
                 plistlib.loads(z.read("BuildManifest.plist"))
 
     def firmware(self):
-        # cloudOS (1.2 GB) first: its GPU driver is read and the VPhone release is fetched while the
-        # 11 GB iOS IPSW downloads (or, when already present, is verified) in the background.
-        self.fetch_ipsw(*self.inputs["cloudos"])
-        if self.options.gpu_cloudos != self.options.cloudos_build and not self.find_gpu():
-            self.fetch_ipsw(*self.gpu_input)
+        cloudos, iphone = self.inputs["cloudos"], self.inputs["iphone"]
+        # Most useful on a cold cache: independent Apple requests can fill the link while the
+        # smaller cloudOS download is still in flight. Keep cached inputs on the normal schedule
+        # to avoid contending for the same disk while verifying, and never write one path twice.
+        def cold(spec):
+            path, url, size, _, catalog = spec
+            return (url or catalog) and (not existing(path) or size is not None and path.stat().st_size != size)
+
+        overlap = (os.environ.get("WARWIN_SETUP_PARALLEL") == "1" and
+                   iphone[0] not in (cloudos[0], self.gpu_input[0]) and
+                   (self.dry or cold(iphone) and cold(cloudos)))
+
+        def fetch_cloudos():
+            self.fetch_ipsw(*cloudos)
+            if self.options.gpu_cloudos != self.options.cloudos_build and not self.find_gpu():
+                self.fetch_ipsw(*self.gpu_input)
+
         if self.dry:
-            self.fetch_ipsw(*self.inputs["iphone"])
+            if overlap:
+                self.cmd.note("begin the iOS download in parallel with cloudOS")
+            fetch_cloudos()
+            self.fetch_ipsw(*iphone)
             self.early_inputs()
             return
         failure = []
 
         def fetch():
             try:
-                self.fetch_ipsw(*self.inputs["iphone"])
+                self.fetch_ipsw(*iphone)
             except BaseException as exc:  # re-raised below, on the main thread
                 failure.append(exc)
 
         # A daemon thread: Ctrl+C/Ctrl+Break ends the process and leaves a resumable .part.
         thread = threading.Thread(target=fetch, name="iphone-ipsw", daemon=True)
+        if not overlap:
+            fetch_cloudos()
         thread.start()
+        if overlap:
+            fetch_cloudos()
         self.early_inputs()
         while thread.is_alive():
             thread.join(0.5)          # short joins keep Ctrl+C/Ctrl+Break responsive
@@ -724,6 +750,7 @@ class Creator:
             shutil.rmtree(work, ignore_errors=True)
 
     def read_gpu_image(self, work):
+        setup_progress("Reading Apple's GPU driver from cloudOS")
         ipsw = self.gpu_input[0]
         disk = work / "System.dmg"
         if self.dry:
@@ -839,6 +866,7 @@ class Creator:
             stage.rename(self.release)
 
     def prepare(self):
+        setup_progress("Unpacking the restore images and staging the GPU driver")
         self.ensure_resources()
         gpu = self.find_gpu()
         if not self.dry:
@@ -853,6 +881,7 @@ class Creator:
                      "--ipsw-cache", self.cache / "ipsws", env=self.env)
 
     def patch(self):
+        setup_progress("Applying the virtual iPhone's boot patches")
         if not self.dry:
             (self.path / ".patch-started").touch()
         self.cmd.run(*self.cli, "fw", "patch", "-l", self.path.parent, self.path.name, env=self.env)
@@ -865,6 +894,7 @@ class Creator:
             self.vm.stop(run)
 
     def restore(self):
+        setup_progress("Connecting to the phone in restore mode")
         marker = self.path / ".restore-started"
         finished = self.path / ".restore-finished"
         self.stop_setup_run("dfu")
@@ -984,6 +1014,7 @@ class Creator:
 
     def install_cfw(self, run, installed):
         self.boot_ssh(run)
+        setup_progress("Preparing the installed system volumes")
         self.ssh(run, GIGALOCKER_SH, timeout=60)
         self.ssh(run, "/usr/bin/mount_filesystems && /sbin/mount", timeout=1800)
         env = dict(self.env, VPHONE_WINDOWS_RUN=str(run), VPHONE_ECID=self.ecid() if not self.dry else "")
@@ -991,10 +1022,12 @@ class Creator:
         for key in ("VPHONE_MUX_ADDRESS", "USBMUXD_SOCKET_ADDRESS"):
             env.pop(key, None)
         self.cmd.note(f"VPHONE_WINDOWS_RUN={run}; CFW resource directory: {self.resources}")
+        setup_progress("Installing the cryptex trees and Warwin's guest helpers")
         if not self.dry:
             self.work.mkdir(exist_ok=True)
         self.cmd.run(*self.cli, "cfw", "install", "-l", self.path.parent, self.path.name, "--keep-artifacts",
                      "--work-parent", self.work, env=env, cwd=self.resources)
+        setup_progress("Flushing and unmounting the system volumes")
         self.ssh(run, 'status=0; sync || status=1; for m in /mnt2 /mnt6 /mnt1; do '
                       '/sbin/umount "$m" || status=1; done; sync || status=1; exit "$status"', timeout=120)
         if not self.dry:
@@ -1040,6 +1073,7 @@ class Creator:
                     self.tree_mode("ssh", staging, ramdisk)
                     self.cmd.tool("nvram-autoboot.py", nvram, "--auto-boot", "false")
             run = self.vm.next_run("recovery")
+            setup_progress("Booting the maintenance ramdisk")
             self.vm.start(run, "recovery", "--no-gfx")
             try:
                 self.install_cfw(run, installed)
@@ -1052,6 +1086,7 @@ class Creator:
                 self.finish_cfw(nvram, staging)
 
     def finish_cfw(self, nvram, staging):
+        setup_progress("Finalizing the boot snapshot and display settings")
         finalized = self.path / ".cfw-finalized"
         if self.dry or not finalized.is_file():
             flipped = self.path / ".snapshot-flipped"
@@ -1080,19 +1115,45 @@ class Creator:
             return run
 
         run = normal()
+        early = os.environ.get("WARWIN_SETUP_EARLY_SKIP") == "1" and not self.options.first_boot_check
+        status = {}
+        skip_written = False
+        setup_progress("Waiting for iOS to finish migrating data")
         if self.dry:
             self.vm.rpc(run, "setup.status")
             self.cmd.note("repeat setup.status until data_migration_done is true")
+            if early:
+                self.cmd.note("during migration, try to write Setup Assistant preferences without a respring")
         else:
+            if early:
+                try:
+                    status = self.vm.rpc(run, "setup.status", timeout=10)
+                    if status.get("data_migration_done") is False and status.get("running") is False:
+                        reply = self.vm.rpc(run, "setup.skip", timeout=10, force=True)
+                        skip_written = (reply.get("pending") is False and reply.get("running") is False and
+                                        reply.get("respring") == {"restarted": False, "reason": "data_migration_pending"})
+                except (OSError, ValueError, KeyError) as exc:
+                    self.cmd.note(f"early Setup Assistant skip did not confirm success: {exc}")
+
+            def migrated(remaining):
+                nonlocal status
+                status = self.vm.rpc(run, "setup.status", timeout=min(120, remaining))
+                return status.get("data_migration_done") is True
+
             self.vm.wait_until(run, "first-boot data migration", self.options.migration_timeout,
-                               lambda remaining: self.vm.rpc(run, "setup.status", timeout=min(120, remaining))
-                               .get("data_migration_done") is True, 30)
+                               migrated, 2 if early else 30)
         if self.options.first_boot_check:
             self.cmd.run(self.options.first_boot_check, self.path, str(self.vm.cid),
                          env={**self.env, "VSOCK_UDS": str(self.vm.socket_for(run))})
-        self.vm.rpc(run, "setup.skip", force=True)
+        if not (skip_written and status.get("pending") is False and status.get("running") is False):
+            setup_progress("Finishing Setup Assistant")
+            self.vm.rpc(run, "setup.skip", force=True)
+        else:
+            self.cmd.note("Setup Assistant stayed skipped after migration; SpringBoard did not need a restart")
+        setup_progress("Unlocking the iPhone")
         self.vm.unlock(run)
         self.vm.network(run)
+        setup_progress("Applying the iPhone's display and lock settings")
         self.vm.guest_tool(run, "auto-lock-never.py", self.path, str(self.vm.cid),
                            "--vc", command_text(self.cli), env=self.env)
         restart = False
@@ -1116,6 +1177,7 @@ class Creator:
             self.cmd.note("if display scale requires a restart:")
             restart = True
         if restart:
+            setup_progress("Restarting to apply the guest settings")
             self.vm.shutdown(run, self.options.shutdown_timeout)
             run = normal(after=run)
             self.vm.unlock(run)

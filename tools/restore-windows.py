@@ -5,6 +5,7 @@ import argparse
 from importlib import import_module
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -34,6 +35,57 @@ def _log_lines(path, offset, pending, *, final=False):
     return offset, remainder, lines
 
 
+
+class RestoreProgress:
+    """Report observed restore phases, plus an ETA for ASR upload only."""
+
+    PHASES = (
+        (b"Sending RestoreRamDisk (", "Sending the restore ramdisk"),
+        (b"Sending filesystem now", "Sending the iOS filesystem"),
+        (b"Done sending filesystem", "Finishing the installed volumes"),
+        (b"(seal_system_volume)", "Sealing the system volume"),
+        (b"(unmount_filesystems)", "Unmounting the restored volumes"),
+    )
+    UPLOAD = re.compile(rb"progress: 2 (0(?:\.[0-9]+)?|1(?:\.0+)?)")
+
+    def __init__(self):
+        self.phase = -1
+        self.started = 0.
+        self.percent = 0
+        self.offset, self.pending = 0, b""
+
+    def follow(self, lines, console, final):
+        # Publish only the newest phase in a batch. A checkpoint's completed
+        # message has the same name as its started message and won't repeat it.
+        phase = self.phase
+        for line in lines:
+            for i in range(len(self.PHASES) - 1, phase, -1):
+                if self.PHASES[i][0] in line:
+                    phase = i
+                    break
+        if phase != self.phase:
+            self.phase = phase
+            self.started = time.monotonic()
+            print(f"setup-progress: {self.PHASES[phase][1]}", flush=True)
+        self.offset, self.pending, progress = _log_lines(console, self.offset, self.pending, final=final)
+        if self.phase != 1:
+            return
+        fractions = [float(m[1]) for line in progress if (m := self.UPLOAD.fullmatch(line.strip()))]
+        if not fractions:
+            return
+        fraction = max(fractions)
+        percent = round(fraction * 100)
+        if percent <= self.percent:
+            return
+        self.percent = percent
+        detail = f"{percent}%"
+        elapsed = time.monotonic() - self.started
+        if 5 <= percent < 100 and elapsed >= 5:
+            seconds = max(1, round(elapsed * (1 - fraction) / fraction))
+            left = f"{round(seconds / 60)} min" if seconds >= 90 else f"{seconds} s"
+            detail += f" | about {left} left"
+        print(f"setup-progress: {detail} | Sending the iOS filesystem", flush=True)
+
 def _ssh_reachable(address, product, ecid, timeout):
     try:
         devices = [device for device in MUX.list_tcp_devices(address, min(1, timeout)) if device[1] == product]
@@ -44,7 +96,7 @@ def _ssh_reachable(address, product, ecid, timeout):
         return False
 
 
-def _monitor(process, state, log, boot_ramdisk, timeout):
+def _monitor(process, state, log, boot_ramdisk, timeout, *, progress=None, console=None):
     deadline = time.monotonic() + timeout
     address = f"127.0.0.1:{state['ports']['mux']}"
     usbip_port = state["ports"]["usbip"]
@@ -59,6 +111,8 @@ def _monitor(process, state, log, boot_ramdisk, timeout):
         status = process.poll()
         if not boot_ramdisk and finished is None:
             offset, pending, lines = _log_lines(log, offset, pending, final=status is not None)
+            if progress is not None:
+                progress.follow(lines, console, status is not None)
             if any(line.rstrip().endswith(FINISHED) for line in lines):
                 finished = time.monotonic()
                 print(FINISHED.decode(), flush=True)
@@ -123,18 +177,31 @@ def restore(options):
         log = output / "restore.log"
         command = [executable, "--ecid", state["ecid"], "--erase", "--no-input", "--cache-path", output,
                    f"--logfile={log}"]
+        progress = None
+        if not options.boot_ramdisk and os.environ.get("WARWIN_SETUP_PROGRESS") == "1":
+            progress = RestoreProgress()
+            # A user-supplied restore tool can still restore without this optional flag.
+            try:
+                help_result = subprocess.run([executable, "--help"], cwd=output, env=env, stdin=subprocess.DEVNULL,
+                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5)
+                if b"--plain-progress" in help_result.stdout:
+                    command.append("--plain-progress")
+            except (OSError, subprocess.TimeoutExpired):
+                pass
         if options.boot_ramdisk:
             command.append("--no-restore")
         if options.debug:
             command.append("--debug")
         command.append(tree)
         print(f"{usb_label(device)}: {state['ecid']}\nRestore log: {log}", flush=True)
-        with (output / "console.log").open("wb") as console:
+        console_path = output / "console.log"
+        with console_path.open("wb") as console:
             process = subprocess.Popen(command, cwd=output, env=env, stdin=subprocess.DEVNULL,
                                        stdout=console, stderr=subprocess.STDOUT,
                                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
             try:
-                _monitor(process, state, log, options.boot_ramdisk, options.timeout)
+                _monitor(process, state, log, options.boot_ramdisk, options.timeout,
+                         progress=progress, console=console_path)
             finally:
                 terminate(process)
 

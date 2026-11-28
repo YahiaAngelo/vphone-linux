@@ -293,14 +293,33 @@ pub fn create_hint(label: &str) -> &'static str {
 #[derive(Default)]
 pub struct Creation {
     inner: Translator,
+    progress: bool,
+    has_phase: bool,
 }
 
 impl Creation {
+    pub fn with_progress(progress: bool) -> Self {
+        Self { progress, ..Self::default() }
+    }
+
     pub fn line(&mut self, line: &str) -> Action {
         let trimmed = line.trim();
         if let Some(step) = trimmed.strip_prefix("==> ") {
+            self.has_phase = false;
             let label = CREATE_STEPS.iter().find(|(s, ..)| *s == step).map_or(step, |(_, l, _)| l);
             return Action::Step(label.to_string());
+        }
+        if self.progress {
+            if let Some(phase) = trimmed.strip_prefix("setup-progress: ") {
+                self.has_phase = true;
+                return Action::Detail(phase.replace(" | ", " · "));
+            }
+            if let Some(rest) = trimmed.strip_prefix("download: ") {
+                return Action::Detail(transfer_detail(rest, false));
+            }
+            if let Some(rest) = trimmed.strip_prefix("verify: ") {
+                return Action::Detail(transfer_detail(rest, true));
+            }
         }
         if let Some(rest) = trimmed.strip_prefix("download: ") {
             return Action::Detail(rest.into());
@@ -316,11 +335,29 @@ impl Creation {
             return Action::Ignore;
         }
         match self.inner.line(line) {
+            Action::Step(_) | Action::Detail(_) if self.has_phase => Action::Ignore,
             Action::Step(s) => Action::Detail(s),
             Action::Ready(_) => Action::Ignore,
             other => other,
         }
     }
+}
+
+/// Put progress before the long firmware name so a narrow terminal retains the percent and ETA.
+fn transfer_detail(text: &str, verify: bool) -> String {
+    if let Some((name, rest)) = text.rsplit_once(" (")
+        && let Some((percent, rates)) = rest.split_once("%)")
+        && !percent.is_empty() && percent.bytes().all(|b| b.is_ascii_digit())
+    {
+        let eta = rates.rsplit(", ").next().filter(|part| part.ends_with(" left"));
+        let prefix = if verify { "Checking " } else { "" };
+        return if let Some(eta) = eta {
+            format!("{percent}% · {eta} · {prefix}{name}")
+        } else {
+            format!("{percent}% · {prefix}{name}{rates}")
+        };
+    }
+    if verify { format!("Checking {text}") } else { text.to_owned() }
 }
 
 #[cfg(test)]
@@ -415,5 +452,22 @@ mod tests {
         let start = r#"  [setup] D:\p\python.exe -B -u D:\w\tools\windows_vm.py start D:\vms\x D:\vms\x\.windows-runs\dfu-1 --mode dfu --no-gfx"#;
         assert!(matches!(c.line(start), Action::Detail(s) if s.starts_with("Starting QEMU")));
         assert!(matches!(c.line("error: restore failed: boom"), Action::Error(_)));
+    }
+
+    #[test]
+    fn focused_creation_progress() {
+        let mut c = Creation::with_progress(true);
+        assert!(matches!(c.line("==> firmware"), Action::Step(_)));
+        assert!(matches!(c.line("download: iPhone_Restore.ipsw 3.0 of 10.0 GB (30%), 8.0 MB/s, 14 min left"),
+            Action::Detail(d) if d == "30% · 14 min left · iPhone_Restore.ipsw 3.0 of 10.0 GB"));
+        assert!(matches!(c.line("verify: iPhone_Restore.ipsw (downloaded part) 3.0 of 10.0 GB (30%)"),
+            Action::Detail(d) if d == "30% · Checking iPhone_Restore.ipsw (downloaded part) 3.0 of 10.0 GB"));
+        assert!(matches!(c.line("==> restore"), Action::Step(_)));
+        assert!(matches!(c.line("setup-progress: 20% | about 7 min left | Sending the iOS filesystem"),
+            Action::Detail(d) if d == "20% · about 7 min left · Sending the iOS filesystem"));
+        assert!(matches!(c.line("USB: 05ac:12ac"), Action::Ignore));
+        assert!(matches!(c.line("error: restore failed"), Action::Error(_)));
+        assert!(matches!(c.line("==> cfw"), Action::Step(_)));
+        assert!(matches!(c.line("Waiting for SSH"), Action::Detail(_)));
     }
 }

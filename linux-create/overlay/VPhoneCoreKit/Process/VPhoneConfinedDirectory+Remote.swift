@@ -930,7 +930,18 @@ extension VPhoneConfinedDirectory {
             }
             destination = try directory.directory(leaf)
         }
-        let copier = MixedTreeCopy(owner: owner, clearSetID: clearSetID, serverIsRoot: serverIsRoot)
+        let label: String? = if ProcessInfo.processInfo.environment["WARWIN_SETUP_PROGRESS"] == "1",
+            source.remoteDirectory != nil, remoteDirectory != nil
+        {
+            switch relative {
+            case "System/Cryptexes/OS": "Copying the SystemOS cryptex"
+            case "System/Cryptexes/App": "Copying the AppOS cryptex"
+            default: nil
+            }
+        } else {
+            nil
+        }
+        let copier = MixedTreeCopy(owner: owner, clearSetID: clearSetID, serverIsRoot: serverIsRoot, progressLabel: label)
         try copier.run(from: source, into: destination, like: rootStatus, path: relative, copies: Self.remoteTreeCopies)
     }
 
@@ -980,11 +991,16 @@ private final class MixedTreeCopy: @unchecked Sendable {
     let clearSetID: Bool
     /// The destination server runs as root (POSIX: geteuid() == 0).
     let serverIsRoot: Bool
+    private let progressLabel: String?
+    private var copied: UInt64 = 0
+    private var copyStart = 0.0
+    private var nextReport = 0.0
 
-    init(owner: (uid: uid_t, gid: gid_t)?, clearSetID: Bool, serverIsRoot: Bool) {
+    init(owner: (uid: uid_t, gid: gid_t)?, clearSetID: Bool, serverIsRoot: Bool, progressLabel: String?) {
         self.owner = owner
         self.clearSetID = clearSetID
         self.serverIsRoot = serverIsRoot
+        self.progressLabel = progressLabel
     }
 
     /// A folder being copied; finished once every entry in it is.
@@ -1029,7 +1045,7 @@ private final class MixedTreeCopy: @unchecked Sendable {
         /// A folder was made and listed: these are its entries.
         case listed(Folder, [Work])
         /// An entry of this folder is done.
-        case completed(Folder)
+        case completed(Folder, bytes: UInt64 = 0)
         case finishedRoot
     }
 
@@ -1048,6 +1064,11 @@ private final class MixedTreeCopy: @unchecked Sendable {
         copies: Int,
     ) throws {
         let root = Folder(source: source, destination: destination, status: status, path: path, parent: nil, position: [])
+        if let progressLabel {
+            copyStart = ProcessInfo.processInfo.systemUptime
+            nextReport = copyStart + 2
+            print("setup-progress: \(progressLabel)")
+        }
         record(.listed(root, try list(root)))
         condition.lock()
         serving = copies
@@ -1069,6 +1090,22 @@ private final class MixedTreeCopy: @unchecked Sendable {
         guard finished else {
             throw VPhoneConfinedDirectoryError.missing(path)
         }
+        if progressLabel != nil {
+            reportCopy(force: true)
+        }
+    }
+
+    /// Workers update this under the copy condition; the final report runs
+    /// after all workers exit. Bytes count fully closed destination files.
+    private func reportCopy(force: Bool = false) {
+        guard let progressLabel else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now >= nextReport else { return }
+        nextReport = now + 2
+        let mb = Double(copied) / 1_000_000
+        let count = String(format: "%.0f MB", mb)
+        let rate = String(format: "%.1f MB/s", mb / max(0.001, now - copyStart))
+        print("setup-progress: \(count) copied | \(rate) | \(progressLabel)")
     }
 
     /// Take work until there is none left anywhere.
@@ -1120,7 +1157,11 @@ private final class MixedTreeCopy: @unchecked Sendable {
             } else {
                 queue.append(contentsOf: entries.reversed())
             }
-        case let .completed(folder):
+        case let .completed(folder, bytes):
+            if bytes != 0 && progressLabel != nil {
+                copied += bytes
+                reportCopy()
+            }
             folder.remaining -= 1
             if folder.remaining == 0 {
                 queue.append(.finish(folder))
@@ -1153,6 +1194,7 @@ private final class MixedTreeCopy: @unchecked Sendable {
                 return .listed(child, try list(child))
             case .regular:
                 try copyFile(name, from: onLane(folder.source, lane), into: onLane(folder.destination, lane), like: status, path: entryPath)
+                return .completed(folder, bytes: status.size)
             case .reparsePoint:
                 guard folder.source.remoteDirectory != nil else {
                     throw VPhoneConfinedDirectoryError.unsupported(entryPath, "reparse points are not copied")

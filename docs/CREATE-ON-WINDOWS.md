@@ -188,6 +188,14 @@ steps, so use a new name for the full plan. It does not create the VM or start Q
 Each finished step prints `[setup] STEP took N min` and appends `STEP<TAB>seconds<TAB>finish time` to
 `VM/.create-times`, so a creation's step times can be compared across runs.
 
+The following experiments are off unless set to `1`:
+
+| Environment variable | What changes |
+|---|---|
+| `WARWIN_SETUP_PROGRESS` | Warwin still shows the numbered steps and boot milestones. The active line puts measured download and file verification percentages and remaining times first, names live restore checkpoints, and shows the native filesystem upload's percentage and estimated time when the restore tool supports plain progress. CFW shows completed copy bytes and average throughput, not an invented percentage for the whole install. Full diagnostic output still goes to the session log. |
+| `WARWIN_SETUP_PARALLEL` | Start the iOS IPSW download while cloudOS is still downloading, only when both inputs would fetch over the network and use distinct paths. Caches, hash checks, and resumable `.part` files stay the same. It helps when the connection has spare bandwidth for a second request. |
+| `WARWIN_SETUP_EARLY_SKIP` | On the first setup boot, try writing Setup Assistant preferences during migration, and poll for migration completion every two seconds. Skip the later SpringBoard restart only when vphoned confirmed the early write took effect without a restart, and Setup Assistant is neither pending nor running at migration completion. Otherwise use the usual post-migration skip. This does not bypass migration and is disabled when `VPHONE_FIRST_BOOT_CHECK` is set. |
+
 DFU, recovery and RestoreOS USB/IP traffic uses the native exporter by default. Normal boots
 do not run either restore USB helper. Set `WARWIN_VUSB_USBIP=python` to use `tools/vusb-usbip.py`
 instead, or give the absolute path to another exporter build. `VPHONE_USB_TRACE=1` selects the

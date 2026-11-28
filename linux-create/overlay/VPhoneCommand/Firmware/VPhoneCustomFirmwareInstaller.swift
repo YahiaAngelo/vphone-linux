@@ -3543,6 +3543,11 @@ struct VPhoneCustomFirmwareInstaller {
             target: "../../../../System/Cryptexes/OS/System/DriverKit/System/Library/dyld",
             at: "System/DriverKit/System/Library/dyld",
         )
+        #if os(Windows)
+        if ProcessInfo.processInfo.environment["WARWIN_SETUP_PROGRESS"] == "1" {
+            print("setup-progress: Applying Warwin's guest patches")
+        }
+        #endif
     }
 
     /// Full OTA chunks contain placeholders, not the removable apps retained

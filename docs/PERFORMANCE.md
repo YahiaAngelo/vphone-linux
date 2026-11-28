@@ -560,6 +560,31 @@ This was not a full CFW or Home Screen boot test. Logs: `ssh-ab-retry.log` (tran
 SHA-256 and guest stop), `ssh-ab-samples.log` (source offsets and hashes), and
 `ssh-{round}-{lane}.log` (negotiated SSH algorithms) under the same probe directory.
 
+**Setup experiments (2026-11-28).** On Windows, an ABBA test of the actual
+creator's download and hashing path used a local HTTP server capped at 4 MiB/s
+per connection, 8 MiB cloudOS, and 20 MiB iOS remaining from an interrupted
+24 MiB iOS image. Serial took **7.023 / 7.008 s**, concurrent took
+**5.004 / 5.005 s** (median **−28.7%**). All four runs resumed from the
+same offset and verified both outputs. This isolates request overlap; it is
+not a whole-device creation or an Apple CDN speed claim. Warm caches keep the
+original order; prepare and patch still consume the same verified artifacts.
+See `dev/tmp/FirstRun-host.log`.
+An independent ABBA of the first 8 MiB of cloudOS and 32 MiB of iOS on
+the live Apple CDN gave **1.249 / 1.244 s** serial and **1.208 / 1.379 s**
+parallel. Per-file range hashes agreed. The small same-CDN sample shows no
+reliable gain (median 1.246 → 1.294 s); keep this off by default. Raw timings:
+`dev/tmp/FirstRun-cdn-ranges.log`.
+
+The restore UI uses the native client's reported ASR upload fraction, not
+an hour-long timer as a percentage. Guest work after the upload is shown as
+named checkpoints. Progress replay reached the filesystem send, seal, and
+unmount checkpoints in a retained native-restore log. A live Rio demo rendered
+a loopback fixture's measured bytes, percent, and ETA (`dev/tmp/FirstRun-rio.png`);
+it never booted a guest. CFW reuses the existing pipelined SFTP transport; an
+SFTP server that advertises `limits@openssh.com` already negotiates a larger
+payload, so raising the window without checking that limit is not a new
+transport. No CFW throughput or first-boot timing improvement is claimed here.
+
 ### Guest kernel, GXF monitors and the host hypervisor (2026-11-27)
 
 Findings from reading the `apple-gxf` CPU, the GXF/SPRR emulation and the boot chain, plus

@@ -48,6 +48,7 @@ const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
     WARWIN_RIO=own uses only Warwin's own copy (installing it when missing).\n\
     WARWIN_NATIVE=1 opts into native boot and everyday controls for existing phones.\n\
     WARWIN_PYTHON=1 forces the original Python launcher and supervisor.\n\
+    WARWIN_SETUP_PROGRESS=1 shows measured progress and named stages during phone creation.\n\
     .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 
 const RIO_CONFIG: &str = include_str!("../res/rio.toml");
@@ -733,6 +734,7 @@ impl App<'_> {
     /// setup VM; the next run continues from its last finished step.
     fn create(&self, steps: &mut Steps, name: &str, pairing: Option<&phone::Pairing>) -> Boot {
         let console = self.console;
+        let progress = env::var("WARWIN_SETUP_PROGRESS").as_deref() == Ok("1");
         let mut command = self.layout.python(&self.layout.scripts.join("setup/create-phone.py"));
         command.args(["--name", name, "--library"]).arg(&self.paths.phones).env("VPHONE_PROGRESS", "lines");
         if let Some(p) = pairing {
@@ -750,7 +752,7 @@ impl App<'_> {
                 return Boot::Failed;
             }
         };
-        let mut creation = Creation::default();
+        let mut creation = Creation::with_progress(progress);
         // The first boot ("booted" step) runs as a normal-* run of the new phone.
         let mut first_boot = bootlog::Follow::new(&self.phone_dir(name), true);
         let mut error = None;
@@ -777,6 +779,9 @@ impl App<'_> {
                         steps.fail(&why);
                         let log = self.log_path.as_ref().map(|p| format!(" Details: {}", p.display())).unwrap_or_default();
                         steps.line(Mark::Info, &format!("Open Warwin again to continue where it stopped.{log}"));
+                        if progress {
+                            steps.line(Mark::Quiet, "Warwin keeps completed steps and partial firmware downloads.");
+                        }
                         return Boot::Failed;
                     }
                 };
@@ -788,6 +793,10 @@ impl App<'_> {
                 }
                 if stopping.is_some() {
                     continue;
+                }
+                if progress && line.starts_with("setup-progress: ") {
+                    // Keep the named task visible while Follow still prints the boot milestones.
+                    first_boot.live = false;
                 }
                 match creation.line(&line) {
                     Action::Step(label) => {
