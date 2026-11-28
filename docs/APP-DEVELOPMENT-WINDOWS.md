@@ -209,8 +209,8 @@ each SDL pump (SDL checks `GetKeyState`), so post it with each wheel event.
 
 ## Simulator commands
 
-`tools/warwin-sim.py` mirrors `xcrun simctl` (and idb's UI commands) for the running VM. Every
-command takes `--vm`, and `--json` for the raw result. What vphoned cannot do is left out
+`tools/warwin-sim.py` mirrors `xcrun simctl` (and idb's UI commands) for the running VM.
+Guest commands accept `--vm`; use `--json` for machine-readable results where available. What vphoned cannot do is left out
 rather than faked: there is no remote-notification (`push` refuses), privacy (TCC) or
 appearance (light/dark) method, and the guest has no `log` binary, so logs are collected from
 the moment of the call on.
@@ -220,6 +220,7 @@ the moment of the call on.
 | `boot`, `shutdown` | `boot [--no-unlock] [--no-window]`, `shutdown [--dry-run]` | wrap `setup/warwin.py`; `boot` on a running VM only unlocks it |
 | `list`, `getenv`-like status | `list`, `status` | status: run, QEMU PID, iOS build, lock state, screen points, foreground app |
 | — | `app-store-status` | Store/account launchd overrides and guest IPv4 DNS/TCP probes; no sign-in |
+| — | `app-store-search TERM [--country US] [--limit N]` | Public Apple catalog from the Windows host; no guest or account |
 | — | `unlock` | `screen.unlock`, then a swipe-up (see below) |
 | `install`, `uninstall`, `launch`, `terminate`, `listapps` | same names | `launch --wait-for-foreground` waits for RunningBoard's confirmation |
 | `get_app_container ID [app\|data]` | same | `apps.info`, `apps.data_dir` |
@@ -399,9 +400,30 @@ number form. The signed-out Store still showed **Cannot Connect** on the
 product page after its first-launch prompts were dismissed. No account was
 entered, so sign-in, authorization and downloads remain unverified.
 
+A later signed-out trace on the untrimmed scratch phone reached Apple over
+HTTPS. `fpinit.itunes.apple.com` returned HTTP 500 during Store session
+setup, AppleMediaServices failed to prepare a media token, and a separate
+recommendations request returned 401. Search suggestions returned 200;
+that does not establish that product pages or full search results work.
+An IPv4-only comparison reached TLS but did not display a product and
+did not reproduce the same session exchange in the capture window.
+These observations do not identify a kernel fault or isolate the cause.
+
+### Browse the public App Store without an account
+
+Run `python tools/warwin-sim.py app-store-search "Signal" --country US` on the
+host, even with Warwin off. It queries [Apple's public Search API](https://performance-partners.apple.com/search-api)
+and prints app names, developers, storefront prices and official listing links.
+Open a link in a Windows browser for screenshots and details, or use
+[Apple's iPhone App Store search](https://apps.apple.com/us/iphone/search) directly.
+This does not unlock downloads, install apps, or sign the guest in.
+
 For supported Apple services on Windows, [iCloud.com](https://www.icloud.com/)
 offers [web access to Photos, Drive, Mail, and more](https://support.apple.com/en-us/105119)
 in a Windows browser. That does not sign the Warwin guest in or provision apps.
+Developers can also use [App Store Connect](https://developer.apple.com/app-store-connect/)
+in a Windows browser to manage listings and TestFlight. That is separate from
+running the TestFlight app inside Warwin.
 
 ## SwiftUI with Apple's SDK
 

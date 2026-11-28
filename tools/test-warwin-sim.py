@@ -10,6 +10,7 @@ import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -141,6 +142,29 @@ class AppStoreStatusTest(unittest.TestCase):
         self.assertNotIn("com.apple.weatherd", overrides)
         self.assertIn("unknown method", result["ipv4_tcp_443"]["apps.apple.com"]["rpc_error"])
         self.assertEqual(result["ipv4_tcp_443"]["gsa.apple.com"]["status"], "error")
+
+
+class AppStoreSearchTest(unittest.TestCase):
+    def test_search_returns_localized_public_listing_without_guest(self):
+        response = io.BytesIO(json.dumps({"results": [
+            {"trackId": 123, "trackName": "A&B", "artistName": "Example", "formattedPrice": "$1.29"},
+            {"trackName": "No app ID"},
+        ]}).encode())
+        out = io.StringIO()
+        argv = ["warwin-sim.py", "app-store-search", " A&B + ", "--country", "CA", "--limit", "2", "--json"]
+        with (patch.object(sim, "resolve", side_effect=AssertionError("search must not connect to a VM")),
+              patch.object(sim.urllib.request, "urlopen", return_value=response) as fetch,
+              patch.object(sys, "argv", argv), redirect_stdout(out)):
+            self.assertEqual(sim.main(), 0)
+        url = urlsplit(fetch.call_args.args[0])
+        self.assertEqual((url.scheme, url.hostname, url.path), ("https", "itunes.apple.com", "/search"))
+        self.assertEqual(parse_qs(url.query), dict(term=["A&B +"], country=["ca"], media=["software"],
+                                                 entity=["software"], limit=["2"]))
+        self.assertEqual(json.loads(out.getvalue()), {
+            "country": "ca",
+            "apps": [{"id": 123, "name": "A&B", "developer": "Example", "price": "$1.29",
+                      "url": "https://apps.apple.com/ca/app/id123"}],
+        })
 
 
 if __name__ == "__main__":

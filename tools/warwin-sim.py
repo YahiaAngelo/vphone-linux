@@ -30,6 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+import urllib.request
 import zipfile
 
 # The embedded Windows Python ignores the script directory on sys.path.
@@ -734,6 +735,27 @@ def cmd_app_store_status(args):
     emit(args, {"launchd_disabled_overrides": services, "ipv4_tcp_443": probes, "limit": limit}, "\n".join(lines))
 
 
+def cmd_app_store_search(args):
+    query = urllib.parse.urlencode(dict(term=args.term.strip(), country=args.country, media="software",
+                                       entity="software", limit=args.limit))
+    with urllib.request.urlopen("https://itunes.apple.com/search?" + query, timeout=12) as response:
+        matches = json.load(response)["results"]
+    apps = []
+    for item in matches:
+        app_id, name = item.get("trackId"), item.get("trackName")
+        if type(app_id) is not int or app_id <= 0 or not name:
+            continue
+        apps.append(dict(id=app_id, name=name, developer=item.get("artistName"), price=item.get("formattedPrice"),
+                         url=f"https://apps.apple.com/{args.country}/app/id{app_id}"))
+    lines = [f"Apple App Store ({args.country.upper()}) - public listings only"]
+    for app in apps:
+        details = " | ".join(x for x in (app["name"], app["developer"], app["price"]) if x)
+        lines.extend((details, f"  {app['url']}"))
+    if not apps:
+        lines.append("No matching apps.")
+    emit(args, {"country": args.country, "apps": apps}, "\n".join(lines))
+
+
 def cmd_boot(args):
     print(start_vm(args.vm, unlock=not args.no_unlock, window=not args.no_window))
 
@@ -1064,6 +1086,11 @@ def main():
     command(commands, "status", cmd_status, "vphoned health, iOS version, lock state, screen and foreground app")
     command(commands, "app-store-status", cmd_app_store_status,
             "check Store service overrides and guest DNS/TCP reachability; no sign-in")
+    search = command(commands, "app-store-search", cmd_app_store_search,
+                     "search Apple's public iOS app catalog from the host; no VM or account needed")
+    search.add_argument("term", help="app name or search text")
+    search.add_argument("--country", default="us", type=str.lower, help="two-letter storefront code (default US)")
+    search.add_argument("--limit", type=int, default=10, metavar="1-25", help="maximum results (default 10)")
     boot = command(commands, "boot", cmd_boot, "start the VM (setup/warwin.py) and unlock it")
     boot.add_argument("--no-unlock", action="store_true")
     boot.add_argument("--no-window", action="store_true", help="keep the GPU attached without a window")
@@ -1207,6 +1234,11 @@ def main():
     for key, value in (("vm", None), ("vsock", None), ("cid", None), ("json", False)):
         if not hasattr(args, key):
             setattr(args, key, value)
+    if args.command == "app-store-search":
+        if not args.term.strip():
+            parser.error("app-store-search requires non-blank search text")
+        if not re.fullmatch(r"[a-z]{2}", args.country) or not 1 <= args.limit <= 25:
+            parser.error("app-store-search requires a two-letter --country and --limit from 1 to 25")
     if args.command == "logs" and (args.seconds <= 0 or (args.follow and args.seconds > 60)):
         parser.error("--seconds must be above 0, and at most 60 with --follow")
     if args.command == "ui" and args.action in ("tap-element", "wait") and not (args.text or args.identifier):
