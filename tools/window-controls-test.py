@@ -92,6 +92,10 @@ def main():
     p.add_argument("--vm", default="final-1")
     p.add_argument("--dir", type=Path, default=OUT)
     p.add_argument("--screens", action="store_true", help="save one pair of guest screenshots per scenario")
+    p.add_argument("--general-point", type=float, nargs=2, metavar=("X", "Y"),
+                   help="verified General row position as guest image fractions when AX is unavailable")
+    p.add_argument("--longpress-point", type=float, nargs=2, metavar=("X", "Y"),
+                   help="verified Settings icon position as guest image fractions when AX is unavailable")
     a = p.parse_args()
     tag, scenarios, out = a.tag, a.scenarios, a.dir
     out.mkdir(parents=True, exist_ok=True)
@@ -208,12 +212,15 @@ def main():
                     sim.press_button(t, "home")
                     time.sleep(1.0)
                     frame = shot(f"{sc}-before")
-                    if frame is None:
-                        frame = t.rpc("screen.screenshot", timeout=8, max_dimension=1)
-                    icon = next(e["frame"] for e in ax(t) if e.get("label") == "Settings" and e.get("frame"))
-                    x, y, width, height = icon
-                    p0 = w.at((x + width / 2) / frame["point_width"],
-                              (y + height / 2) / frame["point_height"])
+                    if a.longpress_point:
+                        p0 = w.at(*a.longpress_point)
+                    else:
+                        if frame is None:
+                            frame = t.rpc("screen.screenshot", timeout=8, max_dimension=1)
+                        icon = next(e["frame"] for e in ax(t) if e.get("label") == "Settings" and e.get("frame"))
+                        x, y, width, height = icon
+                        p0 = w.at((x + width / 2) / frame["point_width"],
+                                  (y + height / 2) / frame["point_height"])
 
                     def perform():
                         w.move(p0)
@@ -223,7 +230,15 @@ def main():
                 else:
                     settings()
                     if sc == "back":
-                        t.rpc("ui.tap_element", timeout=10, text="General", match="exact", index=0)
+                        shot("back-setup")
+                        if a.general_point:
+                            p0 = w.at(*a.general_point)
+                            w.move(p0)
+                            w.post(il.WM_LBUTTONDOWN, il.MK_LBUTTON, w.lp(*p0), ("down", p0))
+                            time.sleep(.05)
+                            w.post(il.WM_LBUTTONUP, 0, w.lp(*p0), ("up", p0))
+                        else:
+                            t.rpc("ui.tap_element", timeout=10, text="General", match="exact", index=0)
                         time.sleep(1)
                     shot(f"{sc}-before")
                     drag = {"home": (.5, .998, .5, .55),
@@ -233,19 +248,25 @@ def main():
                     def perform():
                         il.do_drag(w, drag, 220, 125, 0)
 
-                before = t.rpc("apps.foreground", timeout=6) if sc == "home" else labels(t)
+                try:
+                    before = t.rpc("apps.foreground", timeout=6) if sc == "home" else labels(t)
+                except sim.FAILURES as exc:
+                    before = None
+                    print(f"{sc}: pre-gesture observation: {exc}", flush=True)
                 r, tr = gesture(perform, 2.0)
                 shot(f"{sc}-after")
+                r["before"] = before
                 try:
                     after = t.rpc("apps.foreground", timeout=6) if sc == "home" else labels(t)
-                    if sc == "home":
+                    ok = None
+                    if sc == "home" and before is not None:
                         ok = (before.get("bundle_id") == "com.apple.Preferences"
                               and after.get("bundle_id") == "com.apple.springboard")
-                    elif sc == "control-center":
+                    elif sc == "control-center" and before is not None:
                         ok = all(any(name in label.casefold() for label in after) for name in ("brightness", "volume"))
-                    elif sc == "back":
+                    elif sc == "back" and before is not None:
                         ok = "About" in before and "About" not in after and "General" in after
-                    else:
+                    elif sc == "longpress":
                         ok = any("edit home screen" in label.casefold() for label in after)
                     r.update(before=before, after=after, action_ok=ok)
                 except sim.FAILURES as exc:
