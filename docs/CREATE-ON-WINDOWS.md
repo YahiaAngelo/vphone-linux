@@ -42,23 +42,72 @@ python setup/create-phone.py --name myphone --dry-run
 python setup/create-phone.py --name myphone
 python setup/create-phone.py --list
 python setup/create-phone.py --name ios27 --device iPhone17,3 --ios 27.0.1
+python setup/create-phone.py --name ios265 --device iPhone17,3 --ios 26.5
 ```
 
 This defaults to **iPhone17,3 / iOS 26.6.2 (23G90)** with **cloudOS 26.4 (23E5207q)**, scale 1x,
 and vsock CID 3. `--device ID --ios VERSION` picks another pairing from
-`setup/data/compatibility.json`; `--list` prints the ones Windows creates: iPhone and iPad
-restores with the standard patch preset over cloudOS 26.4 (23E5207q), whose GPU driver creation
-verifies (`windowsTested` marks the pairings proven end to end on Windows). Restores Windows has
-verified are pinned by size and SHA-256 in `create-phone.py`; the others are looked up in
-`vphone-cli fw catalog` (Apple's CDN URLs) and checked by size and BuildManifest. A bundle records
-its pairing in `.create-pairing`, so a resumed run keeps it (Warwin.exe resumes without
-`--ios`). `--iphone PATH|URL` still forces any restore. `--scale` accepts 1, 2 or 3; iOS 27 is
+`setup/data/compatibility.json`; `--list` shows the build, cloudOS and Windows test status.
+The offered iPhone and iPad restores use the standard patch preset and a cloudOS that already
+ships the virtual iPhone's boot firmware. Pinned restores are checked by SHA-256 and size;
+other iOS restores come from `vphone-cli fw catalog` (Apple's CDN) and are checked by size and
+BuildManifest. A bundle records its pairing in `.create-pairing`, so a resumed run keeps it
+(Warwin.exe resumes without `--ios`). `--iphone PATH|URL` can supply a local or alternate copy.
+`--scale` accepts 1, 2 or 3; iOS 27 is
 raised to 2x and iPhone19,4 to 3x if less is requested. A restore whose SystemVolume root hash is
 sha3_256_4k needs the restore ramdisk seal patch (`restoreramdisk-boot-apfs_sha3_hash`; iPhone17,3
 27.0.1 does not: its root hash is SHA-256), which on Windows reads and replaces
 `apfs_sealvolume` inside the ramdisk with `apfs-inject --get/--put` (no APFS mount, no admin).
 Use `--no-window` to keep graphics attached without a
 window, or `--trim` to apply the optional trimmed service profile at first boot.
+
+### Earlier iOS versions
+
+The following are **experimental on Windows** unless `--list` marks the exact pairing as tested.
+The iOS version is the guest userland; the kernel, SEP and restore environment come from cloudOS.
+
+| iOS restore | Device | cloudOS and evidence |
+|---|---|---|
+| 26.0, 26.0.1, 26.1 | iPhone 16 (`iPhone17,3`) | `26.1-23B85` ships `vphone600`. [Upstream historical pairings][upstream-compat]; the standard preset resizes the display swap structure on 26.0/26.0.1. |
+| 26.2, 26.2.1 | iPhone 16 | `26.2-23C55` ships `vphone600`. Current upstream catalog; not an upstream end-to-end result. |
+| 26.3, 26.3.1 | iPhone 16 | `26.3-23D129` ships `vphone600` and is in the current catalog. Upstream previously reported `23D128`; those boots do not prove `23D129`. |
+| 26.4, 26.4.1, 26.4.2; 26.5, 26.5.2; 26.6, 26.6.1 | iPhone 16 | `26.4-23E5207q` uses the same kernel and driver as the 26.6.2 default. This is the beta, not the retail cloudOS 26.4 or 26.5. The catalog lists all of these; upstream reported historical boots of 26.4, 26.5, 26.5.2, 26.6 and 26.6.1. |
+| 26.5.1 | iPhone 17 Pro (`iPhone18,1`) | Same cloudOS 26.4 beta. The catalog has an iPhone 17 Pro IPSW for this release, but no iPhone 16 IPSW. |
+| 18.6, 18.6.1, 18.6.2 | iPhone 16 | Boots from `26.1-23B85`; uses the Metal driver from `18.6-22G86`. Upstream verified the [standard preset's GPU transport][ios18-gpu] on 18.6.2 (also on the [iPhone SE 3][ios18-se]). The earlier 18.6 builds match the same 18.6/26.1 patch gate and their erase manifests have the same component types; they have not been boot-tested here. |
+| Other iOS 18; an iOS 18 kernel | Not offered | Upstream's iPhone XS Max (`iPhone11,6`) recipes use their release's research-board cloudOS kernel, rebuilt with virtual iPhone kexts. The GPU transport patch is specific to iOS 18.6 on cloudOS 26.1; it is not a general iOS 18 compatibility patch. |
+| iOS 17.x | Not offered | iPhone 16 shipped with iOS 18 and has no iOS 17 IPSW. The [upstream iPhone 15 17.7 bring-up][ios17] gets to a desktop on cloudOS 26.1 with opt-in SpringBoard workarounds, uncompressed display preferences and networking off. It does not have compatible Metal graphics; that is not a supported Warwin phone. |
+
+The Windows tools read the GPU bundles straight from Apple's cloudOS images. In the images
+checked here, the driver versions were 63.2.2 (`23B85`), 63.3.4 (`23C55`), 63.4.3 (`23D129`),
+and 40.5.10 (`22G86`). The 26.1 driver cannot load against iOS 18's IOGPU framework. For 18.6
+the standard preset adapts the calls from the 18.6 driver to the 26.1 kernel. Each driver is
+verified against the exact cloudOS build and cached separately from the 26.4 beta's driver.
+
+The retail cloudOS 26.4–26.6 research-board pairings are not alternate GPU bundles for the
+Windows route. They lack `vphone600` and require the same kind of kernel-collection rebuild
+as the iOS 18-kernel recipes. The stock iPhone IPSW kernel targets real hardware, and the PCC
+research kernel lacks the virtual iPhone kexts. KDK extraction can reconstruct the standalone
+kernel and kext files, but [the recipe still needs Apple's `kmutil`][kmutil] to link a bootable
+Mach-O collection, including its kext dependencies and layout. The iOS 18 collections are
+*kernel-first* (macOS 15-era linker); Windows and vphone-linux provide no native replacement.
+The upstream Mac SSH option, where present, still links on a Mac.
+
+Apple CDN availability and physical iPhone signing are different. For the earlier builds
+above, the CDN can still serve the IPSWs even when [physical-device signing][ipsw] is closed.
+No saved physical iPhone SHSH is needed: Warwin's merged restore manifest uses the virtual
+`vresearch101ap` identity, and the default Windows erase restore [obtains a new TSS ticket][tss]
+for its VM ECID and nonces. That virtual ticket still has to be issued by Apple; downloading
+an IPSW does not establish that a restore will succeed.
+
+[upstream-compat]: https://lakr233.github.io/vphone-cli/firmware/compatibility#earlier-reported-combinations
+[ios18-gpu]: https://github.com/Lakr233/vphone-cli/blob/2.17.1/Research/Guest/ios18_gpu_transport.md
+[ios18-se]: https://github.com/Lakr233/vphone-cli/blob/2.17.1/Research/Guest/iphone_se3_ios18.md
+[ios17]: https://github.com/Lakr233/vphone-cli/blob/2.17.1/Research/Guest/ios17_bringup.md
+[kmutil]: https://lakr233.github.io/vphone-cli/firmware/firmware-preparation#the-kmutil-that-links-the-mix
+[ipsw]: https://ipsw.me/iPhone17,3/
+[tss]: https://github.com/Lakr233/vphone-cli/blob/2.17.1/Research/Restore/native_restore_architecture.md
+
+### Display and setup steps
 
 Boots with graphics use a 2 GiB QEMU translation cache and the TCG switches of the Linux launcher
 (16 KiB target pages, checked cross-page links, return prefetch, barrier TLB flushes), keep the
@@ -110,8 +159,8 @@ steps, so use a new name for the full plan. It does not create the VM or start Q
 |---|---|
 | `sanity` | Checks staged host tools, pinned ROM hashes, and disk space. |
 | `bundle` | Uses `setup/lib/make-bundle.py` to create the sparse disk, blank NVRAM and SEP storage, ROM copies, configuration, and random ECID. |
-| `firmware` | Downloads or verifies the cloudOS IPSW first, then the iOS IPSW in the background (its SHA-256 is computed as the bytes arrive, so a fresh download is not read twice). Meanwhile it reads the GPU driver from the cloudOS image (see `gpu-driver`) and fetches the VPhone release resources for `prepare`; a failure there is left to that step. |
-| `gpu-driver` | Verifies the cached `AppleParavirtGPUMetalIOGPUFamily.bundle` by module SHA-1 (`b5d95b38…`). Use `--gpu-driver-bundle` or `GPU_DRIVER_BUNDLE` for a known copy. On a cache miss it reads the driver straight from the cloudOS IPSW, no VM: the System volume image (the BuildManifest's `OS`, `094-39278-029.dmg.aea`) is an AEA archive that carries its own key (`encryption_key` in its authenticated prologue, as PCC images do), so `vphone-cli fw aea-decrypt` checks and decrypts it into a raw APFS container and 7-Zip reads the bundle (about 3 minutes with the Debug vphone-cli; all three files are byte-identical to a stock restore's). Only if the image carries no key or that fails does it restore stock cloudOS in a disposable VM **using the default Production identity**, read the driver from APFS with 7-Zip, and delete the temporary restore after caching the driver. Research panics in AppleSEPXART; do not force that identity. Apple's key service (`fcs-key-url`) no longer serves this build's key (HTTP 403), so the embedded key is the only static route. |
+| `firmware` | Downloads or verifies the selected cloudOS IPSW and, if needed, the separate GPU source for iOS 18. Then it downloads or verifies iOS in the background while it reads the GPU driver and fetches the VPhone release resources. |
+| `gpu-driver` | Verifies the exact `AppleParavirtGPUMetalIOGPUFamily.bundle` for the pairing by module SHA-1. `--gpu-driver-bundle` (or `GPU_DRIVER_BUNDLE`) supplies a known copy. Otherwise it reads the System image from the pinned cloudOS IPSW, authenticates and decrypts its AEA with the embedded key, and reads the bundle with 7-Zip on the host. If the image cannot be read directly, it falls back to a disposable stock cloudOS restore with the default Production identity; forcing Research panicked in AppleSEPXART. |
 | `prepare` / `patch` | Calls `vphone-cli fw prepare` with both IPSWs, the verified GPU driver, and the release resources; then patches all boot-chain components. An interrupted patch re-prepares its input on resume. |
 | `restore` | Starts DFU via `tools/windows_vm.py`, calls `tools/restore-windows.py` to **erase** the VM disk, and requires the guest's `Restore Finished` marker. An interrupted erase retry resets the bundle's sparse storage, NVRAM, and SEP storage; do not use an existing guest as a target. While the VM restores, `vphone-cli fw aea-decrypt` decrypts the iOS SystemOS cryptex (`Cryptex1,SystemOS`, which only `cfw install` reads; key from Apple's key service, as `cfw install` fetches it) beside the restore tree; a finished decryption replaces the encrypted image in place, as `restore --offline` leaves it, so `cfw install` skips its own decryption (about 10 minutes with the Debug vphone-cli). A failed or interrupted decryption is discarded and `cfw install` decrypts as before (`VM/.cryptex-decrypt.log`). |
 | `cfw` | Stages and builds stock SSHRD, switches the tree to `ssh`, sets `auto-boot=false` and starts recovery. It boots the ramdisk with `restore-windows.py --boot-ramdisk` and waits for SSH over this VM's mux port. It repairs the gigalocker name if needed, mounts the guest volumes, calls the Windows `cfw install` SFTP backend, syncs and unmounts, and stops that recovery run. Offline, it flips the System snapshot, restores `auto-boot=true`, returns the tree to `full` mode and patches the LLB display scale. The full restore tree is removed by default after this; set `--keep-artifacts` to retain it. |

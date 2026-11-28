@@ -3,7 +3,7 @@
     "schemaVersion": 1,
     "source": "https://github.com/Lakr233/vphone-cli/blob/main/Documents/Guides/compatibility.md",
     "syncedAt": "2026-10-26",
-    "comment": "Device + firmware pairings vphone-linux can create. linuxTested = verified end-to-end on a Linux host; windowsTested = verified end-to-end with setup/create-phone.py on Windows; presets are vphone-cli vm create presets."
+    "comment": "Device and firmware pairings. linuxTested and windowsTested mean verified end to end on that host; windowsOnly entries are offered only by the Windows creator. Presets are vphone-cli vm create presets."
   },
   "devices": [
     {
@@ -13,7 +13,8 @@
     },
     {
       "id": "iPhone18,1",
-      "name": "iPhone 17 Pro"
+      "name": "iPhone 17 Pro",
+      "screen": [1206, 2622, 460, 3.0]
     },
     {
       "id": "iPhone18,2",
@@ -140,6 +141,190 @@
       ],
       "linuxTested": false,
       "macTested": true
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.6.1",
+      "build": "23G83",
+      "ipsw": "iPhone17,3_26.6.1_23G83_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing with the vphone600 cloudOS beta."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.6",
+      "build": "23G71",
+      "ipsw": "iPhone17,3_26.6_23G71_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing with the vphone600 cloudOS beta, not the research-board pairing."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.5.2",
+      "build": "23F84",
+      "ipsw": "iPhone17,3_26.5.2_23F84_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing with the vphone600 cloudOS beta."
+    },
+    {
+      "device": "iPhone18,1",
+      "osVersion": "26.5.1",
+      "build": "23F81",
+      "ipsw": "iPhone18,1_26.5.1_23F81_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream catalog pairing; Apple did not publish this restore for iPhone17,3."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.5",
+      "build": "23F77",
+      "ipsw": "iPhone17,3_26.5_23F77_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing with the vphone600 cloudOS beta, not the research-board pairing."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.4.2",
+      "build": "23E261",
+      "ipsw": "iPhone17,3_26.4.2_23E261_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream catalog pairing with the vphone600 cloudOS beta."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.4.1",
+      "build": "23E254",
+      "ipsw": "iPhone17,3_26.4.1_23E254_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream catalog pairing with the vphone600 cloudOS beta."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.4",
+      "build": "23E246",
+      "ipsw": "iPhone17,3_26.4_23E246_Restore.ipsw",
+      "cloudOS": "26.4-23E5207q",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing with the vphone600 cloudOS beta, not the research-board pairing."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.3.1",
+      "build": "23D8133",
+      "ipsw": "iPhone17,3_26.3.1_23D8133_Restore.ipsw",
+      "cloudOS": "26.3-23D129",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Current upstream catalog pairing with prelinked vphone600; the earlier Mac report used cloudOS 23D128."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.3",
+      "build": "23D127",
+      "ipsw": "iPhone17,3_26.3_23D127_Restore.ipsw",
+      "cloudOS": "26.3-23D129",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Current upstream catalog pairing with prelinked vphone600; the earlier Mac report used cloudOS 23D128."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.2.1",
+      "build": "23C71",
+      "ipsw": "iPhone17,3_26.2.1_23C71_Restore.ipsw",
+      "cloudOS": "26.2-23C55",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream catalog pairing; cloudOS ships vphone600 components."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.2",
+      "build": "23C55",
+      "ipsw": "iPhone17,3_26.2_23C55_Restore.ipsw",
+      "cloudOS": "26.2-23C55",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream catalog pairing; cloudOS ships vphone600 components."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.1",
+      "build": "23B85",
+      "ipsw": "iPhone17,3_26.1_23B85_Restore.ipsw",
+      "cloudOS": "26.1-23B85",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing with prelinked vphone600 cloudOS."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.0.1",
+      "build": "23A355",
+      "ipsw": "iPhone17,3_26.0.1_23A355_Restore.ipsw",
+      "cloudOS": "26.1-23B85",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing; uses the standard preset's IOMFB swap-end size patch."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "26.0",
+      "build": "23A341",
+      "ipsw": "iPhone17,3_26.0_23A341_Restore.ipsw",
+      "cloudOS": "26.1-23B85",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Upstream historical pairing; uses the standard preset's IOMFB swap-end size patch."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "18.6.2",
+      "build": "22G100",
+      "ipsw": "iPhone17,3_18.6.2_22G100_Restore.ipsw",
+      "cloudOS": "26.1-23B85",
+      "gpuCloudOS": "18.6-22G86",
+      "preset": "standard",
+      "windowsOnly": true,
+      "macTested": true,
+      "note": "iOS 18 userland over a prelinked cloudOS 26.1 kernel; the standard preset translates graphics calls for the cloudOS 18.6 GPU driver."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "18.6.1",
+      "build": "22G90",
+      "ipsw": "iPhone17,3_18.6.1_22G90_Restore.ipsw",
+      "cloudOS": "26.1-23B85",
+      "gpuCloudOS": "18.6-22G86",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Matches the standard preset's iOS 18.6 GPU transport gate; upstream tested 18.6.2, not this build."
+    },
+    {
+      "device": "iPhone17,3",
+      "osVersion": "18.6",
+      "build": "22G86",
+      "ipsw": "iPhone17,3_18.6_22G86_Restore.ipsw",
+      "cloudOS": "26.1-23B85",
+      "gpuCloudOS": "18.6-22G86",
+      "preset": "standard",
+      "windowsOnly": true,
+      "note": "Matches the standard preset's iOS 18.6 GPU transport gate; upstream tested 18.6.2, not this build."
     },
     {
       "device": "iPhone18,1",

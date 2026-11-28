@@ -123,8 +123,8 @@ def switch_mode(args):
         for backup, path in zip(backups, files):
             backup.replace(path)
     else:
-        image = args.sshrd.resolve(strict=True)
-        stock_rtsc = args.stock_rtsc.resolve(strict=True)
+        image = (args.sshrd or RAMDISK / "out" / ramdisk.name).resolve(strict=True)
+        stock_rtsc = (args.stock_rtsc or RAMDISK / f"stock-{ramdisk.name}.trustcache").resolve(strict=True)
         ssh_root = args.sshroot.resolve(strict=True)
         if not (ssh_root / "usr/local/bin/dropbear").is_file():
             raise ValueError(f"missing Dropbear in {ssh_root}; stage/build ssh-ramdisk-windows.py first")
@@ -153,10 +153,9 @@ def main():
     parser.add_argument("vm")
     parser.add_argument("mode", choices=("ssh", "full"))
     parser.add_argument("--vc", default=os.environ.get("VC"), help="quoted vphone-cli command prefix")
-    parser.add_argument("--sshrd", type=Path, default=os.environ.get("SSHRD") or RAMDISK / "out/094-39914-031.dmg")
+    parser.add_argument("--sshrd", type=Path, default=os.environ.get("SSHRD"))
     parser.add_argument("--sshroot", type=Path, default=os.environ.get("SSHROOT") or RAMDISK / "ssh-root")
-    parser.add_argument("--stock-rtsc", type=Path,
-                        default=os.environ.get("STOCK_RTSC") or RAMDISK / "stock-094-39914-031.dmg.trustcache")
+    parser.add_argument("--stock-rtsc", type=Path, default=os.environ.get("STOCK_RTSC"))
     try:
         switch_mode(parser.parse_args())
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError) as exc:

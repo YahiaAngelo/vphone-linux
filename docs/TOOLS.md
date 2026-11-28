@@ -209,12 +209,13 @@ rerun it after changing the SVG.
   the modes, symlinks and `root:wheel` owners NTFS cannot hold, and `runs/sshramdisk/ssh-root/`.
   That directory holds only directories and regular files, for `ssh-ramdisk-trustcache.py`.
   `python tools/ssh-ramdisk-windows.py build LIB VM` then performs `ssh-ramdisk-rebuild-signed.sh`:
-  it finds the APFS payload by parsing the IM4P DER and copies it. `apfs-inject.exe` mounts
+  it copies `RestoreRamDisk` and `RestoreTrustCache` from the restore tree's `BuildManifest.plist`,
+  then parses the IM4P DER to find the APFS payload. `apfs-inject.exe` mounts
   volume 0 of that copy read-write and does what `ssh-ramdisk-inject.sh` does: it drops the DROP list and
   unlinks the files and symlinks the archive replaces, never directories. During extraction,
   existing directories keep their metadata. It then applies `chown -Rh 0:0` with Linux's
   set[ug]id clearing, drops the DROP list again, and syncs. Finally, `build` repacks the
-  container into `runs/sshramdisk/out/094-39914-031.dmg`.
+  container into `runs/sshramdisk/out/` with the stock ramdisk's file name.
   `apfs-inject.exe [--offset N] [--size N] [--volume N] IMAGE STAGE.tar` also takes GNU/ustar
   archives. It refuses member names that are not printable ASCII, device nodes, and paths
   below a non-directory. `repack [STOCK] [PAYLOAD] [OUT]` is `ssh-ramdisk-repack.sh`.

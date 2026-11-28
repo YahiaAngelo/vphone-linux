@@ -38,12 +38,26 @@ from warwin_paths import (APFS_TOOLS, DOWNLOADS, PACKAGED, RCODESIGN, RESTORE_EX
 DEVICE = "iPhone17,3"
 IOS = "26.6.2"
 COMPATIBILITY = SETUP / "data/compatibility.json"
-# The cloudOS of every pairing Windows creates: the GPU driver creation verifies (b5d95b38) is
-# this cloudOS's, read from its System volume image.
+# Windows reuses Apple's prelinked vphone600 kernels. GPU pins identify the
+# exact driver from each image, not just its iPhoneOS platform version.
 CLOUDOS = "26.4-23E5207q"
-# name -> bytes, SHA-256, URL of Apple's files verified on Windows (Apple's CDN; the firmware is
-# never redistributed, only downloaded). Other restores come from vphone-cli's firmware catalog
-# (the same CDN URLs) and are checked by size and BuildManifest.
+# cloudOS build -> (IPSW size, IPSW SHA-256 / Apple CDN ID, GPU module SHA-1).
+CLOUD_IMAGES = {
+    CLOUDOS: (1199454323, "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64",
+              "b5d95b3886dfcfdeb45de7d60124697bd4916109"),
+    "26.1-23B85": (935422803, "399b664dd623358c3de118ffc114e42dcd51c9309e751d43bc949b98f4e31349",
+                   "f329249717b85e89c877fcb5fd40dc0289777ed9"),
+    "26.2-23C55": (935734220, "0cb00f22e0f7a8b33995b49b2bdca77f781ed6093a09c570ac21b0f012bab908",
+                   "be9b54528b216677e609ce3555786fcef0b5a37c"),
+    "26.3-23D129": (1149944064, "edc92b58ab7e2f207a6407fd0a0e1a60f7d43bf9d93325bf6d3db3e154ee5525",
+                   "b011d6dd1ddc1410d6179e80d41d90d0de69ed5f"),
+    # Driver only: this image has no vphone600 boot components.
+    "18.6-22G86": (423845112, "8b2181f68080c42ae57bb8bf516715841060ee3aaf8c0ff06e1cf627169ef574",
+                   "5075e4283260d761f98b314eb77fbebbcad68602"),
+}
+CLOUDOS_CDN = "https://updates.cdn-apple.com/private-cloud-compute/"
+# iPhone IPSW filename -> (size, SHA-256, Apple CDN URL). The firmware is
+# never redistributed. Other restores come from vphone-cli's catalog.
 PINNED = {
     "iPhone17,3_26.6.2_23G90_Restore.ipsw": (
         11254382122, "8c730c684c00c0f149d6654cdbbdab29be2ace8dc3a79dac8582f098245aaae1",
@@ -53,10 +67,19 @@ PINNED = {
         12343857610, "fc87bb9da8c03d0154d87531950f4a170195f6663ee5208653fa7a26bafb9469",
         "https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/"
         "iPhone17,3_27.0.1_24A446_Restore.ipsw"),
-    f"cloudOS-{CLOUDOS}.ipsw": (
-        1199454323, "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64",
-        "https://updates.cdn-apple.com/private-cloud-compute/"
-        "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64"),
+    "iPhone17,3_26.5_23F77_Restore.ipsw": (
+        11119681311, "0cd766b0e03cb3fd015b98ece0cacf3e2b2001b2b2038dcd64dfb679f6d73acb",
+        "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/122-63074/5E6B4A05-BDBC-45FE-9606-22B8F4315989/"
+        "iPhone17,3_26.5_23F77_Restore.ipsw"),
+    # Apple CDN restores indexed by IPSW Downloads, not in the vphone-cli catalog.
+    "iPhone17,3_18.6_22G86_Restore.ipsw": (
+        9808998443, "7951ad882416581d98935c788f27afbdd2e62eebbabe309bf3dc3d413132a4e5",
+        "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/082-98952/853D36FA-A5F4-4B75-B5F3-8D38430F6132/"
+        "iPhone17,3_18.6_22G86_Restore.ipsw"),
+    "iPhone17,3_18.6.1_22G90_Restore.ipsw": (
+        9808983128, "1756725779f11c2d4aa7a2a06b879e974984eace9cb85332dbb19872111905fa",
+        "https://updates.cdn-apple.com/2025SummerFCS/fullrestores/093-07229/D567EFF0-6D62-461A-9F66-B2EAE22C2DD8/"
+        "iPhone17,3_18.6.1_22G90_Restore.ipsw"),
 }
 # The lowest display scale a pairing's iOS renders correctly (compatibility.json's notes).
 MIN_SCALE = {"iPhone19,4": 3}
@@ -77,8 +100,8 @@ STEPS = ("sanity", "bundle", "firmware", "gpu-driver", "prepare", "patch", "rest
 PAIRING = ".create-pairing"
 BUNDLE = "AppleParavirtGPUMetalIOGPUFamily.bundle"
 MODULE = "AppleParavirtGPUMetalIOGPUFamily"
+GPU_FILES = (MODULE, "Info.plist", "_CodeSignature/CodeResources")
 GPU_PATH = Path("Volume1/System/Library/Extensions") / BUNDLE
-RAMDISK = "094-39914-031.dmg"
 GIGALOCKER_SH = '''x=; for n in 1 2 3 4 5 6 7; do t=$(/System/Library/Filesystems/apfs.fs/apfs.util -p /dev/disk1s$n 2>/dev/null); [ "$t" = xART ] && x=/dev/disk1s$n; done
 [ -n "$x" ] || x=/dev/disk1s3
 /sbin/mount_apfs "$x" /mnt7 2>/dev/null
@@ -281,13 +304,12 @@ def reset_storage(vm):
 
 
 def pairings():
-    """compatibility.json's pairings Windows creates, in its order, each with "deviceName":
-    iPhone and iPad restores over cloudOS 26.4 (23E5207q) with the standard patch preset. The
-    others need a macOS kernelcache linker, a research-board cloudOS or a non-iOS preset."""
+    """Standard iPhone/iPad pairings whose boot and graphics images Windows can stage."""
     data = json.loads(COMPATIBILITY.read_text(encoding="utf-8"))
     names = {d["id"]: d.get("name", d["id"]) for d in data["devices"]}
     return [dict(p, deviceName=names.get(p["device"], p["device"])) for p in data["pairings"]
-            if p.get("ipsw") and p.get("cloudOS") == CLOUDOS and p.get("preset") == "standard"
+            if p.get("ipsw") and p.get("preset") == "standard" and p.get("cloudOS") in CLOUD_IMAGES
+            and p.get("gpuCloudOS", p["cloudOS"]) in CLOUD_IMAGES and p["cloudOS"] != "18.6-22G86"
             and not p.get("unsupported") and not p.get("requiresMacBuilder")
             and p["device"].startswith(("iPhone", "iPad"))]
 
@@ -295,6 +317,8 @@ def pairings():
 def tested(pairing):
     if pairing.get("windowsTested"):
         return "tested on Windows"
+    if pairing.get("windowsOnly"):
+        return "experimental on Windows"
     if pairing.get("linuxTested"):
         return "tested on Linux, not yet on Windows"
     return "tested on macOS only"
@@ -312,12 +336,13 @@ def list_pairings(choices, tsv):
             print("\t".join((p["device"], p["deviceName"], p["osVersion"], p["build"], tested(p),
                              "1" if (p["device"], p["osVersion"]) == (DEVICE, IOS) else "0")))
         return
-    print(f"Windows creates these pairings (all over cloudOS {CLOUDOS}); * is the default:")
+    print("Windows iOS choices; * is the default:")
     for p in choices:
         mark = "*" if (p["device"], p["osVersion"]) == (DEVICE, IOS) else " "
         scale = min_scale(p["device"], p["osVersion"])
         print(f"  {mark} --device {p['device']:<11} --ios {p['osVersion']:<7} {p['deviceName']:<20} "
-              f"build {p['build']:<9} {tested(p)}" + (f"; {scale}x display or larger" if scale > 1 else ""))
+              f"build {p['build']:<9} cloudOS {p['cloudOS']:<14} {tested(p)}"
+              + (f"; {scale}x display or larger" if scale > 1 else ""))
 
 
 def catalog_url(cli, env, device, name):
@@ -349,7 +374,9 @@ class Creator:
         self.cli = vphone_cli(PYTHON)
         self.release = self.cache / "vphone-release" / RELEASE
         self.resources = self.release / RESOURCE_DIR
-        self.gpu_cache = self.cache / BUNDLE
+        self.gpu_sha1 = CLOUD_IMAGES[options.gpu_cloudos][2]
+        gpu_root = self.cache if options.gpu_cloudos == CLOUDOS else self.cache / "gpu-drivers" / options.gpu_cloudos
+        self.gpu_cache = gpu_root / BUNDLE
         self.env = dict(os.environ, PATH=os.pathsep.join((str(CLANG64), os.environ.get("PATH", ""))))
         self.env["VPHONE_PYTHON"] = sys.executable
         self.env["VPHONE_LINUX_ROOT"] = str(REPO)
@@ -367,6 +394,8 @@ class Creator:
         self.work = self.path / ".cfw-work"
         self.image_tried = False      # static_gpu runs at most once per run
         self.inputs = {key: self.resolve_ipsw(key, getattr(options, key)) for key in ("iphone", "cloudos")}
+        self.gpu_input = (self.inputs["cloudos"] if options.gpu_cloudos == options.cloudos_build else
+                          self.resolve_ipsw("gpu", None))
 
     def loop(self):
         gfx, gfx3 = self.path / "gfx-res", self.path / "gfx-res.3x"
@@ -482,8 +511,14 @@ class Creator:
         """(path, URL or None, bytes or None, SHA-256 or None, catalog) of one IPSW input. A
         listed restore that is not pinned has no URL yet (catalog True): fetch_ipsw finds it in
         vphone-cli's firmware catalog when it has to download it."""
-        name = self.options.ipsw if key == "iphone" else f"cloudOS-{CLOUDOS}.ipsw"
-        size, sha256, pinned_url = PINNED.get(name, (None, None, None))
+        if key == "iphone":
+            name = self.options.ipsw
+            size, sha256, pinned_url = PINNED.get(name, (None, None, None))
+        else:
+            build = self.options.cloudos_build if key == "cloudos" else self.options.gpu_cloudos
+            name = f"cloudOS-{build}.ipsw"
+            size, sha256, _ = CLOUD_IMAGES[build]
+            pinned_url = CLOUDOS_CDN + sha256
         if value and urlsplit(value).scheme not in ("https", "http"):
             path = Path(value).resolve()
             return (path, None, *((size, sha256) if path.name == name else (None, None)), False)
@@ -537,6 +572,8 @@ class Creator:
         # cloudOS (1.2 GB) first: its GPU driver is read and the VPhone release is fetched while the
         # 11 GB iOS IPSW downloads (or, when already present, is verified) in the background.
         self.fetch_ipsw(*self.inputs["cloudos"])
+        if self.options.gpu_cloudos != self.options.cloudos_build and not self.find_gpu():
+            self.fetch_ipsw(*self.gpu_input)
         if self.dry:
             self.fetch_ipsw(*self.inputs["iphone"])
             self.early_inputs()
@@ -568,27 +605,33 @@ class Creator:
         except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
             self.cmd.note(f"release resources not fetched yet ({exc}); the prepare step retries")
 
+    def valid_gpu(self, path):
+        return all(existing(path / file) for file in GPU_FILES) and digest(path / MODULE, "sha1") == self.gpu_sha1
+
     def find_gpu(self):
         override = self.options.gpu_driver_bundle
         if override:
             candidates = [override]
         else:
-            candidates = [self.gpu_cache, self.cache / "vphone-release" / BUNDLE]
-            # Reuse the output of an existing native stock restore, not its restored disk.
-            if build := workspace_path("build"):
-                candidates.extend(p / "drivers" / GPU_PATH for p in
-                                  build.glob("windows-stock-cloudos-restore-*") if p.is_dir())
+            candidates = [self.gpu_cache]
+            if self.options.gpu_cloudos == CLOUDOS:
+                candidates.append(self.cache / "vphone-release" / BUNDLE)
+                # Reuse the output of an existing native stock restore, not its restored disk.
+                if build := workspace_path("build"):
+                    candidates.extend(p / "drivers" / GPU_PATH for p in
+                                      build.glob("windows-stock-cloudos-restore-*") if p.is_dir())
         for path in candidates:
-            if existing(path / MODULE) and digest(path / MODULE, "sha1").startswith("b5d95b38"):
+            if self.valid_gpu(path):
                 return path
         if override and not self.dry:
-            raise ValueError(f"{override}: missing GPU module or SHA-1 does not start with b5d95b38")
+            raise ValueError(f"{override}: expected the complete {self.options.gpu_cloudos} GPU bundle "
+                             f"(module SHA-1 {self.gpu_sha1})")
         return None
 
     def promote_gpu(self, path):
         if path == self.gpu_cache:
             return
-        self.cache.mkdir(parents=True, exist_ok=True)
+        self.gpu_cache.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="gpu-driver-", dir=self.cache) as tmp:
             copy = Path(tmp) / BUNDLE
             shutil.copytree(path, copy)
@@ -604,7 +647,7 @@ class Creator:
         ecid = "<stock VM ECID>" if self.dry else state["ecid"]
         log = work / "restore.log"
         command = (self.options.restore_exe, "--ecid", ecid, "--erase", "--no-input", "--cache-path", work,
-                   f"--logfile={log}", self.inputs["cloudos"][0])
+                   f"--logfile={log}", self.gpu_input[0])
         self.cmd.note(command_text(command))
         if self.dry:
             self.cmd.note(f"wait for Restore Finished in {log}")
@@ -636,9 +679,9 @@ class Creator:
         dest = work / "drivers"
         self.cmd.run(SEVEN_ZIP, "x", stock.path / "Disk.img", f"-o{dest}", GPU_PATH.as_posix(), "-r", "-y")
         bundle = dest / GPU_PATH
-        self.cmd.note(f"verify GPU SHA-1 starts with b5d95b38: {bundle / MODULE}")
+        self.cmd.note(f"verify GPU module SHA-1 {self.gpu_sha1}: {bundle / MODULE}")
         if not self.dry:
-            if not digest(bundle / MODULE, "sha1").startswith("b5d95b38"):
+            if not self.valid_gpu(bundle):
                 raise ValueError(f"stock driver from {work} does not match expected build")
             self.promote_gpu(bundle)
             shutil.rmtree(work)
@@ -681,7 +724,7 @@ class Creator:
             shutil.rmtree(work, ignore_errors=True)
 
     def read_gpu_image(self, work):
-        ipsw = self.inputs["cloudos"][0]
+        ipsw = self.gpu_input[0]
         disk = work / "System.dmg"
         if self.dry:
             self.cmd.note(f"copy the System volume image (BuildManifest OS) out of {ipsw}; if it is AEA "
@@ -714,12 +757,9 @@ class Creator:
         dest = work / "drivers"
         self.cmd.run(SEVEN_ZIP, "x", "-tapfs", disk, f"-o{dest}", f"System/Library/Extensions/{BUNDLE}", "-r", "-y")
         bundle = dest / "System/Library/Extensions" / BUNDLE
-        self.cmd.note(f"verify GPU SHA-1 starts with b5d95b38: {bundle / MODULE}")
+        self.cmd.note(f"verify GPU module SHA-1 {self.gpu_sha1}: {bundle / MODULE}")
         if not self.dry:
-            for name in (MODULE, "Info.plist", "_CodeSignature/CodeResources"):
-                if not existing(bundle / name):
-                    raise ValueError(f"the cloudOS System volume has no {BUNDLE}/{name}")
-            if not digest(bundle / MODULE, "sha1").startswith("b5d95b38"):
+            if not self.valid_gpu(bundle):
                 raise ValueError(f"the GPU driver in {ipsw.name} does not match the expected build")
             self.promote_gpu(bundle)
         return True
@@ -921,11 +961,11 @@ class Creator:
             except OSError as exc:
                 self.cmd.note(f"could not remove {output}: {exc}")
 
-    def tree_mode(self, mode, staging):
+    def tree_mode(self, mode, staging, ramdisk=None):
+        paths = ("--sshrd", staging / "out" / ramdisk, "--sshroot", staging / "ssh-root",
+                 "--stock-rtsc", staging / f"stock-{ramdisk}.trustcache") if mode == "ssh" else ()
         self.cmd.tool("restore-tree-mode.py", self.path.parent, self.path.name, mode,
-                      "--sshrd", staging / "out" / RAMDISK, "--sshroot", staging / "ssh-root",
-                      "--stock-rtsc", staging / f"stock-{RAMDISK}.trustcache",
-                      "--vc", command_text(self.cli), env=self.env)
+                      *paths, "--vc", command_text(self.cli), env=self.env)
 
     def boot_ssh(self, run):
         argv = (*PYTHON, TOOLS / "restore-windows.py", run, "--boot-ramdisk", "--debug", "--timeout", "1800",
@@ -976,6 +1016,11 @@ class Creator:
         if self.dry or not installed.is_file():
             if not self.dry:
                 self.check_cfw_tools()
+            ramdisk = "RestoreRamDisk.dmg"
+            if not self.dry:
+                with (restore_tree(self.path) / "BuildManifest.plist").open("rb") as f:
+                    manifest = plistlib.load(f)
+                ramdisk = Path(__import__("restore-tree-mode").component_path(manifest, "RestoreRamDisk")).name
             self.cmd.note(f"using stock SSHRD staging under {staging}")
             if self.dry or not ((staging / "ssh-root.tar").is_file()
                                  and (staging / "ssh-root/usr/local/bin/dropbear").is_file()):
@@ -984,15 +1029,15 @@ class Creator:
                         if path.exists():
                             self.cmd.note(f"preserved incomplete SSH stage: {preserve(path)}")
                 self.cmd.tool("ssh-ramdisk-windows.py", "--runs", staging, "stage", env=self.env)
-            if self.dry or not (staging / "out" / RAMDISK).is_file():
+            if self.dry or not (staging / "out" / ramdisk).is_file():
                 self.cmd.tool("ssh-ramdisk-windows.py", "--runs", staging, "build", self.path.parent,
                               self.path.name, env=self.env)
             if self.dry:
-                self.tree_mode("ssh", staging)
+                self.tree_mode("ssh", staging, ramdisk)
                 self.cmd.tool("nvram-autoboot.py", nvram, "--auto-boot", "false")
             else:
                 with offline(self.path):
-                    self.tree_mode("ssh", staging)
+                    self.tree_mode("ssh", staging, ramdisk)
                     self.cmd.tool("nvram-autoboot.py", nvram, "--auto-boot", "false")
             run = self.vm.next_run("recovery")
             self.vm.start(run, "recovery", "--no-gfx")
@@ -1140,6 +1185,8 @@ def main():
     if pairing and not pairing.get("windowsTested"):
         print(f"warning: {args.device} iOS {args.ios} is {tested(pairing)}", file=sys.stderr)
     args.ipsw = pairing["ipsw"] if pairing else None
+    args.cloudos_build = pairing["cloudOS"] if pairing else CLOUDOS
+    args.gpu_cloudos = pairing.get("gpuCloudOS", args.cloudos_build) if pairing else args.cloudos_build
     if args.scale < (low := min_scale(args.device, args.ios)):
         print(f"warning: {args.device} iOS {args.ios} needs a {low}x display or larger; using scale {low}",
               file=sys.stderr)

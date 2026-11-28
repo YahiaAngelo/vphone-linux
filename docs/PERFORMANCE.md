@@ -944,3 +944,13 @@ settled 1x boot. Record other-host cores per sweep and discard mismatched-load c
   must turn off both persistent requests (`SDL_TIMER_RESOLUTION=0` disables SDL's); merely
   adding `timeBeginPeriod` to rendering cannot test a shorter lease. The API affects the
   process's timer resolution even if only the render thread owns the request.
+
+## Older iOS guests on Windows
+
+Do not substitute a retail cloudOS or the phone's stock kernelcache to try an earlier
+userland. The retail 26.4–26.6 cloudOS images omit the virtual iPhone components and
+need a mixed kernel collection linked by macOS; a physical iPhone cache has the wrong
+drivers. The Windows compatibility list uses prelinked cloudOS 26.1–26.4 beta builds.
+iOS 18.6 also needs an older Metal driver and the matching ABI adapter; iOS 17.7's
+upstream desktop experiment has no compatible Metal driver. See
+[Earlier iOS versions](CREATE-ON-WINDOWS.md#earlier-ios-versions).

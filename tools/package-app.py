@@ -242,6 +242,8 @@ def script_closure():
 def package_scripts(dest, placed):
     for src in script_closure():
         place(src, dest / src.relative_to(REPO), placed)
+    matrix = Path("setup/data/compatibility.json")
+    place(REPO / matrix, dest / matrix, placed)
     place(VUSB, dest / "tools/vusb-usbip.exe", placed)
     place(REPO / "LICENSE", dest / "LICENSE", placed)
     # run-warwin.py gives the phone window this icon (REIMS_VGPU_WINDOW_ICON).

@@ -37,7 +37,7 @@ def main() -> int:
     if cmd == "choices":
         dev = sys.argv[2]
         for p in pairings:
-            if p["device"] != dev or p.get("unsupported"):
+            if p["device"] != dev or p.get("unsupported") or p.get("windowsOnly"):
                 continue
             if p.get("linuxTested"):
                 tested = "TESTED-ON-LINUX"
@@ -54,7 +54,7 @@ def main() -> int:
     if cmd == "find":
         dev, ver = sys.argv[2], sys.argv[3]
         for p in pairings:
-            if p["device"] == dev and p["osVersion"] == ver:
+            if p["device"] == dev and p["osVersion"] == ver and not p.get("windowsOnly"):
                 if p.get("unsupported"):
                     sys.exit(3)
                 print("\t".join((

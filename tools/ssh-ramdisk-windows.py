@@ -13,10 +13,10 @@ stage   downloads sshtars' ssh.tar.gz at the commit and SHA-256 ssh-ramdisk-stag
         and root:wheel owners, which NTFS cannot hold. OUT-DIR gets the directories and regular
         files only, for tools/ssh-ramdisk-trustcache.py. Only the stock SSHRD bootstrap is
         supported (VPHONE_SSHRD_BOOTSTRAP and VPHONE_SSHRD_BOOTSTRAP_BUILD are refused).
-build   copies the stock ramdisk and its trust cache out of LIB/VM/*_Restore, extracts its APFS
-        payload into runs/sshramdisk/base/apfs.img, injects the staging archive into a fresh copy
+build   takes the stock ramdisk and trust cache named in the restore tree's BuildManifest,
+        extracts the payload into runs/sshramdisk/base/apfs.img, injects the staging archive into a fresh copy
         (runs/sshramdisk/base-signed/apfs.img) with apfs-inject.exe and repacks it into
-        runs/sshramdisk/out/094-39914-031.dmg.
+        runs/sshramdisk/out/ under the stock ramdisk's name.
 repack  replaces the rdsk IM4P payload with an APFS container of the same size.
 verify  checks the built ramdisk: apfsck on the payload and inside the IM4P, the IM4P shape and
         payload bytes, and an independent libfsapfs (pyfsapfs) read of every staged entry
@@ -30,6 +30,8 @@ import argparse
 import hashlib
 import io
 import os
+from pathlib import Path
+import plistlib
 import shutil
 import stat
 import subprocess
@@ -41,7 +43,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 URL = ("https://github.com/verygenericname/sshtars/raw/"
        "9f9551a14a268148d920370635e9c1bce33bf49c/ssh.tar.gz")
 SHA256 = "ddfa230acd2789c7e61ddb0d2ec3df9a6c741f2ddcab58fc1a826d278be1d74d"
-RAMDISK = "094-39914-031.dmg"
 # Kept in sync with the DROP list of tools/ssh-ramdisk-inject.sh and windows-apfs/apfs-inject.c.
 DROP = (
     "usr/bin/img4tool",
@@ -231,28 +232,42 @@ def tool(tools, name):
     return path
 
 
+def staged_ramdisk(runs):
+    stocks = sorted(Path(runs).glob("stock-*.dmg"))
+    if len(stocks) != 1:
+        die(f"expected one stock ramdisk in {runs}; use a separate --runs directory per firmware")
+    stock = stocks[0]
+    return stock, stock.name.removeprefix("stock-")
+
+
 def build(runs, tools, lib, vm):
     check_bootstrap_mode()
-    stock = os.path.join(runs, "stock-" + RAMDISK)
+    # The packaged Python does not add the script directory to its import path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from windows_vm import restore_tree
+
+    restore_mode = __import__("restore-tree-mode")
+    tree = restore_tree(Path(lib) / vm).resolve()
+    with (tree / "BuildManifest.plist").open("rb") as f:
+        manifest = plistlib.load(f)
+    ramdisk = restore_mode.tree_file(tree, restore_mode.component_path(manifest, "RestoreRamDisk"))
+    trustcache = restore_mode.tree_file(tree, restore_mode.component_path(manifest, "RestoreTrustCache"))
+    stock = Path(runs) / ("stock-" + ramdisk.name)
+    if any(path != stock for path in Path(runs).glob("stock-*.dmg")):
+        die(f"{runs} contains another stock ramdisk; use a separate --runs directory for {ramdisk.name}")
     base = os.path.join(runs, "base", "apfs.img")
     stage_tar = os.path.join(runs, "ssh-root.tar")
     work = os.path.join(runs, "base-signed")
     payload = os.path.join(work, "apfs.img")
-    out = os.path.join(runs, "out", RAMDISK)
+    out = os.path.join(runs, "out", ramdisk.name)
     inject = tool(tools, "apfs-inject.exe")
 
     if not os.path.isfile(stock):
-        vm_dir = os.path.join(lib, vm)
-        trees = [d for d in os.listdir(vm_dir) if d.endswith("_Restore")
-                 and os.path.isdir(os.path.join(vm_dir, d))] if os.path.isdir(vm_dir) else []
-        if len(trees) != 1:
-            die(f"expected one *_Restore tree in {vm_dir}")
-        tree = os.path.join(vm_dir, trees[0])
-        if os.path.exists(os.path.join(tree, RAMDISK + ".full-restore")):
+        if ramdisk.with_name(ramdisk.name + ".full-restore").exists():
             die("tree is in ssh mode; switch it back to full first")
         os.makedirs(runs, exist_ok=True)
-        shutil.copyfile(os.path.join(tree, "Firmware", RAMDISK + ".trustcache"), stock + ".trustcache")
-        shutil.copyfile(os.path.join(tree, RAMDISK), stock)
+        shutil.copyfile(trustcache, stock.with_name(stock.name + ".trustcache"))
+        shutil.copyfile(ramdisk, stock)
     if not os.path.isfile(base):
         data, poff, plen = ramdisk_payload(stock)
         os.makedirs(os.path.dirname(base), exist_ok=True)
@@ -273,7 +288,7 @@ def build(runs, tools, lib, vm):
 
     print("=== repack into the stock rdsk IM4P wrapper")
     repack(stock, payload, out)
-    print(f"=== built {out}; switch the restore tree to it with tools/restore-tree-mode.sh LIB VM ssh")
+    print(f"=== built {out}; switch the restore tree to it with tools/restore-tree-mode.py LIB VM ssh")
 
 
 # ------------------------------------------------------------------ verify
@@ -359,9 +374,9 @@ def describe(e, content):
 
 
 def verify(runs, tools, pyfsapfs_dir):
-    stock = os.path.join(runs, "stock-" + RAMDISK)
+    stock, name = staged_ramdisk(runs)
     payload = os.path.join(runs, "base-signed", "apfs.img")
-    out = os.path.join(runs, "out", RAMDISK)
+    out = os.path.join(runs, "out", name)
     stage_tar = os.path.join(runs, "ssh-root.tar")
     stage_dir = os.path.join(runs, "ssh-root")
     apfsck = tool(tools, "apfsck.exe")
@@ -491,9 +506,9 @@ def main():
     elif a.cmd == "build":
         build(runs, a.tools, a.lib, a.vm)
     elif a.cmd == "repack":
-        repack(a.stock or os.path.join(runs, "stock-" + RAMDISK),
-               a.payload or os.path.join(runs, "base", "apfs.img"),
-               a.out or os.path.join(runs, "out", RAMDISK))
+        stock = Path(a.stock) if a.stock else staged_ramdisk(runs)[0]
+        repack(stock, a.payload or os.path.join(runs, "base", "apfs.img"),
+               a.out or os.path.join(runs, "out", stock.name.removeprefix("stock-")))
     else:
         verify(runs, a.tools, a.pyfsapfs)
 
