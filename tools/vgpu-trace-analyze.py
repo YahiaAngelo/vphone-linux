@@ -29,13 +29,19 @@ emitting sites:
                               With REIMS_VGPU_GPU_TIMESTAMPS=1 (uncalibrated on Windows) gend is
                               still completion-seen but gend - gstart is the GPU's own duration
   wc <16 counters>            metal2vulkan work counts (at most every 100 ms)
+  sfdb <wr>                   IOSurface device ring doorbell on a vCPU thread (iosurface/regs.rs)
+  sfcmd <cmd> <id> <status> <began>
+                              an IOSurface ring command (1 Map, 2 Unmap, 3 Test) done and its
+                              interrupt raised; <began> = its ring read (iosurface/ring.rs). Only
+                              reims-vgpu builds from agent-GpuPath on emit these two.
   evset/evsig/evsched/evwait, tbuf, tobj, imp, impfree, deg: counted only
 
 Reports, for the whole range or each warwin-bench window (--bench, aligned by wall clock):
 frame cadence in 60 Hz vsync units; latency distributions along the chain (doorbell -> FIFO
 pickup -> handler -> commit -> submit -> completion seen -> handler -> stamp -> irq -> next guest
 doorbell); host-busy vs host-idle time per second and per frame (host-busy = some FIFO command,
-doorbell pickup or command buffer outstanding; host-idle = the guest owes the next move: guest CPU,
+doorbell pickup, command buffer or IOSurface ring command outstanding; host-idle = the guest owes
+the next move: guest CPU,
 guest scheduling or interrupt delivery); every gap over --gap-ms with what was outstanding in it;
 time by kind.
 """
@@ -49,6 +55,8 @@ from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
+
+SURFACE_CMDS = {1: "Map", 2: "Unmap", 3: "Test"}
 
 OPCODES = {0: "Debug", 1: "DisplaySetSharedStatePage", 2: "DisplayAck", 4: "DisplayCursorGlyph",
            5: "DisplayCursorShow", 6: "DisplayTransaction2", 7: "DisplayTransaction3",
@@ -87,6 +95,7 @@ class Trace:
         self.mmio, self.poke, self.cmd, self.bar, self.ran = [], [], [], [], []
         self.stamp, self.irq, self.present, self.presented = [], [], [], []
         self.cbcommit, self.committed, self.cbdone, self.wc = [], [], [], []
+        self.sfdb, self.sfcmd = [], []  # IOSurface ring doorbells and commands
         self.minor = []  # (t, kind) of counted-only kinds, for per-window counts
 
     def thread(self, n):
@@ -152,10 +161,14 @@ def parse(path, lo=None, hi=None, margin=2.0):
                 tr.cbdone.append((t, th, *v[:7]))
             elif kind == "wc" and len(v) >= len(WC_NAMES):
                 tr.wc.append((t, tuple(v[:len(WC_NAMES)])))
+            elif kind == "sfdb" and v:
+                tr.sfdb.append((t, th, v[0]))
+            elif kind == "sfcmd" and len(v) >= 4:
+                tr.sfcmd.append((t, th, *v[:4]))
             else:
                 tr.minor.append((t, kind))
     for name in ("mmio", "poke", "cmd", "bar", "ran", "stamp", "irq", "present", "presented",
-                 "cbcommit", "committed", "cbdone", "wc", "minor"):
+                 "cbcommit", "committed", "cbdone", "wc", "minor", "sfdb", "sfcmd"):
         getattr(tr, name).sort(key=lambda e: e[0])
     return tr
 
@@ -266,6 +279,16 @@ class Model:
         self.fifo_cmds = self._pair_fifo()
         self.fifo_of_poke, self.pickups = self._pickups()
         self.present_waits = self._pair_present()
+        # The IOSurface device's ring (sfdb, sfcmd): each command (began, done, command), and the
+        # spans the guest waits on it: from a doorbell to the first command read after it, and
+        # each command's read to its interrupt.
+        self.surface_cmds = [(began or t, t, cmd) for t, th, cmd, mid, status, began in tr.sfcmd]
+        self.surface_spans = [(b, d) for b, d, _ in self.surface_cmds]
+        starts = sorted(b for b, _, _ in self.surface_cmds)
+        for t, th, value in tr.sfdb:
+            i = bisect.bisect_left(starts, t)
+            if i < len(starts) and starts[i] - t < 1e9:
+                self.surface_spans.append((t, starts[i]))
 
     def _pair_fifo(self):
         """Each FIFO command: (cmd_t, bar_t or None, ran_t, idx, op, sval, nbar, slot, bval, thread)."""
@@ -388,6 +411,8 @@ class Model:
                     iv.append((t, ran_t))
             for commit, ks, ke, gs, ge, h, label, cth, dth in self.cbs:
                 iv.append((commit, h))
+            # the IOSurface device's ring: doorbell -> pickup -> each command's interrupt
+            iv.extend(self.surface_spans)
             self._busy = Coverage(iv)
         return self._busy
 
@@ -541,6 +566,10 @@ def gap_detail(model, a, b, guest_waits):
         w = max(0, min(ran_t, b) - max(h0, a))
         if w:
             byop[f"handler {name}"] += w
+    for began, done, cmd in model.surface_cmds:
+        w = max(0, min(done, b) - max(began, a))
+        if w:
+            byop[f"iosurface ring {SURFACE_CMDS.get(cmd, cmd)}"] += w
     wc0 = bisect.bisect_left(tr.wc, (a,)) - 1
     wc1 = bisect.bisect_left(tr.wc, (b,))
     deltas = {}
@@ -553,6 +582,11 @@ def gap_detail(model, a, b, guest_waits):
 def time_by_kind(model, a, b, guest_waits):
     byq = collections.Counter()
     nq = collections.Counter()
+    for began, done, cmd in model.surface_cmds:
+        if a <= began < b:
+            k = f"iosurface ring {SURFACE_CMDS.get(cmd, cmd)}"
+            byq[k] += done - began
+            nq[k] += 1
     for commit, ks, ke, gs, ge, h, label, cth, dth in model.cbs:
         if a <= commit < b:
             byq[f"cb {label} commit->handler"] += h - commit
