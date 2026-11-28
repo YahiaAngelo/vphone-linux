@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
+from functools import cache
 from importlib import import_module
 import json
 import math
@@ -371,8 +372,8 @@ def _offer_host_clock(cid, vsock):
             return
 
 
-def _windows_time_zone():
-    """Translate the Windows dynamic time-zone key through the OS's CLDR mapping."""
+@cache
+def _windows_time_zone_apis():
     import ctypes as ct
     from ctypes import wintypes as wt
 
@@ -385,9 +386,22 @@ def _windows_time_zone():
             ("dynamic_daylight_disabled", wt.BYTE),
         ]
 
-    zone = DynamicTimeZone()
+    # Keep one reference to each Windows DLL instead of loading them every minute.
     get_zone = ct.WinDLL("kernel32", use_last_error=True).GetDynamicTimeZoneInformation
     get_zone.argtypes, get_zone.restype = [ct.POINTER(DynamicTimeZone)], wt.DWORD
+    translate = ct.CDLL("icu.dll", winmode=0x800).ucal_getTimeZoneIDForWindowsID
+    translate.argtypes = [wt.LPCWSTR, ct.c_int32, ct.c_char_p, wt.LPWSTR, ct.c_int32,
+                          ct.POINTER(ct.c_int32)]
+    translate.restype = ct.c_int32
+    return DynamicTimeZone, get_zone, translate
+
+
+def _windows_time_zone():
+    """Translate the Windows dynamic time-zone key through the OS's CLDR mapping."""
+    import ctypes as ct
+
+    zone_type, get_zone, translate = _windows_time_zone_apis()
+    zone = zone_type()
     if get_zone(ct.byref(zone)) == 0xffffffff:
         raise ct.WinError(ct.get_last_error())
     if not zone.key:
@@ -398,10 +412,6 @@ def _windows_time_zone():
         if bias % 60 or not -14 * 60 <= bias <= 12 * 60:
             raise ValueError(f"iOS has no fixed time zone for Windows bias {bias} minutes")
         return f"Etc/GMT{bias // 60:+d}" if bias else "Etc/UTC"
-    translate = ct.CDLL("icu.dll", winmode=0x800).ucal_getTimeZoneIDForWindowsID
-    translate.argtypes = [wt.LPCWSTR, ct.c_int32, ct.c_char_p, wt.LPWSTR, ct.c_int32,
-                          ct.POINTER(ct.c_int32)]
-    translate.restype = ct.c_int32
     out, error = ct.create_unicode_buffer(128), ct.c_int32()
     n = translate(zone.key, -1, None, out, len(out), ct.byref(error))
     if error.value > 0 or not 0 < n < len(out):
