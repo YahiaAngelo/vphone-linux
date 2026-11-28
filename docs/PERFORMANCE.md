@@ -1057,6 +1057,10 @@ evidence and counts coalesced movements, overflow, and unmatched/possibly duplic
 separately. Compare gesture-span frame intervals (`frames_touch_active`); the next guest frame after
 input is only a notification. `window-touch-to-display.py --workload touchpad` sends fractional
 wheel deltas, not physical precision touchpad contacts, and checks for changed desktop pixels.
+The display trace records the final host post, HID lift and final changed pixels separately.
+A still-changing or dropped-present tail is censored, not counted as settled. Pair these times
+with settled Settings row displacement from accessibility; pixel-change timing alone does not
+measure scroll velocity. The two-contact bottom-edge test independently checks for false Home.
 
 ## Windows package size
 

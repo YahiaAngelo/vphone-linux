@@ -159,12 +159,16 @@ def input_stages(trace, workload, down, trigger, guest_mode):
     return callback, None, None, None
 
 
-def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
+def trial_result(trace, frames, workload, down, trigger, end, guest_mode, last_post=None):
     first_cb, cb, sync, report = input_stages(trace, workload, down, trigger, guest_mode)
     release = None
     if workload == "keys" and report is not None:
         release = next((t for t, k, a in trace if t > report and k == "kbd-rep"
                         and "1b" not in a[1:3]), None)
+    touch_reports = [(t, int(a[0], 16)) for t, k, a in trace if k == "touch-rep"]
+    touch_lift = None
+    if touch_reports and not touch_reports[-1][1] and any(mask for _, mask in touch_reports):
+        touch_lift = touch_reports[-1][0]
     guest = [t for t, k, _ in trace if k == "frame" and trigger <= t <= end]
     # Include the last baseline; skip desktop compositor presents that didn't change this ROI.
     changed = [b[0] for a, b in zip(frames, frames[1:]) if a[2] != b[2]]
@@ -176,10 +180,19 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
     status = ("missing_baseline" if not baseline else "unstable_baseline" if not quiet else
               "accumulated_desktop_frames" if missed else "missing_hid_report" if report is None else
               "no_visible_change" if first is None else "change_before_hid" if first < report else "ok")
+    last_change = response[-1] if response else None
+    # Do not declare a settled gesture if the ROI is still changing at the trial cutoff, or
+    # if Desktop Duplication says it skipped presentations after our first observed change.
+    tail_valid = status == "ok" and not any(trigger <= t <= end and n > 1 for t, n, _ in frames)
+    settled = tail_valid and end - last_change >= QUIET_NS
     candidates = [t for t in guest if report is not None and t >= report and (first is None or t <= first)]
     return {"status": status, "trigger_ns": trigger, "first_change_ns": first, "callback_ns": cb,
             "first_callback_ns": first_cb,
             "sync_ns": sync, "report_ns": report, "key_release_report_ns": release,
+            "last_post_ns": last_post, "touch_lift_ns": touch_lift,
+            "last_change_ns": last_change, "settled_at_cutoff": settled if tail_valid else None,
+            "changed_frames_after_touch_lift": (sum(t > touch_lift for t in response)
+                                                 if settled and touch_lift is not None else None),
             "guest_frames_before_first_change_ns": candidates,
             "first_guest_frame_after_hid_ns": next((t for t in guest if report is not None and t >= report), None),
             "changed_desktop_gap_ns": [b - a for a, b in zip(response, response[1:])],
@@ -195,6 +208,7 @@ def aggregate(trials):
 
     def between(a, b, rows):
         return distribution([r[b] - r[a] for r in rows if r[a] is not None and r[b] is not None])
+    settled = [r for r in ok if r["settled_at_cutoff"]]
 
     return {"post_to_first_changed_desktop_ms": between("trigger_ns", "first_change_ns", ok),
             "post_to_first_callback_ms": between("trigger_ns", "first_callback_ns", trials),
@@ -203,6 +217,11 @@ def aggregate(trials):
             "hid_enqueue_to_report_ms": between("sync_ns", "report_ns", trials),
             "callback_to_report_ms": between("callback_ns", "report_ns", trials),
             "key_press_report_to_release_report_ms": between("report_ns", "key_release_report_ns", trials),
+            "last_post_to_touch_lift_ms": between("last_post_ns", "touch_lift_ns", trials),
+            "last_post_to_last_changed_desktop_ms": between("last_post_ns", "last_change_ns", settled),
+            "touch_lift_to_last_changed_desktop_ms": distribution([
+                max(0, r["last_change_ns"] - r["touch_lift_ns"])
+                for r in settled if r["touch_lift_ns"] is not None]),
             "hid_to_first_guest_frame_notification_ms": between("report_ns", "first_guest_frame_after_hid_ns", ok),
             "hid_to_first_changed_desktop_ms": between("report_ns", "first_change_ns", ok),
             "first_guest_frame_before_desktop_delta_ms": distribution([
@@ -220,9 +239,10 @@ def aggregate(trials):
 
 def gesture(w, workload, i, drag_hz):
     sign = -1 if i % 2 == 0 else 1
-    if workload == "drag":
+    if workload in ("drag", "fling"):
         a, b = (0.75, 0.45) if sign < 0 else (0.45, 0.75)
-        il.do_drag(w, (0.5, a, 0.5, b), 300, drag_hz, 250)
+        duration, hold = (120, 0) if workload == "fling" else (300, 250)
+        il.do_drag(w, (0.5, a, 0.5, b), duration, drag_hz, hold)
         down, _, (_, origin) = next(p for p in w.posts if p[1] == il.WM_LBUTTONDOWN)
         trigger = next(t for t, m, (_, p) in w.posts if m == il.WM_MOUSEMOVE and t > down and p != origin)
     elif workload in ("wheel", "touchpad"):
@@ -263,7 +283,7 @@ def main():
     p.add_argument("--capture", type=Path, required=True)
     p.add_argument("--trace", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--workload", choices=("drag", "wheel", "touchpad", "keys"), default="drag")
+    p.add_argument("--workload", choices=("drag", "fling", "wheel", "touchpad", "keys"), default="drag")
     p.add_argument("--drag-hz", type=int, default=125, help="posted position updates per second")
     p.add_argument("--samples", type=int, default=20)
     p.add_argument("--roi", type=float, nargs=4, default=(.18, .22, .82, .86),
@@ -312,7 +332,7 @@ def main():
                 host_before, qemu_before = bench.host_busy_seconds(), bench.process_times(pid)[1]
                 start = il.now_ns()
                 down, trigger = gesture(window, a.workload, i, a.drag_hz)
-                time.sleep(1.0)
+                time.sleep(1.6 if a.workload in ("touchpad", "fling") else 1.0)
                 end = il.now_ns()
                 qemu_after, host_after = bench.process_times(pid)[1], bench.host_busy_seconds()
                 # Drain frames delivered late by the OS but already timestamped before the cutoff.
@@ -321,7 +341,8 @@ def main():
                 if bounds(window, a.roi) != region:
                     raise RuntimeError("phone moved or resized during capture")
                 trace = trace_window(input_trace, down, end)
-                trial = trial_result(trace, capture.frames, a.workload, down, trigger, end, window.guest)
+                trial = trial_result(trace, capture.frames, a.workload, down, trigger, end,
+                                     window.guest, last_post=window.posts[-1][0])
                 wall = (end - start) / 1e9
                 qemu_cores = (qemu_after - qemu_before) / wall
                 trial.update(posts=window.posts[:], trace=trace, qemu_cores=round(qemu_cores, 2),

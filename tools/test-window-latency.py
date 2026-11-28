@@ -94,6 +94,21 @@ class WindowLatencyTest(unittest.TestCase):
         self.assertEqual(result["frames_touch_active"]["fps"], 50)
         self.assertEqual([x["mask"] for x in result["contact_transitions"]], [3, 0])
 
+    def test_visible_tail_is_measured_from_hid_lift_and_censored_if_still_moving(self):
+        trace = sorted(self.trace + [event(80, "touch-rep", "0 16383 24504 0 0 left 0")])
+        for cutoff, settled in ((600, True), (160, False)):
+            trial = self.tool.trial_result(trace, self.frames, "drag", START, START + 8 * MS,
+                                           START + cutoff * MS, (448, 932), last_post=START + 75 * MS)
+            self.assertEqual(trial["settled_at_cutoff"], settled)
+            summary = self.tool.aggregate([trial])
+            self.assertEqual(summary["last_post_to_touch_lift_ms"]["median"], 5)
+            if settled:
+                self.assertEqual(trial["changed_frames_after_touch_lift"], 2)
+                self.assertEqual(summary["touch_lift_to_last_changed_desktop_ms"]["median"], 50)
+            else:
+                self.assertIsNone(trial["changed_frames_after_touch_lift"])
+                self.assertIsNone(summary["touch_lift_to_last_changed_desktop_ms"])
+
 
 if __name__ == "__main__":
     unittest.main()

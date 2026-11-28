@@ -9,7 +9,7 @@ Scenarios:
   wheel         wheel notches (3 down, 3 up), list displacement from the accessibility tree
   touchpad      high-resolution deltas (30 of 120 every 10 ms), both directions
   drag1000      the same slow drag at 1000 Hz; HID coalescing and last-position tracking
-  pinch        Alt+drag; two stable contact slots, from down to lift
+  pinch        Alt+drag; two stable contact slots, including a false-Home guard test
   home         bottom edge to Home from Settings
   control-center  upper-right edge to Control Center
   back         left edge to back out of Settings > General
@@ -166,19 +166,42 @@ def main():
                 save(f"touchpad-{i}", r, tr)
             shot(f"{sc}-after")
         elif sc == "pinch":
-            def pinch():
+            def pinch(drag):
                 w.key("alt", True)
                 try:
-                    il.do_drag(w, (0.35, 0.45, 0.15, 0.35), 300, 125, 120)
+                    il.do_drag(w, drag, 300, 125, 120)
                 finally:
                     w.key("alt", False)
 
             shot("pinch-before")
-            r, tr = gesture(pinch)
+            r, tr = gesture(lambda: pinch((.35, .45, .15, .35)))
             masks = [x["mask"] for x in r["contact_transitions"]]
             r.update(report_shape_ok=masks == [3, 0], action_ok=None)
             save(sc, r, tr)
             shot("pinch-after")
+            try:
+                settings()
+                shot("pinch-edge-before")
+                before = t.rpc("apps.foreground", timeout=6)
+                r, tr = gesture(lambda: pinch((.5, .998, .5, .55)), 2.0)
+                shot("pinch-edge-after")
+                masks = [x["mask"] for x in r["contact_transitions"]]
+                r.update(before=before, report_shape_ok=masks == [3, 0], action_ok=None)
+                try:
+                    after = t.rpc("apps.foreground", timeout=6)
+                    r["after"] = after
+                    if r["report_shape_ok"] and before.get("bundle_id") == "com.apple.Preferences":
+                        r["action_ok"] = (after.get("bundle_id") == "com.apple.Preferences" and
+                                          r.get("touch_home_fallback") == 0)
+                except sim.FAILURES as exc:
+                    r["observation_error"] = str(exc)
+                save("pinch-edge", r, tr)
+            except sim.FAILURES as exc:
+                save("pinch-edge", {"action_ok": None, "setup_error": str(exc)})
+            try:
+                sim.launch(t, "com.apple.Preferences", wait=True, timeout=15)
+            except sim.FAILURES as exc:
+                print(f"pinch-edge cleanup: {exc}", flush=True)
         elif sc in ("home", "control-center", "back", "longpress"):
             try:
                 if sc == "longpress":
