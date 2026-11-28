@@ -298,6 +298,39 @@ calls, three capacity flushes and 500 physical TB removals across boot and the w
 These are lifetime counts, not time measurements. Raw counter extraction:
 `D:/warwin/dev/logs/perf/tbcache/archived-counts.txt`.
 
+**Windows capacity A/B (`final-1`, 1x, Liquid Glass on).** One fresh boot per size,
+same instrumented QEMU, builds suspended, 600 s warmup from vphoned startup. UI and
+guestbench figures are medians of three runs per boot; boot times are from QEMU process
+start. Counts are cumulative through the stated checkpoint.
+
+| Checkpoint or metric | 2048 MiB (default, `normal-90`) | 1024 MiB (`normal-91`) |
+|---|---:|---:|
+| vphoned healthy / unlocked | 82.95 / 124.76 s | 71.84 / 147.58 s |
+| Capacity flushes / overflow requests at unlock | 1 / 1 | 6 / 6 |
+| Capacity flushes / overflow requests at workload end | 3 / 3 | 14 / 14 |
+| Physical TB removals / translation calls at workload end | 144 / 11.53M | 68 / 22.99M |
+| Translation share of QEMU process cycles through unlock | 9.5% | 13.6% |
+| Settings scroll / Home paging | 43.3 / 28.2 fps | 45.4 / 28.2 fps |
+| guestbench total | 7.771 s | 8.344 s |
+
+Keep 2048 MiB. The smaller arena flushed more in this pair and made nearly twice
+as many translation calls. It reached vphoned sooner, but needed two unlock
+fallbacks that the default arm did not. The Settings difference was within the
+spread of passes at either size. One boot per arm does not establish a repeatable
+timing difference.
+
+**Persistent translation caching: no-go.** At the default size, translation used
+9.5% of QEMU process cycles through unlock and 1.9% in the subsequent UI/guestbench
+interval after Calendar foregrounding. These shares include probe overhead and do
+not measure critical-path time or cross-boot reuse. Calendar was already running
+in both arms, so its foregrounding did not measure cold app launch. A guest page
+hash alone cannot identify reusable host code: translation flags, page permissions,
+write invalidation and process-local helpers/chaining relocations still matter.
+Do not load executable cache records or bypass invalidation. Revisit only if a
+non-executing cross-boot hit-rate study on the startup path shows enough recoverable
+time to cover lookup, validation and relocation. Raw phase and workload JSON:
+`D:/warwin/dev/logs/perf/tbcache/ab-2048-1024/`.
+
 **Restore USB/IP (not the normal boot path).** In a 64 MiB loopback mux transfer paced at
 12.1 MiB/s, both exporters sustained that rate; Python used 31.7% of one host core, Rust 11.3%.
 This rules out a throughput gain from the exporter alone at that tested mux rate, not a CPU
