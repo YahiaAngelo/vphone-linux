@@ -945,6 +945,16 @@ settled 1x boot. Record other-host cores per sweep and discard mismatched-load c
   adding `timeBeginPeriod` to rendering cannot test a shorter lease. The API affects the
   process's timer resolution even if only the render thread owns the request.
 
+For a priority-shielding comparison, make `NORMAL_PRIORITY_CLASS` and
+`ABOVE_NORMAL_PRIORITY_CLASS` separate boots on the same QEMU binary. Set the process class
+rather than raising the vCPUs past the UI/render threads: the existing relative priorities
+then stay the same. Keep the NVIDIA clock hint constant. In each boot, collect ambient and
+matched-load Settings sweeps and repeat the wheel gesture with desktop duplication
+(`tools/window-touch-to-display.py --workload wheel`). If adding CPU contention, use a fixed
+number of normal-priority workers only during the loaded phase, and record the measured
+other-host cores anyway. Compare post-to-HID and HID-to-changed-pixels separately within
+overlapping other-host load ranges; otherwise the priority comparison is confounded.
+
 ## Older iOS guests on Windows
 
 Do not substitute a retail cloudOS or the phone's stock kernelcache to try an earlier
