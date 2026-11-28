@@ -24,6 +24,7 @@ from ctypes import wintypes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 il = importlib.import_module("input-latency")
+bench = importlib.import_module("warwin-bench")
 QUIET_NS = 250_000_000
 
 
@@ -272,6 +273,7 @@ def main():
         il.do_drag(window, (.5, .8, .5, .38), 320, 125, 250)
         time.sleep(1.5)
 
+    pid = target.state["pids"]["qemu"]
     a.out.parent.mkdir(parents=True, exist_ok=True)
     trials = []
     burst = None
@@ -287,9 +289,12 @@ def main():
                 if bounds(window, a.roi) != region:
                     raise RuntimeError("phone moved or resized during capture")
                 window.posts.clear()
+                host_before, qemu_before = bench.host_busy_seconds(), bench.process_times(pid)[1]
+                start = il.now_ns()
                 down, trigger = gesture(window, a.workload, i, a.drag_hz)
                 time.sleep(1.0)
                 end = il.now_ns()
+                qemu_after, host_after = bench.process_times(pid)[1], bench.host_busy_seconds()
                 # Drain frames delivered late by the OS but already timestamped before the cutoff.
                 time.sleep(.08)
                 capture.collect()
@@ -297,7 +302,10 @@ def main():
                     raise RuntimeError("phone moved or resized during capture")
                 trace = trace_window(input_trace, down, end)
                 trial = trial_result(trace, capture.frames, a.workload, down, trigger, end, window.guest)
-                trial.update(posts=window.posts[:], trace=trace)
+                wall = (end - start) / 1e9
+                qemu_cores = (qemu_after - qemu_before) / wall
+                trial.update(posts=window.posts[:], trace=trace, qemu_cores=round(qemu_cores, 2),
+                             host_other_cores=round((host_after - host_before) / wall - qemu_cores, 2))
                 trials.append(trial)
                 print(f"{i + 1}/{a.samples}: {trial['status']}", flush=True)
             if a.workload == "keys":

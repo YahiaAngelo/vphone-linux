@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Check Windows latency analysis without booting a phone or capturing the display."""
+import importlib
+import io
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+MS = 1_000_000
+START = 1_000 * MS
+
+
+def event(ms, kind, args=""):
+    return START + ms * MS, kind, args.split()
+
+
+@unittest.skipUnless(sys.platform == "win32", "requires Windows input tooling")
+class WindowLatencyTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = importlib.import_module("window-touch-to-display")
+
+    def setUp(self):
+        self.trace = [event(2, "touch-cb", "1 224 699"),
+                      event(9, "touch-cb", "1 224 698"),  # Superseded by the next move.
+                      event(10, "touch-sync", "1 16383 24540 queued 1"),
+                      event(11, "touch-cb", "1 224 697"),
+                      event(12, "touch-sync", "1 16383 24504 queued 1"),
+                      event(13, "touch-rep", "1 16383 24504 0 0 left 0"),
+                      event(81, "frame"), event(120, "frame")]
+        self.frames = [(START - 400 * MS, 0, "base"), (START + 30 * MS, 1, "base"),
+                       (START + 96 * MS, 1, "changed"), (START + 130 * MS, 1, "changed-again")]
+
+    def trial(self):
+        return self.tool.trial_result(self.trace, self.frames, "drag", START, START + 8 * MS,
+                                      START + 600 * MS, (448, 932))
+
+    def test_first_change_and_coalesced_callback_use_shared_clock(self):
+        trial = self.trial()
+        self.assertEqual(trial["status"], "ok")
+        summary = self.tool.aggregate([trial])
+        for label, value in (("post_to_first_changed_desktop_ms", 88), ("post_to_first_callback_ms", 1),
+                             ("post_to_matched_callback_ms", 3), ("callback_to_hid_enqueue_ms", 1),
+                             ("hid_enqueue_to_report_ms", 1), ("first_guest_frame_before_desktop_delta_ms", 15),
+                             ("per_trial_max_changed_desktop_gap_ms", 34)):
+            self.assertEqual(summary[label]["p95"], value, label)
+
+    def test_missed_desktop_update_censors_end_to_end_but_not_hid(self):
+        self.frames[2] = (START + 96 * MS, 2, "changed")
+        trial = self.trial()
+        self.assertEqual(trial["status"], "accumulated_desktop_frames")
+        summary = self.tool.aggregate([trial])
+        self.assertIsNone(summary["post_to_first_changed_desktop_ms"])
+        self.assertEqual(summary["callback_to_report_ms"]["p95"], 2)
+
+    def test_out_of_order_trace_and_partial_tail(self):
+        trace = io.StringIO("1 frame\n7 touch-cb 1 2 3\n3 frame\n10 frame")
+        self.assertEqual(self.tool.trace_window(trace, 2, 8), [(3, "frame", []), (7, "touch-cb", ["1", "2", "3"])])
+        self.assertEqual(trace.read(), "10 frame")
+
+    def test_key_burst_does_not_count_a_repeated_unchanged_report(self):
+        trace = [event(1, "key-cb", "1b 1"), event(2, "kbd-rep", "0 1b 0 left 0"),
+                 event(3, "key-cb", "1b 0"), event(4, "key-cb", "1b 1"),
+                 event(5, "kbd-rep", "0 1b 0 left 0"), event(8, "kbd-rep", "0 0 0 left 0"),
+                 event(10, "kbd-rep", "0 1b 0 left 0")]
+        result = self.tool.key_burst_stats(trace)
+        self.assertEqual(result["matched"], 2)
+        self.assertEqual(result["unmatched"], 0)
+        self.assertEqual(result["press_callback_to_report_ms"], {"n": 2, "median": 3.5, "p95": 6.0, "max": 6.0})
+
+
+if __name__ == "__main__":
+    unittest.main()
