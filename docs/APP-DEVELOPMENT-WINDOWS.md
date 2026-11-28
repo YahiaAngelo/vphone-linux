@@ -164,9 +164,10 @@ Rotation has no HID usage and stays with `warwin-sim.py` (`display.rotation`).
 posted mouse message reaches QEMU's touch callback in 0.1 ms (median), and the guest takes the
 touchscreen report 0.2–0.3 ms later, at the host's event rate (125 Hz mouse: one report every
 8 ms; 1000 Hz: about 250 reports/s, the newest position each). The guest's first frame after a
-drag starts moving comes 80–245 ms later, and frames run at 24–60 fps during a drag: that is the
-emulated guest's own touch-to-render time, not input delivery, so it improves with CPU and GPU
-speed, not with input changes.
+drag starts moving was reported 80–245 ms later, and frames run at 24–60 fps during a drag.
+That trace marks a guest frame notification; it does not say when visibly changed pixels reached
+the Windows desktop. For that distinction use `tools/window-touch-to-display.py`, which compares
+desktop frames in the phone window on the same clock as the posted input and HID trace.
 
 **Verified** by messages posted to the window: left click, left drag, wheel, horizontal wheel,
 right click, middle click, Ctrl+Shift+H, Ctrl+Shift+A, Ctrl+L, Ctrl+S, typing with Shift

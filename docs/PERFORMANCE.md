@@ -726,3 +726,41 @@ mouse or takes keyboard focus. Python is `D:\warwin\dev\toolchain\python-3.14.10
   (abs 0..0x7fff and `btn left` on the usb-touchscreen). Lock state comes from `device.info`'s `lock`.
 - A cold Settings launch can exceed FrontBoard's ~16 s scene-create watchdog on a busy guest and be
   killed (`0x8BADF00D` in `logs.crashes`); warwin-bench.py brings Settings forward warm unless `--cold`.
+
+### Windows touch-to-display
+
+`tools/input-latency.py` stops at QEMU's guest frame notification. To measure the
+first **changed Windows desktop presentation** instead, start the phone with
+`VPHONE_INPUT_TRACE` pointing to a fresh absolute file and `REIMS_VGPU_SIM_TEST_FOCUS=1`.
+Keep the phone window restored and uncovered on one non-rotated monitor. From the checkout,
+using the CLANG64 and Python paths from [Windows setup](CREATE-ON-WINDOWS.md):
+
+```powershell
+$clang = '../toolchain/msys64/clang64/bin/clang.exe'
+$out = '../build/touch-to-display'
+New-Item -ItemType Directory -Force $out | Out-Null
+& $clang -O2 tools/window-present-capture.c -o "$out/window-present-capture.exe" -ld3d11 -ldxgi -ldxguid -luser32
+python -B tools/window-touch-to-display.py --capture "$out/window-present-capture.exe" `
+  --trace "$env:VPHONE_INPUT_TRACE" --out "$out/touch-to-display.json" --prepare-settings --samples 20
+```
+
+The default posts alternating 300 ms Settings drags at 125 Hz, timestamps the first
+position change, and hashes only a configurable rectangle inside the phone image.
+DXGI Desktop Duplication reports the desktop presentation's QPC timestamp, not when the
+helper reads it back. This measures compositor-visible pixels, not physical scan-out or
+panel response. Trials with no response, an already changing image, a missing input report
+or accumulated desktop presentations before the first change are listed separately.
+The JSON keeps each trial's posts, input trace, and desktop hashes so the medians, p95s
+and maxima can be checked. The p95 of per-trial maximum changed-desktop frame gaps is not
+`warwin-bench.py`'s p95 of per-second longest guest-frame gaps. For notched wheel choose
+`--workload wheel`; for keyboard, focus a guest text field and choose `--workload keys`
+with a region containing the field instead of running `--prepare-settings`.
+
+In QEMU, `touch-cb` is the window thread, `touch-sync` is HID enqueue, and `touch-rep`
+is when the device makes the report available to the xHCI transfer. A subsequent
+`frame` marks a guest frame notification, not a unique image or swapchain present ID.
+The interval from that notification to a changed desktop frame is therefore a
+correlation, not an independently attributed swapchain delay. The HID-to-frame
+interval can include guest event handling, guest rendering and GPU work. QEMU
+stores the guest's xHCI `IMOD` writes, but its interrupt-raise path does not consult
+that register; setting it lower would not make this virtual controller notify faster.
