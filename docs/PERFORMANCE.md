@@ -176,6 +176,35 @@ process CPU samples, build suspensions and the executable SHA-256 are in
 `D:/warwin/dev/logs/perf/baseline-tune2/clean-*`. The preceding `recovered-*`
 run encountered competing disk I/O at boot and is not a cold-boot measurement.
 
+A disposable copy-on-write clone (same QEMU, 1×, Liquid Glass on, Reduce
+Motion off) answered at 56.56 s and unlocked at 156.60 s. After unlock,
+`services.list` reported 544 launchd entries, 173 with a PID; the
+`trimmed` profile owned 131 disabled entries and none were still running.
+Over the next 32.5 seconds, sampled guest CPU was 7.46 cores; `dasd`
+(0.59), `modelcatalogd` (0.57), `momentsd` (0.46), `healthd` (0.44),
+`audiomxd` (0.43), and `mobileassetd` (0.42) were the largest named users.
+At 600 s after vphoned startup, three 20-second idle windows used
+0.48 / 2.04 / 1.99 host QEMU cores; guest activity rose from 0.30 to
+1.70 and 1.87 sampled cores as scheduled work and widgets ran.
+No launchd job with a PID in both inventories changed PID, and the
+12-second idle unified log had 290 lines with no `launchd` rows. This
+does not exclude short-lived work between the snapshots.
+
+| Scratch stock sweep | Settings / Home (fps) | Settings / Home gap95 (ms) | Other host CPU, Settings / Home (cores) | Guestbench (s) |
+|---|---|---|---|---|
+| 1 | 24.9 / 23.7 | 849 / 989 | 1.04 / 0.88 | 8.496 |
+| 2 | 51.8 / 38.9 | 4589 / 557 | 0.81 / 0.88 | 8.146 |
+| 3 | 52.5 / 36.2 | 4539 / 856 | 0.90 / 0.94 | 8.222 |
+
+Screenshots verified Settings, Safari loading `example.com`, Photos'
+library, and the Home Calendar widget. Home Weather rendered a
+**Weather Unavailable** tile with `weatherd` disabled. The Today-view
+gesture did not leave Home, so its widgets were not verified. The App Store
+opened, but the requested product page showed **Cannot Connect**.
+
+Evidence: `D:/warwin/dev/logs/guestlean/A-*`. These are control runs only,
+not an A/B. No further service or preference is enabled by default.
+
 ### Host GPU
 
 - **Lock the GPU and memory clocks** ([ADVANCED.md](ADVANCED.md#host-gpu-clocks)), again after every
