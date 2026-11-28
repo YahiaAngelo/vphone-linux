@@ -345,4 +345,49 @@ mod tests {
         server.join().unwrap();
         assert!(result.unwrap());
     }
+
+    #[test]
+    fn boot_retry_distinguishes_refusal_from_host_and_http_failures() {
+        let path = std::env::current_dir().unwrap()
+            .join(format!(".v-{}.sock", crate::vm_config::nonce().unwrap()));
+        let g = Guest::new(&path);
+        let wait = Duration::from_secs(2);
+        assert!(!port_refused(&g.healthy(wait).unwrap_err()), "no host listener");
+
+        let listener = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        listener.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+        listener.listen(1).unwrap();
+        let server = thread::spawn(move || {
+            for answer in [None, Some(b"broken handshake\n" as &[u8]),
+                Some(b"OK 7\nHTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}")] {
+                let (sock, _) = listener.accept().unwrap();
+                let mut wire = BufReader::new(TcpStream::from(sock));
+                wire.get_ref().set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut line = String::new();
+                wire.read_line(&mut line).unwrap();
+                assert_eq!(line, "CONNECT 1339\n");
+                if let Some(answer) = answer {
+                    if answer.starts_with(b"OK ") {
+                        wire.get_mut().write_all(b"OK 7\n").unwrap();
+                        loop {
+                            line.clear();
+                            assert_ne!(wire.read_line(&mut line).unwrap(), 0);
+                            if line == "\r\n" { break; }
+                        }
+                        wire.get_mut().write_all(&answer[5..]).unwrap();
+                    } else {
+                        wire.get_mut().write_all(answer).unwrap();
+                    }
+                }
+            }
+        });
+        let refused = g.healthy(wait).unwrap_err();
+        let malformed = g.healthy(wait).unwrap_err();
+        let http = g.healthy(wait).unwrap_err();
+        server.join().unwrap();
+        let _ = fs::remove_file(&path);
+        assert!(port_refused(&refused), "{refused}");
+        assert!(!port_refused(&malformed), "{malformed}");
+        assert!(!port_refused(&http) && http.to_string().contains("HTTP 503"), "{http}");
+    }
 }
