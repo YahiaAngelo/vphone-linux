@@ -168,6 +168,10 @@ frame after a drag starts moving was reported 80–245 ms later, at 24–60 fps 
 That trace marks a guest frame notification; it does not say when visibly changed pixels reached
 the Windows desktop. For that distinction use `tools/window-touch-to-display.py`, which compares
 desktop frames in the phone window on the same clock as the posted input and HID trace.
+A single Settings wheel notch reached changed desktop pixels in 178 ms median, 231 ms p95 and
+max (15 samples); the posted message reached the touch callback in 0.04 ms median. Different
+phases of the wheel's synthetic drag and iOS rendering contribute to the rest. See
+[Windows touch-to-display](PERFORMANCE.md#windows-touch-to-display) for the stages and caveats.
 
 **Verified** by messages posted to the window: left click, left drag, wheel, horizontal wheel,
 right click, middle click, Ctrl+Shift+H, Ctrl+Shift+A, Ctrl+L, Ctrl+S, typing with Shift

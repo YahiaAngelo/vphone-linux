@@ -828,6 +828,22 @@ burst delivered all 15 presses but the median/p95/max to the press report was
 **61.72/89.48/89.48 ms** (`new-keys.trace`). Queued key-down and key-up reports cannot
 be coalesced the way touch positions can.
 
+The first instrumented final-1 control boot (448×932) yielded:
+
+| Posts | n | Post → first touch callback, median/p95/max (ms) | Callback → HID report, median/p95/max (ms) | Post → first changed desktop frame, median/p95/max (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 125 Hz drag | 20 | 0.11 / 0.14 / 0.16 | 0.10 / 0.16 / 0.18 | 359.02 / 507.91 / 507.91 (2 valid) |
+| 1000 Hz drag | 20 | 0.05 / 0.07 / 0.32 | 0.37 / 0.92 / 0.97 | 191.41 (1 valid) |
+| Single wheel notch | 15 | 0.04 / 0.06 / 0.06 | 0.09 / 13.60 / 13.60 | 178.29 / 231.03 / 231.03 (15 valid) |
+
+All 125 Hz callbacks made it into reports (40 per gesture); the 1000 Hz gestures had a
+median of 272 callbacks and 75 reports. The 18/20 and 19/20 rejected drag trials already
+had changing desktop pixels before the measured move, so their display samples are not
+a reliable A/B baseline. The wheel's p95 of the longest changed-frame gap per gesture
+was 99.20 ms. The single 13.60 ms wheel delivery outlier spent 13.56 ms before HID enqueue,
+not waiting for the advertised endpoint interval. Evidence:
+`D:/warwin/dev/logs/perf/inputlag-tune2/control-{drag125,drag1000,wheel}.json`.
+
 ## Windows package size
 
 `llvm-objdump -p` found each of the 65 staged creation PE images reachable from the
