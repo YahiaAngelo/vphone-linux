@@ -488,6 +488,7 @@ fn windows_time_zone() -> io::Result<String> {
 #[derive(Default)]
 struct HostClockState {
     capabilities: Option<(bool, bool)>,
+    clock_error: Option<String>,
     zone: Option<String>,
 }
 
@@ -504,9 +505,19 @@ impl HostClockState {
         };
         if clock {
             let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-            if let Ok(result) = guest.rpc("time.clock", json!({"time": seconds}), Duration::from_secs(30)) {
-                if result["changed"].as_bool() == Some(true) {
-                    println!("Moved the iOS clock {:.3} s to the host's time", result["offset"].as_f64().unwrap_or(0.0));
+            match guest.rpc("time.clock", json!({"time": seconds}), Duration::from_secs(30)) {
+                Ok(result) => {
+                    self.clock_error = None;
+                    if result["changed"].as_bool() == Some(true) {
+                        println!("Moved the iOS clock {:.3} s to the host's time", result["offset"].as_f64().unwrap_or(0.0));
+                    }
+                }
+                Err(e) => {
+                    let error = e.to_string();
+                    if self.clock_error.as_ref() != Some(&error) {
+                        eprintln!("Could not give iOS the host's time: {error}");
+                        self.clock_error = Some(error);
+                    }
                 }
             }
         }

@@ -415,6 +415,7 @@ class _HostClock:
         self.cid = cid
         self.vsock = vsock
         self.capabilities = None
+        self.clock_error = None
         self.zone = None
         self.next_at = 0
         self.job = None
@@ -447,9 +448,13 @@ class _HostClock:
                 answer = rpc(self.cid, self.vsock, "time.clock", timeout=30, time=time.time())
                 if answer.get("changed"):
                     print(f"Moved the iOS clock {answer.get('offset', 0):.3f} s to the host's time", flush=True)
-            except (OSError, ValueError):
-                # timed may reject a single offer; the next periodic or resume offer is enough.
-                pass
+            except (OSError, ValueError) as exc:
+                error = str(exc)
+                if error != self.clock_error:
+                    print(f"Could not give iOS the host's time: {error}", flush=True)
+                    self.clock_error = error
+            else:
+                self.clock_error = None
         if "timezone" in self.capabilities:
             try:
                 zone = _windows_time_zone()
