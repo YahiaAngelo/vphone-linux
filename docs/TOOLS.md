@@ -218,6 +218,11 @@ rerun it after changing the SVG.
   `apfs-inject.exe [--offset N] [--size N] [--volume N] IMAGE STAGE.tar` also takes GNU/ustar
   archives. It refuses member names that are not printable ASCII, device nodes, and paths
   below a non-directory. `repack [STOCK] [PAYLOAD] [OUT]` is `ssh-ramdisk-repack.sh`.
+  `apfs-inject.exe --get PATH IMAGE OUT` copies one regular file out of a read-only mount (printing
+  its mode, owner and size); `--put PATH [--mode MODE] IMAGE FILE` writes FILE as PATH like a root
+  `cp` to a sibling plus `mv` over it on a mounted volume (the old file's mode and owner unless
+  `--mode`), with no DROP list or chown. vphone-cli's iOS 27 restore-ramdisk seal patch uses them
+  on Windows to replace `apfs_sealvolume`.
   `python tools/ssh-ramdisk-windows.py verify --pyfsapfs DIR` checks the result. It runs
   `apfsck -c -w` on the payload and inside the IM4P and compares the IM4P wrapper and payload
   with the stock ramdisk and the container. It also reads both volumes with libfsapfs (`DIR` holds

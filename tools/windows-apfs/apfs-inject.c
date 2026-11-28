@@ -19,6 +19,17 @@
  * entry below an existing non-directory is an error rather than the host-dependent result
  * of the shell script.
  *
+ *   apfs-inject [--offset N] [--size N] [--volume N] --get PATH IMAGE OUT
+ *   apfs-inject [--offset N] [--size N] [--volume N] --put PATH [--mode MODE] IMAGE FILE
+ *
+ * One regular file, for patchers that change a file in place (vphone-cli's restore-ramdisk
+ * seal patch, which mounts the image read-write on macOS and Linux). --get copies PATH's data
+ * out of a read-only mount (compressed files are read decompressed) and prints
+ * "mode 0755 uid 0 gid 0 size N". --put writes FILE as PATH the way a root `cp` to a sibling
+ * and `mv` over the target do on a mounted volume: a new, uncompressed file renamed over the
+ * old one, with MODE (default: the old file's mode, else 0755) and the old file's owner
+ * (default 0:0). Nothing else in the volume changes: no DROP list, no chown.
+ *
  * SPDX-License-Identifier: GPL-2.0-only (links winapfs' engine)
  */
 #include <errno.h>
@@ -663,6 +674,130 @@ static void df(const char *when)
 		       st.blocks_free * st.block_size / 1024, st.blocks * st.block_size / 1024);
 }
 
+/* The node at path (no symlink is followed) and its attributes. */
+static int lookup_path(const char *path, apfsrw_node **out, apfsrw_stat *st)
+{
+	apfsrw_node *dir;
+	const char *leaf;
+	size_t len;
+	int err = parent_of(path, false, &dir, &leaf, &len);
+	if (!err) {
+		err = apfsrw_lookup(dir, leaf, len, out);
+		apfsrw_put(dir);
+	}
+	if (!err && (err = apfsrw_getattr(*out, st)) != 0)
+		apfsrw_put(*out);
+	return err;
+}
+
+static int get_file(const char *path, const wchar_t *out)
+{
+	apfsrw_node *n;
+	apfsrw_stat st;
+	apfsrw_file *f;
+	int err = lookup_path(path, &n, &st);
+	if (err)
+		return fail("/%s: %s", path, strerror(-err));
+	if ((st.mode & M_IFMT) != M_IFREG) {
+		apfsrw_put(n);
+		return fail("/%s is not a regular file", path);
+	}
+	err = apfsrw_open(n, false, &f);
+	if (err) {
+		apfsrw_put(n);
+		return fail("open /%s: %s", path, strerror(-err));
+	}
+	HANDLE h = CreateFileW(out, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (h == INVALID_HANDLE_VALUE) {
+		apfsrw_release(f);
+		apfsrw_put(n);
+		return fail("cannot create %ls (Win32 error %lu)", out, GetLastError());
+	}
+	unsigned char *buf = xmalloc(1u << 20);
+	uint64_t off = 0, size = apfsrw_file_size(f);
+	int rc = 0;
+	for (;;) {
+		size_t got = 0;
+		DWORD put = 0;
+		err = apfsrw_read(f, off, buf, 1u << 20, &got);
+		if (err) {
+			rc = fail("read /%s at %" PRIu64 ": %s", path, off, strerror(-err));
+			break;
+		}
+		if (!got)
+			break;
+		if (!WriteFile(h, buf, (DWORD)got, &put, NULL) || put != got) {
+			rc = fail("cannot write %ls (Win32 error %lu)", out, GetLastError());
+			break;
+		}
+		off += got;
+	}
+	if (!rc && off != size)
+		rc = fail("/%s: read %" PRIu64 " of %" PRIu64 " bytes", path, off, size);
+	free(buf);
+	CloseHandle(h);
+	apfsrw_release(f);
+	apfsrw_put(n);
+	if (rc)
+		DeleteFileW(out);
+	else
+		printf("mode %04o uid %u gid %u size %" PRIu64 "\n", st.mode & 07777, st.uid, st.gid, off);
+	return rc;
+}
+
+static int put_file(const char *path, const unsigned char *data, uint64_t size, int64_t mode)
+{
+	static const char suffix[] = ".apfs-inject-new";
+	apfsrw_node *dir, *n;
+	apfsrw_stat st = { .mode = M_IFREG | 0755 };
+	const char *leaf;
+	size_t len;
+	int err = parent_of(path, false, &dir, &leaf, &len);
+	if (err)
+		return fail("/%s: parent: %s", path, strerror(-err));
+	err = apfsrw_lookup(dir, leaf, len, &n);
+	if (!err) {
+		err = apfsrw_getattr(n, &st);
+		apfsrw_put(n);
+		if (!err && (st.mode & M_IFMT) != M_IFREG) {
+			apfsrw_put(dir);
+			return fail("/%s is not a regular file", path);
+		}
+	}
+	if (err && err != -ENOENT) {
+		apfsrw_put(dir);
+		return fail("/%s: %s", path, strerror(-err));
+	}
+	uint32_t want = mode >= 0 ? (uint32_t)mode : st.mode & 07777;
+	char *staged = xmalloc(len + sizeof suffix);
+	memcpy(staged, leaf, len);
+	memcpy(staged + len, suffix, sizeof suffix);
+	size_t slen = len + sizeof suffix - 1;
+	err = apfsrw_unlink(dir, staged, slen);
+	if (err == -ENOENT)
+		err = 0;
+	if (!err)
+		err = apfsrw_create(dir, staged, slen, want, &n);
+	if (!err) {
+		struct entry e = { .data = data, .size = size };
+		apfsrw_setattr_t a = { .mask = APFSRW_SET_UID | APFSRW_SET_GID, .uid = st.uid, .gid = st.gid };
+		err = write_file(n, &e);
+		if (!err)
+			err = apfsrw_setattr(n, &a);
+		if (!err)
+			err = set_mode(n, want);
+		apfsrw_put(n);
+	}
+	if (!err)
+		err = apfsrw_rename(dir, staged, slen, dir, leaf, len, 0);
+	free(staged);
+	apfsrw_put(dir);
+	if (err)
+		return fail("replace /%s: %s", path, strerror(-err));
+	printf("replaced /%s: mode %04o uid %u gid %u size %" PRIu64 "\n", path, want, st.uid, st.gid, size);
+	return 0;
+}
+
 static int parse_u64(const wchar_t *s, uint64_t *out)
 {
 	wchar_t *end;
@@ -692,59 +827,113 @@ static int load(const wchar_t *path, unsigned char **buf, uint64_t *size)
 	return 0;
 }
 
+/* A volume path argument as normalized ASCII ("/a//b/" -> "a/b"); NULL after an error. */
+static char *volume_path(const wchar_t *arg)
+{
+	int n = WideCharToMultiByte(CP_UTF8, 0, arg, -1, NULL, 0, NULL, NULL);
+	if (n <= 1) {
+		fail("empty volume path");
+		return NULL;
+	}
+	char *utf8 = xmalloc((size_t)n), *path;
+	WideCharToMultiByte(CP_UTF8, 0, arg, -1, utf8, n, NULL, NULL);
+	const char *p = utf8;
+	while (*p == '/')
+		p++;
+	path = normalize(p, strlen(p), "volume path");
+	free(utf8);
+	if (path && !*path) {
+		fail("the volume root is not a file");
+		free(path);
+		return NULL;
+	}
+	return path;
+}
+
+static const char USAGE[] =
+	"usage: apfs-inject [--offset N] [--size N] [--volume N] IMAGE STAGE.tar\n"
+	"       apfs-inject [--offset N] [--size N] [--volume N] --get PATH IMAGE OUT\n"
+	"       apfs-inject [--offset N] [--size N] [--volume N] --put PATH [--mode MODE] IMAGE FILE\n";
+
 int main(void)
 {
 	int argc, rc = 1;
 	wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-	uint64_t offset = 0, size = 0, vol = 0;
-	const wchar_t *image = NULL, *tarpath = NULL;
-	unsigned char *tar;
-	uint64_t tarsize;
-	struct entry *ents;
-	size_t cnt;
+	uint64_t offset = 0, size = 0, vol = 0, mode = 0;
+	const wchar_t *image = NULL, *file = NULL, *get = NULL, *put = NULL;
+	bool has_mode = false;
+	unsigned char *data;
+	uint64_t datasize;
+	struct entry *ents = NULL;
+	size_t cnt = 0;
+	char *path = NULL;
 
 	for (int i = 1; argv && i < argc; i++) {
 		uint64_t *dst = !wcscmp(argv[i], L"--offset") ? &offset : !wcscmp(argv[i], L"--size") ? &size
-			      : !wcscmp(argv[i], L"--volume") ? &vol : NULL;
+			      : !wcscmp(argv[i], L"--volume") ? &vol : !wcscmp(argv[i], L"--mode") ? &mode : NULL;
+		const wchar_t **name = !wcscmp(argv[i], L"--get") ? &get : !wcscmp(argv[i], L"--put") ? &put : NULL;
 		if (dst) {
+			has_mode |= dst == &mode;
 			if (i + 1 >= argc || parse_u64(argv[++i], dst)) {
 				fail("bad %ls value", argv[i - 1]);
 				return 2;
 			}
+		} else if (name) {
+			if (i + 1 >= argc) {
+				fail("%ls needs a path", argv[i]);
+				return 2;
+			}
+			*name = argv[++i];
 		} else if (!image) {
 			image = argv[i];
-		} else if (!tarpath) {
-			tarpath = argv[i];
+		} else if (!file) {
+			file = argv[i];
 		} else {
 			image = NULL;
 			break;
 		}
 	}
-	if (!image || !tarpath || vol > 99) {
-		fputs("usage: apfs-inject [--offset N] [--size N] [--volume N] IMAGE STAGE.tar\n", stderr);
+	if (!image || !file || vol > 99 || (get && put) || (has_mode && !put) || mode > 07777) {
+		fputs(USAGE, stderr);
 		return 2;
 	}
 	setvbuf(stdout, NULL, _IONBF, 0);
-	if (load(tarpath, &tar, &tarsize) || tar_parse(tar, tarsize, &ents, &cnt))
-		return 1;
-	printf("=== %ls: %zu members\n", tarpath, cnt);
+	if (get || put) {
+		if (!(path = volume_path(get ? get : put)))
+			return 2;
+		if (put && load(file, &data, &datasize))
+			return 1;
+	} else {
+		if (load(file, &data, &datasize) || tar_parse(data, datasize, &ents, &cnt))
+			return 1;
+		printf("=== %ls: %zu members\n", file, cnt);
+	}
 
+	bool rw = !get;
 	apfsrw_set_log(engine_log);
-	int err = apfsrw_mount_volume(image, offset, size, (unsigned)vol, true, NULL, &g.m);
+	int err = apfsrw_mount_volume(image, offset, size, (unsigned)vol, rw, NULL, &g.m);
 	if (err) {
-		fail("mount volume %" PRIu64 " of %ls at offset %" PRIu64 " read-write: %s", vol, image, offset,
-		     strerror(-err));
+		fail("mount volume %" PRIu64 " of %ls at offset %" PRIu64 " %s: %s", vol, image, offset,
+		     rw ? "read-write" : "read-only", strerror(-err));
 		return 1;
 	}
-	if (!apfsrw_is_readwrite(g.m) || apfsrw_root(g.m, &g.root)) {
-		fail("volume %" PRIu64 " is not writable", vol);
+	if ((rw && !apfsrw_is_readwrite(g.m)) || apfsrw_root(g.m, &g.root)) {
+		fail("volume %" PRIu64 " is not %s", vol, rw ? "writable" : "readable");
 		apfsrw_unmount(g.m);
 		return 1;
+	}
+	if (get) {
+		rc = get_file(path, file);
+		apfsrw_put(g.root);
+		err = apfsrw_unmount(g.m);
+		return rc || err ? 1 : 0;
 	}
 	printf("=== mounted volume %" PRIu64 " of %ls (offset %" PRIu64 ") read-write\n", vol, image, offset);
 	df("before");
 
-	if (drop_list("drop") == 0) {
+	if (put) {
+		rc = put_file(path, data, datasize, has_mode ? (int64_t)mode : -1) ? 1 : 0;
+	} else if (drop_list("drop") == 0) {
 		df("after drop");
 		if (unlink_first(ents, cnt) == 0) {
 			size_t i;
@@ -760,19 +949,20 @@ int main(void)
 		rc = 1;
 		fail("sync: %s", strerror(-err));
 	}
-	df("after injection");
+	df(put ? "after replacing" : "after injection");
 	err = apfsrw_unmount(g.m);
 	if (err) {
 		rc = 1;
 		fail("unmount: %s", strerror(-err));
 	}
-	printf("dropped %lu, unlinked %lu, directories %lu new / %lu kept, files %lu, symlinks %lu, hard links %lu; "
-	       "chown 0:0 changed %lu, set[ug]id cleared %lu\n",
-	       g.dropped, g.unlinked, g.dirs_new, g.dirs_kept, g.files, g.symlinks, g.hardlinks, g.chowned,
-	       g.setid_cleared);
+	if (!put)
+		printf("dropped %lu, unlinked %lu, directories %lu new / %lu kept, files %lu, symlinks %lu, hard links %lu; "
+		       "chown 0:0 changed %lu, set[ug]id cleared %lu\n",
+		       g.dropped, g.unlinked, g.dirs_new, g.dirs_kept, g.files, g.symlinks, g.hardlinks, g.chowned,
+		       g.setid_cleared);
 	if (rc)
 		fail("FAILED: %ls is partially modified; start again from a fresh copy of the stock payload", image);
 	else
-		printf("injected %ls into %ls\n", tarpath, image);
+		printf("%s %ls into %ls\n", put ? "wrote" : "injected", file, image);
 	return rc;
 }
