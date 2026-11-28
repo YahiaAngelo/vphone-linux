@@ -803,3 +803,34 @@ The supervisor still publishes `launch.json` and `state.json`, serves QMP on loo
 the existing `v.sock`, `stop`, `stopped` and `pause-on-minimize` files. Python tools do not need
 to know which supervisor started the phone. Keeping the supervisor detached retains the ability
 to close Warwin's terminal without stopping the guest.
+
+## Windows frame pacing diagnostics
+
+Measure the guest and the window separately. `warwin-bench.py`'s guest `gap95` is the p95 of
+the **per-second longest gaps** in the Settings sweep, not the p95 of every frame interval.
+Window stats count committed draws, not pixels displayed by DWM. At 1x, the earlier stock run
+(`logs/perf/merged/S-stock.json` in the workspace) measured Settings guest gaps of 1318.2,
+448.6 and 598.9 ms; the corresponding window gaps were 1318.1, 448.5 and 598.7 ms, at matched
+guest/window FPS (30.2, 57.4 and 57.3). Window GPU time averaged 0.57, 0.56 and 0.55 ms/frame.
+The reported stalls were already present at the guest-frame boundary. That does not distinguish
+guest computation from interrupt delivery or scheduling of the vCPU threads.
+
+Use `REIMS_VGPU_TRACE` and `tools/vgpu-trace-analyze.py --bench` in a separate diagnostic boot:
+compare long guest gaps with outstanding FIFO, submit and GPU work. `VPHONE_INPUT_TRACE` with
+`tools/input-latency.py` measures posted window input through the USB report to the next guest
+frame (which need not contain the input's visual effect). Do not compare trace and non-trace
+arms as a speed A/B. For Windows scheduler variants, hold all other inputs and GPU clocks
+constant and use a fresh, settled 1x boot per arm and three sweeps.
+
+- A hidden Win32 Vulkan surface on the RTX 3060 advertised FIFO, FIFO_RELAXED, MAILBOX,
+  IMMEDIATE and FIFO_LATEST_READY, with an image-count range of 2–8. The stock policy requests
+  at least four in MAILBOX; a requested minimum and the actual image count are not necessarily
+  equal. The current presenter is Vulkan, not DXGI: a DXGI frame-latency waitable object
+  cannot pace this swapchain. Vulkan image acquisition already has a bounded fence wait;
+  the swapchain-maintenance present fence is a resource-reuse signal, not proof of scanout.
+- MMCSS registrations for both `Games` and `Pro Audio` succeeded and reverted on this host.
+  This is evidence of API availability only, not a smoothness result.
+- QEMU and SDL3 independently request the process timer period. A scoped-timer experiment
+  must turn off both persistent requests (`SDL_TIMER_RESOLUTION=0` disables SDL's); merely
+  adding `timeBeginPeriod` to rendering cannot test a shorter lease. The API affects the
+  process's timer resolution even if only the render thread owns the request.
