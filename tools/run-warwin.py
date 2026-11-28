@@ -60,7 +60,8 @@ def qemu_command(options):
     sep_rom = bundle_file(vm, config["romImages"]["avpSEPBooter"])
     if (vm / "Disk.qcow2").exists():
         raise ValueError("the Windows launcher accepts raw bundles, not a Disk.qcow2 overlay")
-    cpus = config["cpuCount"]
+    # SMP (as run-vphone.sh's) overrides the bundle's vCPU count for an experiment.
+    cpus = int(os.environ.get("SMP") or config["cpuCount"])
     memory_mib, extra = divmod(config["memorySize"], 1 << 20)
     if cpus < 1 or memory_mib < 1 or extra:
         raise ValueError("config.plist requires positive cpuCount and memorySize in whole MiB")
