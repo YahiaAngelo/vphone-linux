@@ -8,7 +8,15 @@ Scenarios:
   fling         3 quick drags (120 ms) released moving
   wheel         wheel notches (3 down, 3 up), list displacement from the accessibility tree
   touchpad      high-resolution deltas (30 of 120 every 10 ms), both directions
+  drag1000      the same slow drag at 1000 Hz; HID coalescing and last-position tracking
+  pinch        Alt+drag; two stable contact slots, from down to lift
+  home         bottom edge to Home from Settings
+  control-center  upper-right edge to Control Center
+  back         left edge to back out of Settings > General
+  longpress    right-click Settings on Home; inspect its quick action menu
 """
+import argparse
+import importlib
 import importlib.util
 import json
 import os
@@ -22,32 +30,36 @@ spec = importlib.util.spec_from_file_location("il", HERE / "input-latency.py")
 il = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(il)
 sim = il.sim
+bench = importlib.import_module("warwin-bench")
 
 OUT = (il.DEV or il.APP) / "logs/controls"
 
 
-def run_gesture(w, trace, fn, settle=1.5):
+def run_gesture(w, trace, fn, pid, settle=1.5):
     time.sleep(0.4)
     w.posts.clear()
+    host, qemu = bench.host_busy_seconds(), bench.process_times(pid)[1]
     start = il.now_ns()
     fn()
     time.sleep(settle)
+    elapsed = (il.now_ns() - start) / 1e9
+    other = (bench.host_busy_seconds() - host - (bench.process_times(pid)[1] - qemu)) / elapsed
     tr = il.read_trace(trace, start - 400_000_000)
     pre = sum(1 for x in tr if x[0] < start and x[1] == "frame")
     tr = [x for x in tr if x[0] >= start]
     r = il.analyze(tr, [p for p in w.posts if p[0] >= start], w.guest)
     r["frames_400ms_before"] = pre
+    r["other_host_cores"] = round(other, 2)
     return r, tr
 
 
 def rows(t):
     """Settings' visible cells: label -> y (points); vphoned's AX query fails now and then."""
-    for _ in range(5):
+    for _ in range(2):
         try:
-            d = sim.describe_ui(t)
-            return {e["label"]: e["frame"][1] for e in d["elements"] if e.get("label") and e.get("frame")}
-        except ValueError:
-            time.sleep(1)
+            return {e["label"]: e["frame"][1] for e in ax(t) if e.get("label") and e.get("frame")}
+        except sim.FAILURES:
+            time.sleep(.4)
     return {}
 
 
@@ -57,55 +69,172 @@ def displacement(before, after):
     return round(statistics.median(moves), 1) if moves else None
 
 
+def ax(t):
+    # Short deadline for screenshots/AX probes to leave the gesture data usable on a busy guest.
+    tree = t.rpc("ui.tree", timeout=6, visible_only=True, max_elements=500)
+    return [sim.compact(e) for e in tree.get("elements") or []]
+
+
+def labels(t):
+    return [e["label"] for e in ax(t) if e.get("label")]
+
+
+def scroll_result(r, before, after, expected_sign):
+    moved = displacement(before, after)
+    r.update(rows_moved_points=moved, expected_scroll_sign=expected_sign,
+             action_ok=None if moved is None else moved * expected_sign > 0)
+
+
 def main():
-    tag, scenarios = sys.argv[1], sys.argv[2:]
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("tag")
+    p.add_argument("scenarios", nargs="+")
+    p.add_argument("--vm", default="final-1")
+    p.add_argument("--dir", type=Path, default=OUT)
+    p.add_argument("--screens", action="store_true", help="save one pair of guest screenshots per scenario")
+    a = p.parse_args()
+    tag, scenarios, out = a.tag, a.scenarios, a.dir
+    out.mkdir(parents=True, exist_ok=True)
     trace = Path(os.environ["VPHONE_INPUT_TRACE"])
-    t, w = il.open_window("final-1")
+    t, w = il.open_window(a.vm)
+    pid = t.state["pids"]["qemu"]
     results = {}
 
+    def gesture(fn, settle=1.5):
+        return run_gesture(w, trace, fn, pid, settle)
+
+    def shot(name):
+        if a.screens:
+            try:
+                data = t.rpc("screen.screenshot", timeout=8, max_dimension=600)
+                (out / f"{tag}-{name}.jpg").write_bytes(il.base64.b64decode(data["data"], validate=True))
+                return data
+            except sim.FAILURES as exc:
+                print(f"{name}: screenshot: {exc}", flush=True)
+        return None
+
+    def settings():
+        sim.launch(t, "com.apple.Preferences", wait=True, timeout=30)
+        time.sleep(2)
+        for _ in range(3):
+            il.do_drag(w, (0.5, 0.3, 0.5, 0.9), 200, 125, 0)
+            time.sleep(1.0)
+        time.sleep(1)
+
     def save(name, r, tr=None):
-        (OUT / f"{tag}-{name}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
+        (out / f"{tag}-{name}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
         if tr is not None:
-            (OUT / f"{tag}-{name}.trace").write_text(
-                "\n".join(f"{x[0]} {x[1]} {' '.join(x[2])}" for x in tr) + "\n", encoding="utf-8")
+            (out / f"{tag}-{name}.trace").write_text(
+                "\n".join(f"{x[0]} {x[1]} {' '.join(x[2])}" for x in tr) + "\n"
+                + "\n".join(f"{t} post {msg:#x} {note}" for t, msg, note in w.posts) + "\n", encoding="utf-8")
         results[name] = r
         print(name, json.dumps({k: v for k, v in r.items() if k != "keys"}), flush=True)
 
     for sc in scenarios:
         if sc == "settings":
-            sim.launch(t, "com.apple.Preferences", wait=True)
-            time.sleep(2)
-            for _ in range(3):
-                il.do_drag(w, (0.5, 0.3, 0.5, 0.9), 200, 125, 0)
-                time.sleep(1.0)
-            time.sleep(2)
-        elif sc == "drag":
-            for i in range(5):
-                a = (0.5, 0.75, 0.5, 0.45) if i % 2 == 0 else (0.5, 0.45, 0.5, 0.75)
-                r, tr = run_gesture(w, trace, lambda: il.do_drag(w, a, 300, 125, 250), 1.5)
-                save(f"drag-{i}", r, tr)
-        elif sc == "fling":
-            for i in range(3):
-                a = (0.5, 0.8, 0.5, 0.5) if i % 2 == 0 else (0.5, 0.5, 0.5, 0.8)
-                r, tr = run_gesture(w, trace, lambda: il.do_drag(w, a, 120, 125, 0), 2.5)
-                save(f"fling-{i}", r, tr)
+            settings()
+        elif sc in ("drag", "drag1000", "fling"):
+            shot(f"{sc}-before")
+            hz = 1000 if sc == "drag1000" else 125
+            duration, hold = (120, 0) if sc == "fling" else (300, 250)
+            for i in range(3 if sc in ("fling", "drag1000") else 5):
+                sign = -1 if i % 2 == 0 else 1
+                start, end = (0.75, 0.45) if sign < 0 else (0.45, 0.75)
+                b = rows(t)
+                r, tr = gesture(lambda: il.do_drag(w, (0.5, start, 0.5, end), duration, hz, hold),
+                                2.0 if sc == "fling" else 1.5)
+                scroll_result(r, b, rows(t), sign)
+                save(f"{sc}-{i}", r, tr)
+            shot(f"{sc}-after")
         elif sc == "wheel":
+            shot(f"{sc}-before")
             for i, notches in enumerate((-3, 3, -1, 1)):
                 b = rows(t)
-                r, tr = run_gesture(w, trace, lambda: il.do_wheel(w, w.at(0.5, 0.5), notches, 120, 40,
-                                                                  False, False, False), 2.0)
-                a = rows(t)
+                r, tr = gesture(lambda: il.do_wheel(w, w.at(0.5, 0.5), notches, 120, 40,
+                                                   False, False, False), 2.0)
                 r["notches"] = notches
-                r["rows_moved_points"] = displacement(b, a)
+                scroll_result(r, b, rows(t), -1 if notches < 0 else 1)
                 save(f"wheel-{i}", r, tr)
+            shot(f"{sc}-after")
         elif sc == "touchpad":
+            shot(f"{sc}-before")
             for i, sign in enumerate((-1, 1)):
                 b = rows(t)
-                r, tr = run_gesture(w, trace, lambda: il.do_wheel(w, w.at(0.5, 0.5), sign * 20, 30, 10,
-                                                                  False, False, False), 2.5)
-                a = rows(t)
-                r["rows_moved_points"] = displacement(b, a)
+                r, tr = gesture(lambda: il.do_wheel(w, w.at(0.5, 0.5), sign * 20, 30, 10,
+                                                   False, False, False), 2.0)
+                scroll_result(r, b, rows(t), sign)
                 save(f"touchpad-{i}", r, tr)
+            shot(f"{sc}-after")
+        elif sc == "pinch":
+            def pinch():
+                w.key("alt", True)
+                try:
+                    il.do_drag(w, (0.35, 0.45, 0.15, 0.35), 300, 125, 120)
+                finally:
+                    w.key("alt", False)
+
+            shot("pinch-before")
+            r, tr = gesture(pinch)
+            masks = [x["mask"] for x in r["contact_transitions"]]
+            r.update(report_shape_ok=masks == [3, 0], action_ok=None)
+            save(sc, r, tr)
+            shot("pinch-after")
+        elif sc in ("home", "control-center", "back", "longpress"):
+            try:
+                if sc == "longpress":
+                    sim.press_button(t, "home")
+                    time.sleep(1.0)
+                    frame = shot(f"{sc}-before")
+                    if frame is None:
+                        frame = t.rpc("screen.screenshot", timeout=8, max_dimension=1)
+                    icon = next(e["frame"] for e in ax(t) if e.get("label") == "Settings" and e.get("frame"))
+                    x, y, width, height = icon
+                    p0 = w.at((x + width / 2) / frame["point_width"],
+                              (y + height / 2) / frame["point_height"])
+
+                    def perform():
+                        w.move(p0)
+                        w.post(il.WM_RBUTTONDOWN, il.MK_RBUTTON, w.lp(*p0), ("down", p0))
+                        time.sleep(.05)
+                        w.post(il.WM_RBUTTONUP, 0, w.lp(*p0), ("up", p0))
+                else:
+                    settings()
+                    if sc == "back":
+                        t.rpc("ui.tap_element", timeout=10, text="General", match="exact", index=0)
+                        time.sleep(1)
+                    shot(f"{sc}-before")
+                    drag = {"home": (.5, .998, .5, .55),
+                            "control-center": (.94, .002, .94, .35),
+                            "back": (.002, .55, .66, .55)}[sc]
+
+                    def perform():
+                        il.do_drag(w, drag, 220, 125, 0)
+
+                before = t.rpc("apps.foreground", timeout=6) if sc == "home" else labels(t)
+                r, tr = gesture(perform, 2.0)
+                shot(f"{sc}-after")
+                try:
+                    after = t.rpc("apps.foreground", timeout=6) if sc == "home" else labels(t)
+                    if sc == "home":
+                        ok = (before.get("bundle_id") == "com.apple.Preferences"
+                              and after.get("bundle_id") == "com.apple.springboard")
+                    elif sc == "control-center":
+                        ok = all(any(name in label.casefold() for label in after) for name in ("brightness", "volume"))
+                    elif sc == "back":
+                        ok = "About" in before and "About" not in after and "General" in after
+                    else:
+                        ok = any("edit home screen" in label.casefold() for label in after)
+                    r.update(before=before, after=after, action_ok=ok)
+                except sim.FAILURES as exc:
+                    r.update(action_ok=None, observation_error=str(exc))
+                save(sc, r, tr)
+                if sc == "control-center":
+                    try:
+                        sim.press_button(t, "home")
+                    except sim.FAILURES as exc:
+                        print(f"{sc}: dismissing overlay: {exc}", flush=True)
+            except (*sim.FAILURES, StopIteration) as exc:
+                save(sc, {"action_ok": None, "setup_error": str(exc) or type(exc).__name__})
         elif sc == "keys":
             # Settings' search field, typed into with posted keys (fast: 12 ms apart, Shift for
             # the capitals), its value read back from the accessibility tree.
@@ -114,8 +243,7 @@ def main():
                 sim.tap_element(t, text="Search")
             except ValueError as exc:
                 print("search field:", exc)
-            time.sleep(1.5)
-            r, tr = run_gesture(w, trace, lambda: il.do_keys(w, text, 12), 2.0)
+            r, tr = gesture(lambda: il.do_keys(w, text, 12), 2.0)
             values = []
             for _ in range(8):
                 try:
@@ -126,7 +254,7 @@ def main():
             r["typed"] = text
             r["values"] = values
             r["ok"] = any(text in str(v) for v in values)
-            il.screenshot(t, OUT / f"{tag}-keys.jpg")
+            il.screenshot(t, out / f"{tag}-keys.jpg")
             save("keys", r, tr)
         elif sc == "cmdh":
             # Ctrl+H: Command+H where Ctrl is the guest's Command (Home), Ctrl+H (delete back) else.
@@ -137,11 +265,11 @@ def main():
             w.key("ctrl", False)
             time.sleep(3)
             after = t.rpc("apps.foreground", timeout=60)
-            il.screenshot(t, OUT / f"{tag}-ctrl-h.jpg")
+            il.screenshot(t, out / f"{tag}-ctrl-h.jpg")
             save("ctrl-h", {"before": before, "after": after})
         else:
             raise SystemExit(f"unknown scenario {sc}")
-    (OUT / f"{tag}-summary.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    (out / f"{tag}-summary.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

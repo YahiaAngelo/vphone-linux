@@ -28,6 +28,7 @@ import json
 import statistics
 import sys
 import time
+from collections import Counter, defaultdict, deque
 from ctypes import wintypes
 from pathlib import Path
 
@@ -190,7 +191,7 @@ def read_trace(path, since):
             t = int(parts[0])
             if t >= since:
                 out.append((t, parts[1], parts[2:]))
-    return out
+    return sorted(out, key=lambda event: event[0])
 
 
 def ms(ns):
@@ -202,7 +203,8 @@ def summary(values):
         return None
     v = sorted(values)
     return {"n": len(v), "min": ms(v[0]), "median": ms(statistics.median(v)),
-            "p90": ms(v[min(len(v) - 1, int(len(v) * 0.9))]), "max": ms(v[-1])}
+            "p90": ms(v[min(len(v) - 1, int(len(v) * 0.9))]),
+            "p95": ms(v[(95 * len(v) + 99) // 100 - 1]), "max": ms(v[-1])}
 
 
 def fingers(args):
@@ -217,11 +219,49 @@ def window_fingers(args, guest_mode):
     return mask, min(x, width - 1) * 0x7fff // width, min(y, height - 1) * 0x7fff // height
 
 
+def contact_state(args, guest_mode=None):
+    """The two traced HID slots, including their last coordinates on lift."""
+    if guest_mode is None:
+        return (*fingers(args), int(args[3]), int(args[4]))
+    _, x1, y1 = window_fingers((args[0], args[3], args[4]), guest_mode)
+    return (*window_fingers(args, guest_mode), x1, y1)
+
+
+def match_touch_reports(callbacks, reports):
+    """One-to-one, causal matches in callback order. Count extras separately from intentional coalescing."""
+    pending = defaultdict(deque)
+    index, consumed = 0, -1
+    matched, duplicates = [], 0
+    last_report = None
+    for t, state in reports:
+        while index < len(callbacks) and callbacks[index][0] <= t:
+            pending[callbacks[index][1]].append(index)
+            index += 1
+        candidates = pending[state]
+        while candidates and candidates[0] <= consumed:
+            candidates.popleft()
+        if candidates:
+            consumed = candidates.popleft()
+            matched.append(t - callbacks[consumed][0])
+        elif state == last_report:
+            duplicates += 1
+        last_report = state
+    return matched, duplicates
+
+
+def frame_cadence(frames, begin, end):
+    span = [f for f in frames if begin <= f <= end]
+    return {"n": len(span), "window_ms": ms(end - begin),
+            "fps": round((len(span) - 1) * 1e9 / (span[-1] - span[0]), 1)
+            if len(span) > 1 and span[-1] > span[0] else None,
+            "interval_ms": summary([b - a for a, b in zip(span, span[1:])])}
+
+
 def analyze(trace, posts, guest_mode):
     """Latency of each stage, and the guest's frames, for the posts of one gesture."""
-    cbs = [(t, window_fingers(a, guest_mode)) for t, k, a in trace if k == "touch-cb"]
-    syncs = [(t, fingers(a)) for t, k, a in trace if k == "touch-sync"]
-    reps = [(t, fingers(a)) for t, k, a in trace if k == "touch-rep"]
+    cbs = [(t, contact_state(a, guest_mode)) for t, k, a in trace if k == "touch-cb"]
+    syncs = [a for _, k, a in trace if k == "touch-sync"]
+    reps = [(t, contact_state(a)) for t, k, a in trace if k == "touch-rep"]
     frames = [t for t, k, a in trace if k == "frame"]
     keys = [(t, k, a) for t, k, a in trace if k.startswith("key") or k.startswith("kbd")]
     r = {"posts": len(posts), "touch_cb": len(cbs), "touch_rep": len(reps), "frames": len(frames)}
@@ -235,25 +275,30 @@ def analyze(trace, posts, guest_mode):
         if j < len(cbs):
             post_cb.append(cbs[j][0] - t)
     r["post_to_touch_cb_ms"] = summary(post_cb)
-    # cb -> rep: each report's latest callback with the same fingers before it.
-    cb_rep = []
-    for t, f in reps:
-        before = [c for c in cbs if c[0] <= t and c[1] == f]
-        if before:
-            cb_rep.append(t - before[-1][0])
+    cb_rep, duplicates = match_touch_reports(cbs, reps)
     r["touch_cb_to_rep_ms"] = summary(cb_rep)
-    # Coalescing: callbacks whose fingers no report carried.
-    rep_set = {f for _, f in reps}
-    r["touch_cb_not_reported"] = sum(1 for _, f in cbs if f not in rep_set)
+    r["touch_cb_not_reported"] = len(cbs) - len(cb_rep)
+    r["touch_rep_unmatched"] = len(reps) - len(cb_rep)
+    r["touch_rep_duplicate"] = duplicates
+    dispositions = Counter(a[5] for a in syncs if len(a) > 5)
+    r["touch_sync_dispositions"] = dict(dispositions) if dispositions else None
+    r["contact_transitions"] = []
+    mask = 0
+    for t, state in reps:
+        if state[0] != mask:
+            mask = state[0]
+            r["contact_transitions"].append({"ms": ms(t - start), "mask": mask, "axes": state[1:]})
+    if reps:
+        r["touch_home_fallback"] = sum(1 for _, k, _ in trace if k == "touch-home")
     if reps:
         gaps = [b[0] - a[0] for a, b in zip(reps, reps[1:])]
         r["rep_interval_ms"] = summary(gaps)
     # Touch down and first movement.
-    downs = [x for x in reps if x[1][0] & 1]
+    downs = [x for x in reps if x[1][0]]
     if downs:
         r["post_to_down_rep_ms"] = ms(downs[0][0] - start)
         first = downs[0][1]
-        moved = [x for x in downs if (x[1][1], x[1][2]) != (first[1], first[2])]
+        moved = [x for x in downs if x[1][0] == first[0] and x[1][1:] != first[1:]]
         if moved:
             t_move = moved[0][0]
             # The first post that moved the pointer.
@@ -265,15 +310,12 @@ def analyze(trace, posts, guest_mode):
                 r["start_to_first_moved_frame_ms"] = ms(after[0] - start)
                 if move_posts:
                     r["first_move_post_to_frame_ms"] = ms(after[0] - move_posts[0][0])
-        ups = [x for x in reps if not x[1][0] & 1 and x[0] > downs[0][0]]
+        ups = [x for x in reps if not x[1][0] and x[0] > downs[0][0]]
         if ups:
-            last_post = posts[-1][0]
-            r["lift_rep_after_last_post_ms"] = ms(ups[0][0] - last_post)
-            span = [f for f in frames if downs[0][0] <= f <= ups[0][0] + 300_000_000]
-            if len(span) > 1:
-                fg = [b - a for a, b in zip(span, span[1:])]
-                r["frames_during"] = {"n": len(span), "fps": round((len(span) - 1) / ((span[-1] - span[0]) / 1e9), 1),
-                                      "interval_ms": summary(fg)}
+            if posts:
+                r["lift_rep_after_last_post_ms"] = ms(ups[-1][0] - posts[-1][0])
+            r["frames_touch_active"] = frame_cadence(frames, downs[0][0], ups[-1][0])
+            r["frames_during"] = frame_cadence(frames, downs[0][0], ups[-1][0] + 300_000_000)
     pre = [f for f in frames if f < start]
     r["frames_before_start"] = len(pre)
     after_all = [f for f in frames if f >= start]

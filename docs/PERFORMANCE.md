@@ -1011,6 +1011,38 @@ measure HID reports, not changed text pixels; Settings' accessibility search fie
 query failed during the campaign. Raw data:
 `D:/warwin/dev/logs/perf/inputlag-tune2/{fast-hid,keep-moves}-keyboard-hid-only.json`.
 
+### Windows gesture experiments
+
+All three switches default off. `REIMS_VGPU_PRECISION_WHEEL=1` treats fractional Windows wheel
+deltas as offsets, with a short trailing filter and a bounded step after a timer stall. It drains
+the requested distance before lifting instead of asking iOS to invent another fling; the stream may
+already contain Windows inertia. Whole notches retain their existing trajectory. This is not a
+precision touchpad protocol: the pinned SDL Windows driver forwards `WM_MOUSEWHEEL` / `WM_MOUSEHWHEEL`
+without source identity or gesture phases. Ctrl+wheel and Alt+drag remain synthesized pinches.
+
+`REIMS_VGPU_DIRECT_TOUCH=1` consumes SDL's physical Windows touchscreen events rather than their
+compatibility mouse events. Contacts keep their HID slots until lift; losing focus releases them.
+This covers direct touchscreens, not an indirect precision touchpad. `VPHONE_TOUCH_PRESERVE_EDGES=1`
+keeps the actual first sample of a contact set, plus its latest move if the guest polls late. It
+doesn't replay a stale movement backlog or change the USB interval. The existing bottom-edge Home
+shortcut still sends Cmd+H; in this arm only a single-finger mostly vertical swipe triggers it.
+
+Host replay at 448×932 (8 ms ticks, no guest): a 20×¼-line burst first moved beyond the run-up at
+98 → 74 ms, delivered 158 → 210 px including the 16 px run-up, and lifted at 234 → 354 ms.
+With a scripted 100 ms tick stall, the largest step was 88 → 28 px and 172 → 210 px arrived before
+lift. Three whole notches were unchanged (132 px, 39 reports). These are trajectory outputs, not
+iOS scroll distances or frame timings. A source-backed HID replay held the poller through 22
+callbacks: stock gave 2 reports with the first y already at 24000/32767; the arm gave 3 and preserved
+the actual 32700/32767 edge start. In that replay only the arm emitted the expected Home shortcut;
+the reverse check, adding a second contact, emitted a false Home only in stock.
+
+For guest A/B, use the same executable, fresh normal 1× boots, `VPHONE_INPUT_TRACE` on both and
+the posted-input test focus switch. `window-controls-test.py --screens` records guest action
+evidence and counts coalesced movements, overflow, and unmatched/possibly duplicated reports
+separately. Compare gesture-span frame intervals (`frames_touch_active`); the next guest frame after
+input is only a notification. `window-touch-to-display.py --workload touchpad` sends fractional
+wheel deltas, not physical precision touchpad contacts, and checks for changed desktop pixels.
+
 ## Windows package size
 
 `llvm-objdump -p` found each of the 65 staged creation PE images reachable from the

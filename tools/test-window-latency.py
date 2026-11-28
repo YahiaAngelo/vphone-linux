@@ -27,7 +27,7 @@ class WindowLatencyTest(unittest.TestCase):
                       event(9, "touch-cb", "1 224 698"),  # Superseded by the next move.
                       event(10, "touch-sync", "1 16383 24540 queued 1"),
                       event(11, "touch-cb", "1 224 697"),
-                      event(12, "touch-sync", "1 16383 24504 queued 1"),
+                      event(12, "touch-sync", "1 16383 24504 queued 2 coalesce"),
                       event(13, "touch-rep", "1 16383 24504 0 0 left 0"),
                       event(81, "frame"), event(120, "frame")]
         self.frames = [(START - 400 * MS, 0, "base"), (START + 30 * MS, 1, "base"),
@@ -40,6 +40,7 @@ class WindowLatencyTest(unittest.TestCase):
     def test_first_change_and_coalesced_callback_use_shared_clock(self):
         trial = self.trial()
         self.assertEqual(trial["status"], "ok")
+        self.assertEqual(trial["max_touch_queue"], 2)
         summary = self.tool.aggregate([trial])
         for label, value in (("post_to_first_changed_desktop_ms", 88), ("post_to_first_callback_ms", 1),
                              ("post_to_matched_callback_ms", 3), ("callback_to_hid_enqueue_ms", 1),
@@ -69,6 +70,29 @@ class WindowLatencyTest(unittest.TestCase):
         self.assertEqual(result["matched"], 2)
         self.assertEqual(result["unmatched"], 0)
         self.assertEqual(result["press_callback_to_report_ms"], {"n": 2, "median": 3.5, "p95": 6.0, "max": 6.0})
+
+    def test_touch_trace_matches_both_slots_and_counts_duplicates_separately(self):
+        trace = [
+            event(1, "touch-cb", "3 10 20 50 60"),
+            event(2, "touch-sync", "3 3276 6553 queued 1 append"),
+            event(3, "touch-rep", "3 3276 6553 16383 19660 left 0"),
+            event(4, "touch-cb", "3 10 20 60 60"),
+            event(5, "touch-cb", "3 10 20 70 60"),
+            event(6, "touch-sync", "3 3276 6553 queued 1 coalesce"),
+            event(7, "touch-rep", "3 3276 6553 22936 19660 left 0"),
+            event(8, "touch-rep", "3 3276 6553 22936 19660 left 0"),
+            event(10, "frame"), event(25, "frame"), event(50, "frame"),
+            event(51, "touch-cb", "0 10 20 70 60"),
+            event(53, "touch-rep", "0 3276 6553 22936 19660 left 0"),
+        ]
+        posts = [(START, 0x201, ("down", (10, 20)))]
+        result = self.tool.il.analyze(trace, posts, (100, 100))
+        self.assertEqual(result["touch_cb_not_reported"], 1)
+        self.assertEqual(result["touch_rep_duplicate"], 1)
+        self.assertEqual(result["touch_sync_dispositions"], {"append": 1, "coalesce": 1})
+        self.assertEqual(result["first_move_rep_after_start_ms"], 7)
+        self.assertEqual(result["frames_touch_active"]["fps"], 50)
+        self.assertEqual([x["mask"] for x in result["contact_transitions"]], [3, 0])
 
 
 if __name__ == "__main__":

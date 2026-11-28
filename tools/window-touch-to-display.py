@@ -138,7 +138,7 @@ def input_stages(trace, workload, down, trigger, guest_mode):
     callbacks = [(t, il.window_fingers(a, guest_mode)) for t, k, a in trace if k == "touch-cb" and t >= down]
     initial = next((state for _, state in callbacks if state[0] & 1), None)
     motions = [(t, f) for t, f in callbacks if f[0] & 1 and t >= trigger and
-               (workload == "wheel" or f != initial)]
+               (workload in ("wheel", "touchpad") or f != initial)]
     if not motions:
         return None, None, None, None
     callback = motions[0][0]
@@ -185,7 +185,7 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
             "changed_desktop_gap_ns": [b - a for a, b in zip(response, response[1:])],
             "touch_callbacks": sum(k == "touch-cb" for _, k, _ in trace),
             "touch_reports": sum(k == "touch-rep" for _, k, _ in trace),
-            "max_touch_queue": max((int(a[-1]) for _, k, a in trace if k == "touch-sync"), default=None),
+            "max_touch_queue": max((int(a[4]) for _, k, a in trace if k == "touch-sync"), default=None),
             "guest_frame_gap_ns": [b - a for a, b in zip(guest, guest[1:])],
             "accumulated_desktop_updates": sum(n > 1 for t, n, _ in frames if trigger <= t <= end)}
 
@@ -225,8 +225,9 @@ def gesture(w, workload, i, drag_hz):
         il.do_drag(w, (0.5, a, 0.5, b), 300, drag_hz, 250)
         down, _, (_, origin) = next(p for p in w.posts if p[1] == il.WM_LBUTTONDOWN)
         trigger = next(t for t, m, (_, p) in w.posts if m == il.WM_MOUSEMOVE and t > down and p != origin)
-    elif workload == "wheel":
-        il.do_wheel(w, w.at(0.5, 0.5), sign, 120, 16, False, False, False)
+    elif workload in ("wheel", "touchpad"):
+        count, delta, gap = (1, 120, 16) if workload == "wheel" else (20, 30, 10)
+        il.do_wheel(w, w.at(0.5, 0.5), sign * count, delta, gap, False, False, False)
         down = trigger = next(t for t, m, _ in w.posts if m == il.WM_MOUSEWHEEL)
     else:
         # Post a physical X down/up; independent of the host's current keyboard layout.
@@ -262,7 +263,7 @@ def main():
     p.add_argument("--capture", type=Path, required=True)
     p.add_argument("--trace", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--workload", choices=("drag", "wheel", "keys"), default="drag")
+    p.add_argument("--workload", choices=("drag", "wheel", "touchpad", "keys"), default="drag")
     p.add_argument("--drag-hz", type=int, default=125, help="posted position updates per second")
     p.add_argument("--samples", type=int, default=20)
     p.add_argument("--roi", type=float, nargs=4, default=(.18, .22, .82, .86),
