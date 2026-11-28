@@ -246,7 +246,7 @@ python setup/warwin.py myphone --stop
 Pass a name or bundle path, or omit it to select a completed VM. `--no-window` runs headless,
 `--no-unlock` returns as soon as QEMU starts, and `--trim`/`--untrim` apply the service profile
 and restart. `--stop` asks the normal guest to shut down through vphoned; when vphoned does not
-answer (its vsock port refuses: nothing is listening) or iOS does not finish within two minutes,
+answer (its vsock handshake is refused) or iOS does not finish within two minutes,
 it powers QEMU off instead and says so (`final-1: stopped (powered off: ...)`); iOS replays its
 file system journal on the next start. A boot whose vphoned never answers within 15 minutes is
 powered off the same way, with the reason. A run left behind by an unclean stop (its supervisor
@@ -255,6 +255,15 @@ QEMU is powered off if it still runs. Each supervisor keeps its QEMU in a kill-o
 QEMU cannot outlive it. To stop a recovery VM, use `python tools/windows_vm.py stop RUN` with
 its exact run directory. These scripts do not stop other VMs or manage VMs launched in external
 run directories.
+
+`WARWIN_VPHONED_BOOT_RETRY=1` opts the Windows app and `setup/warwin.py` into one cold
+retry for a newly launched phone. It retries no earlier than five minutes, and only
+after the serial log records iOS's data-volume unlock and the vsock handshake has
+been refused on every probe for at least two minutes. An HTTP error is not a
+refusal. The first run is powered off (not a graceful guest shutdown), and its
+logs remain in its run directory. The replacement uses the same VM options and
+normal 15-minute health timeout. This does not change the daemon, and it does
+not retry when reconnecting to an already-running phone.
 
 To boot with another QEMU build, set `$env:WARWIN_QEMU` to the executable's absolute path
 before starting the phone.

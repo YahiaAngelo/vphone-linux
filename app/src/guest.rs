@@ -15,6 +15,21 @@ const HEADER_CAP: usize = 64 * 1024;
 const ACCESSIBILITY: &str = "com.apple.Accessibility";
 const GLASS_KEY: &str = "EnhancedBackgroundContrastEnabled";
 
+#[derive(Debug)]
+struct VsockRefused;
+
+impl std::fmt::Display for VsockRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("guest vsock port 1339 refused the connection")
+    }
+}
+
+impl std::error::Error for VsockRefused {}
+
+pub(crate) fn port_refused(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|source| source.is::<VsockRefused>())
+}
+
 pub struct Guest<'a> {
     path: &'a Path,
     cancel: Option<&'a AtomicBool>,
@@ -90,12 +105,14 @@ impl<'a> Guest<'a> {
         let mut hello = Vec::with_capacity(64);
         // virtio-vsock-uds closes the connection without "OK" (or resets it) when the guest refuses
         // the port, as it does while nothing listens there, or does not answer within 5 s.
-        let refused = || io::Error::new(io::ErrorKind::ConnectionRefused, "guest vsock port 1339 refused the connection");
+        let refused = || io::Error::new(io::ErrorKind::ConnectionRefused, VsockRefused);
         let read = (&mut response).take(64).read_until(b'\n', &mut hello);
         match read {
             Ok(_) if hello.starts_with(b"OK ") && hello.ends_with(b"\n") => Ok(response),
-            Ok(_) => Err(refused()),
-            Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => Err(refused()),
+            Ok(_) if hello.is_empty() => Err(refused()),
+            Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "invalid vphoned vsock handshake")),
+            Err(e) if hello.is_empty()
+                && matches!(e.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) => Err(refused()),
             Err(e) => Err(e),
         }
     }

@@ -1,4 +1,5 @@
 """Shared command, supervisor and guest lifecycle for the Windows setup entrypoints."""
+import importlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,10 @@ from warwin_paths import phones
 from windows_vm import PAUSE_READY, process_alive, recover_stale
 
 DEVICES = phones()
+VSOCK_REFUSED = importlib.import_module("vsock-uds-connect").Refused
+VPHONED_RETRY_AFTER = 300
+VPHONED_RETRY_REFUSED_FOR = 120
+FIRST_DATA_UNLOCK = b"Got first unlock unregistering for AKS events"
 
 # The Lock Screen's own gesture, as 0..1 fractions of the screen: a finger from near the bottom
 # edge to above the middle (the drag that unlocks from the QEMU window). It starts above the
@@ -286,6 +291,8 @@ class VM:
         self.runs = path / ".windows-runs"
         self.scanned = {}
         self.started = None
+        self.track_data_unlock = False
+        self.data_unlock_seen = False
 
     def running(self):
         if not self.commands.dry_run:
@@ -361,6 +368,8 @@ class VM:
                 self.stop(run)
                 raise RuntimeError(f"guest panicked: {line.decode('utf-8', 'replace')}; the VM was stopped, "
                                    f"re-run to resume (see {log})")
+            if self.track_data_unlock and not self.data_unlock_seen and FIRST_DATA_UNLOCK in line:
+                self.data_unlock_seen = True
 
     def rpc(self, run, method, *, timeout=120, **params):
         if self.commands.dry_run:
@@ -369,29 +378,67 @@ class VM:
             return None
         return rpc(self.cid, str(self.socket_for(run)), method, timeout=timeout, **params)
 
-    def health(self, run, timeout):
+    def health(self, run, timeout, *, allow_restart=False):
+        """Wait for HTTP health, returning False only when an opted-in restart is due."""
         if self.commands.dry_run:
             self.commands.tool("vphoned_client.py", "--vsock", self.socket_for(run), "health")
-            return
-        self.wait_until(run, "vphoned health", timeout,
-                        lambda remaining: request(self.cid, str(self.socket_for(run)), "GET", "/v1/health",
-                                                  timeout=min(10, remaining)).get("status") == "ok", 1, slow=180)
+            return True
+        started = time.monotonic()
+        refused_since = None
+        restart = False
+        self.track_data_unlock = allow_restart
+        self.data_unlock_seen = False
 
-    def boot_health(self, run, timeout):
-        """health() for a boot the launcher waits on. A guest whose vphoned never answers is
-        powered off (nothing else could reach or stop it), and so is the one this launcher started
-        when it is interrupted before iOS is up; the error says what happened."""
+        def ready(remaining):
+            nonlocal refused_since, restart
+            try:
+                answer = request(self.cid, str(self.socket_for(run)), "GET", "/v1/health",
+                                 timeout=min(10, remaining))
+            except VSOCK_REFUSED:
+                if allow_restart:
+                    now = time.monotonic()
+                    if refused_since is None:
+                        refused_since = now
+                    if (self.data_unlock_seen and now - started >= VPHONED_RETRY_AFTER
+                            and now - refused_since >= VPHONED_RETRY_REFUSED_FOR):
+                        restart = True
+                        return True
+                raise
+            except (OSError, ValueError):
+                refused_since = None
+                raise
+            refused_since = None
+            return answer.get("status") == "ok"
+
         try:
-            self.health(run, timeout)
+            self.wait_until(run, "vphoned health", timeout, ready, 1, slow=180)
+            return not restart
+        finally:
+            self.track_data_unlock = False
+
+    def boot_health(self, run, timeout, *, graphics=None):
+        """Wait for a normal boot and return its ready run (which may be a replacement)."""
+        allow_restart = (graphics is not None and run == self.started
+                         and os.environ.get("WARWIN_VPHONED_BOOT_RETRY") == "1")
+        try:
+            if not self.health(run, timeout, allow_restart=allow_restart):
+                self.commands.note(f"{run.name}: vphoned's vsock has repeatedly refused after iOS unlocked its "
+                                   "data volume; powering off and restarting once")
+                self.stop(run)
+                run = self.normal(graphics, after=run)
+                self.health(run, timeout)
+            if run == self.started:
+                self.started = None   # Do not auto-restart a boot that already reached health.
+            return run
         except TimeoutError as exc:
             if self.commands.dry_run:
                 raise
-            refused = isinstance(exc.last_error, ConnectionRefusedError)
+            refused = isinstance(exc.last_error, VSOCK_REFUSED)
             self.commands.note("vphoned never answered; powering the VM off")
             self.stop(run)
             raise RuntimeError(
                 f"iOS did not come up within {timeout // 60:.0f} min: "
-                + ("it never accepted a connection on vphoned's vsock port 1339 (vphoned was not listening)"
+                + ("it never accepted a connection on vphoned's vsock port 1339"
                    if refused else f"vphoned did not answer ({exc.last_error or 'no reply'})")
                 + f". The phone was powered off; start it again (iOS replays its file system journal, which "
                 f"takes seconds). If this repeats, see {run / 'qemu.log'}") from exc

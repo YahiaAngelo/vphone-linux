@@ -16,6 +16,9 @@ const POLL: Duration = Duration::from_millis(250);
 const WATCHDOG: &str = "FBLaunchWatchdogScale";
 /// Seconds the boot waits for vphoned before it powers the guest off (healthy boots: about 1 min).
 const HEALTH: u64 = 900;
+const EARLIEST_VPHONED_RESTART: Duration = Duration::from_secs(300);
+const VPHONED_REFUSAL_WINDOW: Duration = Duration::from_secs(120);
+const FIRST_DATA_UNLOCK: &[u8] = b"Got first unlock unregistering for AKS events";
 
 fn step(out: &Emitter, name: &str) { out.out(format!("[setup] {name}")); }
 fn warn(out: &Emitter, message: &str) { out.err(format!("warning: {message}")); }
@@ -36,12 +39,13 @@ struct BootWatch<'a> {
     qemu_log: PathBuf,
     scan: u64,
     buf: Vec<u8>,
+    data_unlock_seen: Option<bool>,
     cancel: &'a AtomicBool,
 }
 
 impl<'a> BootWatch<'a> {
     fn new(run: &'a Path, cancel: &'a AtomicBool) -> Self {
-        Self { run, qemu_log: run.join("qemu.log"), scan: 0, buf: Vec::new(), cancel }
+        Self { run, qemu_log: run.join("qemu.log"), scan: 0, buf: Vec::new(), data_unlock_seen: None, cancel }
     }
 
     fn alive(&mut self) -> io::Result<()> {
@@ -67,6 +71,10 @@ impl<'a> BootWatch<'a> {
                 vm::power_off(self.run)?;
                 return Err(io::Error::other(format!("iOS panicked: {}; the VM was stopped (see {})",
                     String::from_utf8_lossy(&self.buf).trim(), self.qemu_log.display())));
+            }
+            if self.data_unlock_seen == Some(false) && self.buf.windows(FIRST_DATA_UNLOCK.len())
+                .any(|part| part == FIRST_DATA_UNLOCK) {
+                self.data_unlock_seen = Some(true);
             }
         }
         Ok(())
@@ -302,84 +310,125 @@ fn network(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Resul
     Ok(())
 }
 
+fn start_qemu(vm: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Result<PathBuf> {
+    step(out, "starting QEMU and the GPU window");
+    let (dir, mut worker) = vm::launch(vm, paths, icon, false)?;
+    loop {
+        if check_cancel(out.cancel()).is_err() {
+            vm::power_off(&dir)?;
+            check_cancel(out.cancel())?;
+        }
+        if crate::status::alive(&dir) { return Ok(dir); }
+        if let Some(status) = worker.try_wait()? {
+            let log = dir.join("supervisor.log");
+            let message = fs::read_to_string(&log).ok().and_then(|s| s.lines().last().map(str::to_owned));
+            return Err(io::Error::other(format!("VM startup failed ({status}): {}; see {}",
+                message.as_deref().unwrap_or("no supervisor output"), log.display())));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+enum BootHealth { Ready, Restart }
+
+fn boot_health(run: &vm::Run, watch: &mut BootWatch<'_>, allow_restart: bool, out: &Emitter) -> io::Result<BootHealth> {
+    let g = run.guest().with_cancel(watch.cancel);
+    step(out, "waiting for vphoned health");
+    watch.data_unlock_seen = allow_restart.then_some(false);
+    let started = Instant::now();
+    let end = started + timeout(HEALTH);
+    let mut refused_since = None;
+    let mut last_error = None;
+    let mut noted = false;
+    while let Some(remaining) = end.checked_duration_since(Instant::now()) {
+        watch.alive()?;
+        if !noted && started.elapsed() >= timeout(180) {
+            step(out, &format!("still waiting for vphoned health after 3 min; giving up after {} min", HEALTH / 60));
+            noted = true;
+        }
+        let answer = g.healthy(remaining.min(timeout(10)));
+        if answer.as_ref().is_ok_and(|ready| *ready) {
+            watch.data_unlock_seen = None;
+            return Ok(BootHealth::Ready);
+        }
+        if allow_restart && answer.as_ref().is_err_and(guest::port_refused) {
+            let now = Instant::now();
+            let first = *refused_since.get_or_insert(now);
+            if watch.data_unlock_seen == Some(true) && now.duration_since(started) >= EARLIEST_VPHONED_RESTART
+                && now.duration_since(first) >= VPHONED_REFUSAL_WINDOW {
+                return Ok(BootHealth::Restart);
+            }
+        } else {
+            refused_since = None;
+        }
+        last_error = answer.err();
+        sleep_until(timeout(1), end, watch.cancel)?;
+    }
+    step(out, "vphoned never answered; powering the VM off");
+    vm::power_off(&run.dir)?;
+    let why = if last_error.as_ref().is_some_and(guest::port_refused) {
+        "it never accepted a connection on vphoned's vsock port 1339".to_owned()
+    } else if let Some(error) = last_error {
+        format!("vphoned did not answer ({error})")
+    } else {
+        "vphoned did not return a ready health status".to_owned()
+    };
+    Err(io::Error::new(io::ErrorKind::TimedOut, format!("iOS did not come up within {} min: {why}. \
+        The phone was powered off; start it again (iOS replays its file system journal, which takes seconds). \
+        If this repeats, see {}", HEALTH / 60, watch.qemu_log.display())))
+}
+
 pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Result<()> {
-    let unlock_loop_end = Instant::now() + timeout(150);
+    let mut unlock_loop_end = Instant::now() + timeout(150);
     let vm = vm_config::resolve(path)?;
     let active = vm::active(&vm)?;
     check_cancel(out.cancel())?;
-    let dir = if let Some((dir, state)) = active {
+    let mut retry_icon = (active.is_none() && std::env::var("WARWIN_VPHONED_BOOT_RETRY").as_deref() == Ok("1"))
+        .then(|| icon.clone());
+    let mut dir = if let Some((dir, state)) = active {
         if state.mode != "normal" { return Err(io::Error::other(format!("VM is still in {} mode: {}", state.mode, dir.display()))); }
         dir
     } else {
-        step(out, "starting QEMU and the GPU window");
-        let (dir, mut worker) = vm::launch(&vm, paths, icon, false)?;
-        loop {
-            if check_cancel(out.cancel()).is_err() {
-                vm::power_off(&dir)?;
-                return check_cancel(out.cancel());
-            }
-            if crate::status::alive(&dir) { break; }
-            if let Some(status) = worker.try_wait()? {
-                let log = dir.join("supervisor.log");
-                let message = fs::read_to_string(&log).ok().and_then(|s| s.lines().last().map(str::to_owned));
-                return Err(io::Error::other(format!("VM startup failed ({status}): {}; see {}",
-                    message.as_deref().unwrap_or("no supervisor output"), log.display())));
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
-        dir
+        start_qemu(&vm, paths, icon, out)?
     };
-    let mut guest_up = false;
-    let result = (|| {
-        let run = vm::Run::read(&dir)?;
-        if vm_config::cid(&vm)? != run.launch.cid || run.launch.vsock_uds.as_os_str().is_empty() {
-            return Err(io::Error::other(format!("running VM's vsock settings differ; stop {} first", dir.display())));
-        }
-        vm::remove_pause_marker(&dir)?;
-        let mut watch = BootWatch::new(&dir, out.cancel());
-        let g = run.guest().with_cancel(out.cancel());
-        step(out, "waiting for vphoned health");
-        let (started, mut refused, mut noted) = (Instant::now(), false, false);
-        let health = watch.wait(timeout(HEALTH), timeout(1), "vphoned health", |remaining| {
-            if !noted && started.elapsed() >= timeout(180) {
-                step(out, &format!("still waiting for vphoned health after 3 min; giving up after {} min", HEALTH / 60));
-                noted = true;
+    loop {
+        let mut guest_up = false;
+        let result = (|| {
+            let run = vm::Run::read(&dir)?;
+            if vm_config::cid(&vm)? != run.launch.cid || run.launch.vsock_uds.as_os_str().is_empty() {
+                return Err(io::Error::other(format!("running VM's vsock settings differ; stop {} first", dir.display())));
             }
-            let answer = g.healthy(remaining.min(timeout(10)));
-            refused = answer.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused);
-            Ok(answer?.then_some(()))
-        });
-        if let Err(e) = health {
-            if e.kind() != io::ErrorKind::TimedOut { return Err(e); }
-            // Nothing else could reach or stop this guest: power it off and say what happened.
-            step(out, "vphoned never answered; powering the VM off");
-            vm::power_off(&dir)?;
-            let why = if refused {
-                "it never accepted a connection on vphoned's vsock port 1339 (vphoned was not listening)".to_owned()
-            } else {
-                format!("vphoned did not answer ({e})")
-            };
-            return Err(io::Error::new(io::ErrorKind::TimedOut, format!("iOS did not come up within {} min: {why}. \
-                The phone was powered off; start it again (iOS replays its file system journal, which takes seconds). \
-                If this repeats, see {}", HEALTH / 60, dir.join("qemu.log").display())));
-        }
-        guest_up = true;
-        unlock_for_boot(&run, &mut watch, unlock_loop_end, out)?;
-        watchdog(&run, &mut watch, unlock_loop_end, out)?;
-        network(&run, &mut watch, out)?;
-        check_cancel(out.cancel())?;
-        if !run.launch.headless { fs::File::create(dir.join(vm::PAUSE_READY))?; }
-        out.out(format!("{}: running; log: {}", vm.file_name().unwrap_or_default().to_string_lossy(), dir.join("qemu.log").display()));
-        Ok(())
-    })();
-    if check_cancel(out.cancel()).is_err() && crate::status::alive(&dir) {
-        if guest_up {
-            shutdown(&dir, out)?;
-        } else {
-            vm::power_off(&dir)?;
+            vm::remove_pause_marker(&dir)?;
+            let mut watch = BootWatch::new(&dir, out.cancel());
+            if let BootHealth::Restart = boot_health(&run, &mut watch, retry_icon.is_some(), out)? {
+                return Ok(BootHealth::Restart);
+            }
+            guest_up = true;
+            unlock_for_boot(&run, &mut watch, unlock_loop_end, out)?;
+            watchdog(&run, &mut watch, unlock_loop_end, out)?;
+            network(&run, &mut watch, out)?;
+            check_cancel(out.cancel())?;
+            if !run.launch.headless { fs::File::create(dir.join(vm::PAUSE_READY))?; }
+            out.out(format!("{}: running; log: {}", vm.file_name().unwrap_or_default().to_string_lossy(), dir.join("qemu.log").display()));
+            Ok(BootHealth::Ready)
+        })();
+        match result {
+            Ok(BootHealth::Restart) => {
+                step(out, &format!("{}: vphoned's vsock has repeatedly refused after iOS unlocked its data volume; \
+                    powering off and restarting once", dir.display()));
+                vm::power_off(&dir)?;
+                check_cancel(out.cancel())?;
+                unlock_loop_end = Instant::now() + timeout(150);
+                dir = start_qemu(&vm, paths, retry_icon.take().expect("restart was enabled"), out)?;
+            }
+            outcome => {
+                if check_cancel(out.cancel()).is_err() && crate::status::alive(&dir) {
+                    if guest_up { shutdown(&dir, out)?; } else { vm::power_off(&dir)?; }
+                }
+                return outcome.map(|_| ());
+            }
         }
     }
-    result
 }
 
 /// Whether launchd has begun shutting iOS down in this run (its serial log says so).

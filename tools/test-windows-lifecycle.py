@@ -9,6 +9,7 @@ answers CONNECT the way virtio-vsock-uds does when the guest refuses (it closes 
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -61,7 +62,8 @@ class RefusingVsock:
     """virtio-vsock-uds's host side for a guest port nobody listens on: it reads the CONNECT line
     and closes the connection without "OK"."""
 
-    def __init__(self):
+    def __init__(self, *, healthy=False):
+        self.healthy = healthy
         self.server = socket.create_server(("127.0.0.1", 0))
         self.target = f"tcp:127.0.0.1:{self.server.getsockname()[1]}"
         self.connections = 0
@@ -76,6 +78,13 @@ class RefusingVsock:
             with client:
                 client.recv(64)
                 self.connections += 1
+                if self.healthy:
+                    try:
+                        client.sendall(b"OK 7\n")
+                        client.recv(4096)
+                        client.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{"status":"ok"}')
+                    except OSError:
+                        pass
 
     def close(self):
         self.server.close()
@@ -157,6 +166,54 @@ class LifecycleTest(unittest.TestCase):
             self.machine.boot_health(self.run, 2)
         self.assertIn("never accepted a connection on vphoned's vsock port 1339", str(failure.exception))
         self.assertIn("powered off", str(failure.exception))
+        self.assert_stopped()
+
+    def test_boot_restarts_an_owned_boot_after_sustained_refusals(self):
+        self.supervise()
+        first = self.run
+        (first / "qemu.log").write_bytes(windows_setup.FIRST_DATA_UNLOCK + b"\n")
+        self.machine.started = first
+        healthy = RefusingVsock(healthy=True)
+        self.addCleanup(healthy.close)
+
+        def launch_again(graphics, *, after):
+            self.assertEqual(graphics, "--gfx")
+            self.assertEqual(after, first)
+            self.assert_stopped()
+            self.run = first.with_name("normal-2")
+            self.run.mkdir()
+            launch = json.loads((first / "launch.json").read_text())
+            launch["vsock_uds"] = healthy.target
+            (self.run / "launch.json").write_text(json.dumps(launch))
+            self.supervise()
+            return self.run
+
+        with (patch.dict(os.environ, WARWIN_VPHONED_BOOT_RETRY="1"),
+              patch.object(windows_setup, "VPHONED_RETRY_AFTER", 0.01),
+              patch.object(windows_setup, "VPHONED_RETRY_REFUSED_FOR", 0.01),
+              patch.object(self.machine, "normal", side_effect=launch_again) as launch,
+              patch.object(self.machine, "socket_for", side_effect=lambda run: (
+                  self.vsock.target if run == first else healthy.target)),
+              redirect_stdout(self.output)):
+            self.assertEqual(self.machine.boot_health(first, 3, graphics="--gfx"), self.run)
+        launch.assert_called_once()
+        self.assertGreaterEqual(self.vsock.connections, 2)
+        self.assertGreaterEqual(healthy.connections, 1)
+        self.assertIn("powering off and restarting once", self.output.getvalue())
+        self.machine.stop(self.run)
+        self.assert_stopped()
+
+    def test_boot_retry_requires_a_launch_owned_by_this_command(self):
+        self.supervise()
+        (self.run / "qemu.log").write_bytes(windows_setup.FIRST_DATA_UNLOCK + b"\n")
+        with (patch.dict(os.environ, WARWIN_VPHONED_BOOT_RETRY="1"),
+              patch.object(windows_setup, "VPHONED_RETRY_AFTER", 0),
+              patch.object(windows_setup, "VPHONED_RETRY_REFUSED_FOR", 0),
+              patch.object(self.machine, "normal") as launch,
+              redirect_stdout(self.output),
+              self.assertRaisesRegex(RuntimeError, "powered off")):
+            self.machine.boot_health(self.run, 0.5, graphics="--gfx")
+        launch.assert_not_called()
         self.assert_stopped()
 
     def test_wait_notices_a_dead_qemu(self):

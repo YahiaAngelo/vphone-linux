@@ -93,7 +93,7 @@ def main():
         if not options.dry_run and (not options.no_unlock or options.profile or options.scale):
             (run / PAUSE_READY).unlink(missing_ok=True)
         if options.profile:
-            vm.boot_health(run, 900)
+            run = vm.boot_health(run, 900, graphics=graphics)
             try:
                 vm.guest_tool(run, "service-profile.py", str(vm.cid), options.profile)
             except subprocess.CalledProcessError:
@@ -101,16 +101,16 @@ def main():
             vm.shutdown(run, 120, power_off=True)
             run = vm.normal(graphics, after=run)
         if options.scale:
-            vm.boot_health(run, 900)
+            run = vm.boot_health(run, 900, graphics=graphics)
             size = vm.scale(run, options.scale, options.align32)
             print(f"{path.name}: display {size} at {options.scale}x; restarting")
             run = vm.normal(graphics, after=run)
             if options.scale == 1:
                 # iOS has no 1x boot logo; write ones halved from the guest's own @2x images.
-                vm.boot_health(run, 900)
+                run = vm.boot_health(run, 900, graphics=graphics)
                 vm.guest_tool(run, "guest-1x-logo.py", str(vm.cid))
         if not options.no_unlock:
-            vm.boot_health(run, 900)
+            run = vm.boot_health(run, 900, graphics=graphics)
             vm.unlock(run)
             vm.launch_watchdog(run)
             vm.network(run)
