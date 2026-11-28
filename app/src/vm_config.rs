@@ -153,6 +153,9 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
     cmd.args(["-qmp", &format!("tcp:127.0.0.1:{qmp},server=on,wait=off"), "-device",
         &format!("virtio-vsock-uds-pci,guest-cid={},uds-path={}", launch.cid, launch.vsock_uds.to_string_lossy().replace(',', ",,")),
         "-name", &launch.name]);
+    if env::var("WARWIN_HOST_BATTERY").as_deref() == Ok("1") {
+        cmd.args(["-device", "vresearch-battery-pci"]);
+    }
     prepare_nvram(&nvram)?;
 
     let default = |cmd: &mut Command, key, value| { if env::var_os(key).is_none() { cmd.env(key, value); } };

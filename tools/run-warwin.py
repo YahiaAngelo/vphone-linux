@@ -119,6 +119,8 @@ def qemu_command(options):
         if options.vsock_tcp_port:
             vsock += f",tcp-port={options.vsock_tcp_port}"
         command += ["-device", vsock]
+        if os.environ.get("WARWIN_HOST_BATTERY") == "1":
+            command += ["-device", "vresearch-battery-pci"]
     return command
 
 

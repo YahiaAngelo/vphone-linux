@@ -148,6 +148,20 @@ supervisor therefore sends the host's time through vphoned (`time.clock`), as th
 window does every minute; `supervisor.log` in the run directory records "Moved the iOS clock N
 s to the host's time".
 
+`WARWIN_HOST_CLOCK=1` also offers Windows time when vphoned first comes up and at one-minute
+intervals while running, including headless boots. It sends the Windows time zone on first
+connection and when the host zone changes. The relay stays out of the guest while it is
+paused and does not change an iOS clock set by hand. iOS's `time.timezone` pins the requested
+IANA zone (and disables automatic zone selection); that choice persists in the phone.
+Windows zone names are translated by the OS's ICU mapping, not by the current UTC offset.
+
+`WARWIN_HOST_BATTERY=1` enables the Apple Virtual Platform battery device on
+Windows builds that include `vresearch-battery-pci`. It exposes the host charge
+percentage and AC/charging state to iOS's native power-source driver. A Windows
+desktop that reports no system battery is represented as full and charging.
+The host samples every five seconds while running and interrupts iOS only when
+the state changes; there is no guest poller.
+
 Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
 buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on
 Windows, `0` off) of consumer keys, which SpringBoard takes as built-in buttons. With it, usb-kbd

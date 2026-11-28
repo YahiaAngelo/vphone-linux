@@ -213,14 +213,114 @@ def _offer_host_clock(cid, vsock):
             return
 
 
+def _windows_time_zone():
+    """Translate the Windows dynamic time-zone key through the OS's CLDR mapping."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    class DynamicTimeZone(ct.Structure):
+        _fields_ = [
+            ("bias", wt.LONG), ("standard_name", wt.WCHAR * 32),
+            ("standard_date", wt.WORD * 8), ("standard_bias", wt.LONG),
+            ("daylight_name", wt.WCHAR * 32), ("daylight_date", wt.WORD * 8),
+            ("daylight_bias", wt.LONG), ("key", wt.WCHAR * 128),
+            ("dynamic_daylight_disabled", wt.BYTE),
+        ]
+
+    zone = DynamicTimeZone()
+    get_zone = ct.WinDLL("kernel32", use_last_error=True).GetDynamicTimeZoneInformation
+    get_zone.argtypes, get_zone.restype = [ct.POINTER(DynamicTimeZone)], wt.DWORD
+    if get_zone(ct.byref(zone)) == 0xffffffff:
+        raise ct.WinError(ct.get_last_error())
+    if not zone.key:
+        raise ValueError("Windows has no dynamic time-zone key")
+    if zone.dynamic_daylight_disabled:
+        # Etc/GMT names reverse the sign; IANA has no generic fractional-offset fixed zones.
+        bias = zone.bias + zone.standard_bias
+        if bias % 60 or not -14 * 60 <= bias <= 12 * 60:
+            raise ValueError(f"iOS has no fixed time zone for Windows bias {bias} minutes")
+        return f"Etc/GMT{bias // 60:+d}" if bias else "Etc/UTC"
+    translate = ct.CDLL("icu.dll", winmode=0x800).ucal_getTimeZoneIDForWindowsID
+    translate.argtypes = [wt.LPCWSTR, ct.c_int32, ct.c_char_p, wt.LPWSTR, ct.c_int32,
+                          ct.POINTER(ct.c_int32)]
+    translate.restype = ct.c_int32
+    out, error = ct.create_unicode_buffer(128), ct.c_int32()
+    n = translate(zone.key, -1, None, out, len(out), ct.byref(error))
+    if error.value > 0 or not 0 < n < len(out):
+        raise ValueError(f"Windows ICU could not map {zone.key!r} (status {error.value})")
+    return out.value
+
+
+class _HostClock:
+    """One in-flight RPC worker. Nothing polls from inside the guest."""
+    def __init__(self, cid, vsock):
+        self.cid = cid
+        self.vsock = vsock
+        self.capabilities = None
+        self.zone = None
+        self.next_at = 0
+        self.job = None
+
+    def resume(self):
+        # If a pre-pause worker is still running, leave the offer pending until it finishes.
+        self.next_at = 0
+
+    def update(self):
+        now = time.monotonic()
+        if now < self.next_at or (self.job is not None and self.job.is_alive()):
+            return
+        self.next_at = now + (5 if self.capabilities is None else 60)
+        self.job = threading.Thread(target=self._sync, daemon=True)
+        self.job.start()
+
+    def _sync(self):
+        from vphoned_client import request, rpc
+
+        if self.capabilities is None:
+            try:
+                health = request(self.cid, self.vsock, "GET", "/v1/health", timeout=4)
+                if health.get("status") != "ok" or not isinstance(health.get("capabilities"), list):
+                    return
+                self.capabilities = health["capabilities"]
+            except (OSError, ValueError):
+                return
+        if "clock" in self.capabilities:
+            try:
+                answer = rpc(self.cid, self.vsock, "time.clock", timeout=30, time=time.time())
+                if answer.get("changed"):
+                    print(f"Moved the iOS clock {answer.get('offset', 0):.3f} s to the host's time", flush=True)
+            except (OSError, ValueError):
+                # timed may reject a single offer; the next periodic or resume offer is enough.
+                pass
+        if "timezone" in self.capabilities:
+            try:
+                zone = _windows_time_zone()
+                if zone != self.zone:
+                    answer = rpc(self.cid, self.vsock, "time.timezone", timeout=15, identifier=zone)
+                    if answer.get("identifier") != zone:
+                        raise ValueError(f"iOS did not report requested zone {zone!r}: {answer!r}")
+                    self.zone = zone
+                    print(f"iOS time zone follows Windows: {zone}", flush=True)
+            except (OSError, ValueError) as exc:
+                print(f"Could not give iOS the Windows time zone: {exc}", flush=True)
+
+
+def _host_clock(cid, vsock, mode, env):
+    if mode == "normal" and vsock and env.get("WARWIN_HOST_CLOCK") == "1":
+        return _HostClock(cid, str(vsock))
+    return None
+
+
+
 class _IdlePause:
-    def __init__(self, pid, run, ports, name, cid, vsock):
+    def __init__(self, pid, run, ports, name, cid, vsock, clock=None):
         self.window = _PhoneWindow(pid)
         self.ready = run / PAUSE_READY
         self.ports = ports
         self.name = name
         self.cid = cid
         self.vsock = vsock
+        self.clock = clock
         self.owned = False
         self.minimized = False
         self.retry_at = 0
@@ -241,9 +341,13 @@ class _IdlePause:
                     elif not minimized and state == "paused":
                         command("cont")
                         print("Resumed iOS", flush=True)
-                        if self.vsock:
+                        if self.clock is not None:
+                            self.clock.resume()
+                        elif self.vsock:
                             threading.Thread(target=_offer_host_clock, args=(self.cid, self.vsock),
                                              daemon=True).start()
+                    elif not minimized and state == "running" and self.clock is not None:
+                        self.clock.resume()  # A cont whose reply was lost still resumed.
             if not minimized:
                 self.owned = False
             self.minimized = minimized
@@ -356,14 +460,17 @@ def _start_worker(run):
                     "initial_usb": usb_label(device) if "usbip" in ports else None,
                     "pids": {key: child.pid for key, child in children.items()},
                 })
+                clock = _host_clock(opts.cid, opts.vsock_uds, mode, env)
                 pause = (_IdlePause(children["qemu"].pid, run, ports, name, opts.cid,
-                                    str(opts.vsock_uds) if opts.vsock_uds else None)
+                                    str(opts.vsock_uds) if opts.vsock_uds else None, clock)
                          if mode == "normal" and not (opts.headless or opts.no_gfx)
                          and env.get("WARWIN_PAUSE_ON_MINIMIZE", "1") != "0" else None)
                 while children["qemu"].poll() is None and not (run / "stop").exists():
                     _check_workers(run, children)
                     if pause is not None:
                         pause.update()
+                    if clock is not None and not (pause and pause.owned):
+                        clock.update()
                     time.sleep(0.2)
             finally:
                 try:

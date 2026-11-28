@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows_sys::Win32::System::Time::{DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation, TIME_ZONE_ID_INVALID};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, IsIconic, IsWindowVisible};
 use std::os::windows::io::AsRawHandle;
 
@@ -288,6 +289,118 @@ fn sync_clock(target: PathBuf) {
     }
 }
 
+#[link(name = "icu")]
+unsafe extern "C" {
+    fn ucal_getTimeZoneIDForWindowsID(
+        windows_id: *const u16, len: i32, region: *const u8, id: *mut u16, capacity: i32, error: *mut i32,
+    ) -> i32;
+}
+
+fn windows_time_zone() -> io::Result<String> {
+    let mut zone = DYNAMIC_TIME_ZONE_INFORMATION::default();
+    if unsafe { GetDynamicTimeZoneInformation(&mut zone) } == TIME_ZONE_ID_INVALID {
+        return Err(io::Error::last_os_error());
+    }
+    if zone.TimeZoneKeyName[0] == 0 {
+        return Err(io::Error::other("Windows has no dynamic time-zone key"));
+    }
+    if zone.DynamicDaylightTimeDisabled {
+        let bias = zone.Bias + zone.StandardBias;
+        return match bias {
+            0 => Ok("Etc/UTC".into()),
+            // Etc/GMT names reverse the sign. IANA has no generic fractional-offset fixed zones.
+            -840..=720 if bias % 60 == 0 => Ok(format!("Etc/GMT{:+}", bias / 60)),
+            _ => Err(io::Error::other(format!("iOS has no fixed time zone for Windows bias {bias} minutes"))),
+        };
+    }
+    let mut id = [0; 128];
+    let mut error = 0;
+    let n = unsafe {
+        ucal_getTimeZoneIDForWindowsID(zone.TimeZoneKeyName.as_ptr(), -1, std::ptr::null(),
+            id.as_mut_ptr(), id.len() as i32, &mut error)
+    };
+    if error > 0 || n <= 0 || n as usize >= id.len() {
+        return Err(io::Error::other(format!("Windows ICU could not map the time zone (status {error})")));
+    }
+    String::from_utf16(&id[..n as usize]).map_err(io::Error::other)
+}
+
+#[derive(Default)]
+struct HostClockState {
+    capabilities: Option<(bool, bool)>,
+    zone: Option<String>,
+}
+
+impl HostClockState {
+    fn sync(mut self, target: &Path) -> Self {
+        let guest = crate::guest::Guest::new(target);
+        let (clock, timezone) = match self.capabilities {
+            Some(caps) => caps,
+            None => {
+                let Ok(caps) = guest.clock_capabilities(Duration::from_secs(4)) else { return self };
+                self.capabilities = Some(caps);
+                caps
+            }
+        };
+        if clock {
+            let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+            if let Ok(result) = guest.rpc("time.clock", json!({"time": seconds}), Duration::from_secs(30)) {
+                if result["changed"].as_bool() == Some(true) {
+                    println!("Moved the iOS clock {:.3} s to the host's time", result["offset"].as_f64().unwrap_or(0.0));
+                }
+            }
+        }
+        if timezone {
+            let apply = || -> io::Result<Option<String>> {
+                let zone = windows_time_zone()?;
+                if self.zone.as_ref() == Some(&zone) { return Ok(None); }
+                let reply = guest.rpc("time.timezone", json!({"identifier": zone}), Duration::from_secs(15))?;
+                if reply["identifier"].as_str() != Some(&zone) {
+                    return Err(io::Error::other(format!("iOS did not report requested zone {zone:?}: {reply}")));
+                }
+                Ok(Some(zone))
+            };
+            match apply() {
+                Ok(Some(zone)) => {
+                    println!("iOS time zone follows Windows: {zone}");
+                    self.zone = Some(zone);
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("Could not give iOS the Windows time zone: {e}"),
+            }
+        }
+        self
+    }
+}
+
+struct HostClock {
+    due: Instant,
+    state: HostClockState,
+    job: Option<thread::JoinHandle<HostClockState>>,
+}
+
+impl HostClock {
+    fn new() -> Self {
+        Self { due: Instant::now(), state: HostClockState::default(), job: None }
+    }
+
+    fn resume(&mut self) {
+        self.due = Instant::now();
+    }
+
+    fn update(&mut self, target: &Path) {
+        let now = Instant::now();
+        if self.job.as_ref().is_some_and(|job| job.is_finished()) {
+            self.state = self.job.take().unwrap().join().unwrap_or_default();
+        }
+        if now < self.due || self.job.is_some() { return; }
+        self.due = now + Duration::from_secs(if self.state.capabilities.is_none() { 5 } else { 60 });
+        let state = std::mem::take(&mut self.state);
+        let target = target.to_owned();
+        self.job = Some(thread::spawn(move || state.sync(&target)));
+    }
+}
+
 fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
     let pause = !run.launch.headless && env::var("WARWIN_PAUSE_ON_MINIMIZE").as_deref() != Ok("0");
     let mut window = PhoneWindow { pid: qemu.id(), hwnd: std::ptr::null_mut() };
@@ -295,6 +408,7 @@ fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
     let mut previous = false;
     let mut retry_at = Instant::now();
     let mut clock_job: Option<thread::JoinHandle<()>> = None;
+    let mut host_clock = (env::var("WARWIN_HOST_CLOCK").as_deref() == Ok("1")).then(HostClock::new);
     let marker = run.dir.join(PAUSE_READY);
     let stop = run.dir.join("stop");
     while qemu.try_wait()?.is_none() && !stop.is_file() {
@@ -316,6 +430,7 @@ fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
                             println!("Resumed iOS");
                             Ok(true)
                         }
+                        (false, Some("running")) if host_clock.is_some() => Ok(true),
                         _ => Ok(false),
                     }
                 };
@@ -323,9 +438,13 @@ fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
                     Ok(resumed) => {
                         previous = minimized;
                         if !minimized { owned = false; }
-                        if resumed && clock_job.as_ref().is_none_or(|job| job.is_finished()) {
-                            let target = run.launch.vsock_uds.clone();
-                            clock_job = Some(thread::spawn(move || sync_clock(target)));
+                        if resumed {
+                            if let Some(clock) = host_clock.as_mut() {
+                                clock.resume();
+                            } else if clock_job.as_ref().is_none_or(|job| job.is_finished()) {
+                                let target = run.launch.vsock_uds.clone();
+                                clock_job = Some(thread::spawn(move || sync_clock(target)));
+                            }
                         }
                     }
                     Err(e) => {
@@ -335,6 +454,11 @@ fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
                 }
             } else {
                 previous = minimized;
+            }
+        }
+        if !owned {
+            if let Some(clock) = host_clock.as_mut() {
+                clock.update(&run.launch.vsock_uds);
             }
         }
         thread::sleep(POLL);

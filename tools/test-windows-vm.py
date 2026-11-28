@@ -11,16 +11,20 @@ from unittest.mock import patch
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import windows_vm
+import vphoned_client
 
 
 class ImmediateThread:
     """Runs the clock offer at start(), so a test sees it."""
 
-    def __init__(self, target, args, daemon):
+    def __init__(self, target, daemon, args=()):
         self.target, self.args = target, args
 
     def start(self):
         self.target(*self.args)
+
+    def is_alive(self):
+        return False
 
 
 class IdlePauseTest(unittest.TestCase):
@@ -94,6 +98,46 @@ class IdlePauseTest(unittest.TestCase):
             self.set_minimized(False)
         self.assertEqual(self.commands, ["query-status", "stop", "query-status", "cont"])
         self.assertEqual(self.status, "running")
+
+class HostClockTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(redirect_stdout(StringIO()))
+        self.clock = windows_vm._HostClock(3, "v.sock")
+        self.health = self.enterContext(patch.object(vphoned_client, "request"))
+        self.health.return_value = {"status": "ok", "capabilities": ["clock", "timezone"]}
+        self.rpc = self.enterContext(patch.object(vphoned_client, "rpc"))
+        self.rpc.side_effect = lambda _, __, method, **params: (
+            {"identifier": params["identifier"]} if method == "time.timezone" else {"changed": False})
+        self.zone = self.enterContext(patch.object(windows_vm, "_windows_time_zone", return_value="America/New_York"))
+        self.tick = self.enterContext(patch.object(windows_vm.time, "monotonic", return_value=100))
+        self.enterContext(patch.object(windows_vm.threading, "Thread", ImmediateThread))
+
+    def test_default_off_and_restore_unchanged(self):
+        self.assertIsNone(windows_vm._host_clock(3, "v.sock", "normal", {}))
+        self.assertIsNone(windows_vm._host_clock(3, "v.sock", "recovery", {"WARWIN_HOST_CLOCK": "1"}))
+
+    def test_first_contact_and_resume_rechecks_clock_not_unchanged_zone(self):
+        self.clock.update()
+        self.clock.update()
+        self.clock.resume()
+        self.clock.update()
+        self.assertEqual([call.args[2] for call in self.rpc.call_args_list],
+                         ["time.clock", "time.timezone", "time.clock"])
+        self.health.assert_called_once()
+
+    def test_waits_for_guest_then_republishes_changed_zone(self):
+        self.health.side_effect = [OSError(), {"status": "ok", "capabilities": ["timezone"]}]
+        self.clock.update()
+        self.tick.return_value = 104
+        self.clock.update()
+        self.rpc.assert_not_called()
+        self.tick.return_value = 105
+        self.clock.update()
+        self.zone.return_value = "America/Chicago"
+        self.tick.return_value = 165
+        self.clock.update()
+        self.assertEqual([call.kwargs["identifier"] for call in self.rpc.call_args_list],
+                         ["America/New_York", "America/Chicago"])
 
 
 if __name__ == "__main__":

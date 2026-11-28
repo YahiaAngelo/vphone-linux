@@ -117,6 +117,13 @@ impl<'a> Guest<'a> {
         Ok(self.request("GET", "/v1/health", None, timeout)?["status"].as_str() == Some("ok"))
     }
 
+    pub(crate) fn clock_capabilities(&self, timeout: Duration) -> io::Result<(bool, bool)> {
+        let report = self.request("GET", "/v1/health", None, timeout)?;
+        if report["status"].as_str() != Some("ok") { return Err(io::Error::other("vphoned is not ready")); }
+        let caps = report["capabilities"].as_array().ok_or_else(|| io::Error::other("missing vphoned capabilities"))?;
+        Ok((caps.iter().any(|v| v == "clock"), caps.iter().any(|v| v == "timezone")))
+    }
+
     pub fn rpc(&self, method: &str, params: Value, timeout: Duration) -> io::Result<Value> {
         let body = serde_json::to_vec(&json!({"method": method, "id": 1, "params": params})).map_err(io::Error::other)?;
         let mut reply = self.request("POST", "/v1/rpc", Some(("application/json", body.len() as u64, &mut body.as_slice())), timeout)
