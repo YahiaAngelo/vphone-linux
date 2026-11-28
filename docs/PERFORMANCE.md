@@ -856,6 +856,16 @@ The host-only launch comparison matched the Python QEMU argument vector, effecti
 and NVRAM bytes on binary-plist 1x/NAT/windowed and XML-plist 2x/no-NIC/headless test bundles.
 The transport test also confirms the Windows AF_UNIX Firecracker greeting and fixed-length
 HTTP response survive more than one cancellation-poll interval without a reconnect.
+The host-only check also verified the Python byte-range lock refuses to open a bundle held by
+the native supervisor, and `tools/windows_vm.py stop` can stop a native run through its marker
+and the supervisor's QMP quit.
+
+On the packaged iOS 26.6.2 test phone the opt-in path booted, unlocked using the edge-swipe
+fallback, accepted the existing simulator status call, saved a PNG screenshot, paused and resumed
+the same QEMU window, switched Liquid Glass off and back on, detached and reattached without
+rebooting, then restarted and shut down. The disposable marker IPA uploaded and registered; the
+guest refused to launch that copy while SpringBoard was respringing. The copy was removed after
+restart; the previously installed marker was not changed.
 
 ## Windows frame pacing diagnostics
 
