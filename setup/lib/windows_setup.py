@@ -177,7 +177,7 @@ def unlock_guest(guest_rpc, qmp=None, *, timeout=600, note=print, alive=lambda: 
         return {}
 
     def swipe_until_unlocked(until):
-        """WARWIN_UNLOCK_LOOP=1: wait for SpringBoard's Lock Screen and repeat the edge swipe.
+        """The Windows unlock (WARWIN_UNLOCK_LOOP=0 turns it off): wait for SpringBoard's Lock Screen and repeat the edge swipe.
 
         While iOS is still starting, device.snapshot can take longer than initial_lock's 3 s, and
         one late reply used to skip the swipe for up to a minute of Home presses that a booting
@@ -210,7 +210,9 @@ def unlock_guest(guest_rpc, qmp=None, *, timeout=600, note=print, alive=lambda: 
             time.sleep(0.5)
         return None
 
-    if windows and os.environ.get("WARWIN_UNLOCK_LOOP") == "1":
+    # Cold-boot A/B (logs/perf/bootguest-ab1): the old path's first lock check timed out and cost ~20 s
+    # (stock 127.3 s, then 106.9 s when it didn't); with the loop 107.2 and 108.8 s, unlocked first try.
+    if windows and os.environ.get("WARWIN_UNLOCK_LOOP") != "0":
         note("waiting for the Lock Screen, then swiping up from its bottom edge")
         if result := swipe_until_unlocked(min(deadline, started + 150)):
             return result
