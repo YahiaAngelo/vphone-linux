@@ -116,6 +116,54 @@ See [ADVANCED.md](ADVANCED.md#background-services):
   and 12.3 s with it on, with 147 and 170 guest frames. The app switcher took 48 and 55 frames.
   Evidence: `D:/warwin/dev/logs/idle-smart3/motion.log`.
 
+#### Windows guest service follow-up
+
+Keep the existing `trimmed` profile as the starting point, not the untrimmed
+guest. It already disables analytics reporting, most Siri/intelligence jobs,
+and Photos background analysis. More overrides are not automatically cheaper:
+[upstream's service tests](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/service_trimming.md)
+found that removing `siriactionsd` breaks App Intent widgets and Control Center
+controls; disabling `sleepd` or `generativeexperiencesd` starts a retry loop;
+disabling CommCenter prevents the screen from sleeping; and disabling `cloudd`
+increases retry writes. `audioclocksyncd` was already tested on trimmed iOS 26
+upstream: stopping it saved no measurable host CPU.
+
+Do not bypass `setup.status`'s `data_migration_done` check to make first-run setup
+look faster. Setup Assistant is skipped after migration, and `launchctl disable`
+overrides take effect at the next boot; moving the existing `trimmed` request
+earlier within that setup boot would not remove the work from that boot.
+
+Writing `serial=0` to the stopped phone's NVRAM is not a stock Windows A/B:
+`tools/windows_vm.py` runs `nvram-autoboot.py --auto-boot true` before starting
+QEMU, which clears the saved `boot-args`; the installed LLB still supplies
+`serial=3 -v debug=0x2014e`. Discarding the host's serial output would not stop
+the guest from emitting it and would remove the normal panic diagnostic.
+
+On a fresh stock `final-1` boot (iOS 26.6.2, `trimmed`, 448×932), vphoned
+answered at 68.65 s and the guest was unlocked at 152.28 s. Three warmed
+5-second idle windows used 0.56 / 0.61 / 0.44 host QEMU cores. In vphoned's
+process deltas, `backboardd` used 0.15–0.19 guest cores and SpringBoard
+0.06–0.09. The `vphoned` counters (0.26–0.28) include the work of the
+`processes.list` calls themselves. `launchd` was at 0.01 core when in the
+top six. In Settings, `siriactionsd` used 0.15–0.32 guest cores; that does
+not make it safe to remove. During Home paging, the largest counts were
+SpringBoard (1.42–1.57) and `backboardd` (0.63–0.69), not optional services.
+The boot log between the end of iBoot's own serial output and the first
+launchd message was 27,414 bytes (348 lines).
+
+| Stock sweep | Settings / Home (fps) | Settings / Home gap95 (ms) | Other host CPU, Settings / Home (cores) |
+|---|---|---|---|
+| 1 | 16.1 / 25.1 | 1553 / 711 | 4.08 / 3.98 |
+| 2 | 35.8 / 26.1 | 645 / 889 | 3.86 / 3.94 |
+| 3 | 38.6 / 25.9 | 5240 / 1324 | 3.71 / 3.93 |
+
+This is a loaded-host reference, not a quiet baseline or proof of a regression.
+Build processes, including Swift, were suspended immediately before the
+sweeps, but Windows was still busy. Raw per-run guest and host counters, host
+process CPU samples, build suspensions and the executable SHA-256 are in
+`D:/warwin/dev/logs/perf/baseline-tune2/clean-*`. The preceding `recovered-*`
+run encountered competing disk I/O at boot and is not a cold-boot measurement.
+
 ### Host GPU
 
 - **Lock the GPU and memory clocks** ([ADVANCED.md](ADVANCED.md#host-gpu-clocks)), again after every
