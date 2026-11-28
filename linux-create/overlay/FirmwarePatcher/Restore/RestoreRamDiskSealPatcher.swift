@@ -3,9 +3,6 @@
 import VLCryptoKit
 import Foundation
 import VPhonePatchKit
-#if os(Windows)
-import VPhoneCoreKit
-#endif
 
 // MARK: - Shared State
 
@@ -82,6 +79,24 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
             )
         }
 
+#if os(Windows)
+        // vphone-windows: no APFS driver mounts the image. tools/windows-apfs's apfs-inject
+        // reads the file out of the image and later renames a patched copy over it, with
+        // the target's mode and owner, as the mount below does on macOS and Linux.
+        let inject = try Self.apfsInject()
+        let extracted = temporary.appendingPathComponent("apfs_sealvolume")
+        var binary: Data
+        print("  [seal] reading \(Self.sealVolumePath) (apfs-inject)")
+        do {
+            _ = try Self.run(inject, ["--get", Self.sealVolumePath, image.path, extracted.path])
+            binary = try Data(contentsOf: extracted)
+        } catch {
+            fputs("  [seal] read failed: \(error)\n", stderr)
+            throw PatcherError.patchVerificationFailed(
+                "reading \(Self.sealVolumePath) from the restore ramdisk with apfs-inject failed: \(error)",
+            )
+        }
+#else
         let attachment: (device: String, mount: URL)
         print("  [seal] mounting (apfs rw via loop)")
         do {
@@ -114,6 +129,7 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
                 "reading \(Self.sealVolumePath) through the mounted restore ramdisk failed: \(error)",
             )
         }
+#endif
         let fieldOffset = try Self.locateHashTypeField(in: binary)
         let oldValue = binary.loadLE(UInt32.self, at: fieldOffset)
         guard oldValue == Self.sha256Type else {
@@ -141,6 +157,26 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         }
         print("  [seal] writing patched apfs_sealvolume in place")
 
+#if os(Windows)
+        print("  [seal] size \(743056 == binary.count ? "ok, 743056" : "patch \(binary.count)") bytes")
+        do {
+            try binary.write(to: extracted)
+            let output = try Self.run(inject, ["--put", Self.sealVolumePath, image.path, extracted.path])
+            for line in String(decoding: output, as: UTF8.self).split(separator: "\n")
+            where line.hasPrefix("replaced ") {
+                print("  [seal] \(line.trimmingCharacters(in: .whitespacesAndNewlines))")
+            }
+        } catch {
+            fputs("  [seal] replace failed: \(error)\n", stderr)
+            throw PatcherError.patchVerificationFailed(
+                "replacing \(Self.sealVolumePath) in the restore ramdisk with apfs-inject failed: \(error)",
+            )
+        }
+        print("  [seal] re-reading patched image")
+        // Not mapped: the temporary folder is removed on return, which Windows refuses for a
+        // mapped file.
+        resultData = try Data(contentsOf: image)
+#else
         // Preserve the mode inside the restore ramdisk. The in-place
         // replacement keeps the size (4 bytes for 4 bytes). The apfs module
         // refuses opening an existing file for write (EOPNOTSUPP, seen as
@@ -188,6 +224,7 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
         attached = false
         print("  [seal] re-reading patched image")
         resultData = try Data(contentsOf: image, options: .mappedIfSafe)
+#endif
         context.originalCDHash = originalCDHash
         context.patchedCDHash = patchedCDHash
 
@@ -405,6 +442,23 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
 
     // MARK: Disk Image I/O
 
+#if os(Windows)
+    /// tools/windows-apfs's apfs-inject.exe: in $VPHONE_WINAPFS_BUILD (create-phone.py sets it,
+    /// also for the packaged app), else the checkout's .build/windows-apfs.
+    private static func apfsInject() throws -> String {
+        let environment = ProcessInfo.processInfo.environment
+        let folder = environment["VPHONE_WINAPFS_BUILD"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? environment["VPHONE_LINUX_ROOT"].map { URL(fileURLWithPath: $0).appendingPathComponent(".build/windows-apfs").path }
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(".build/windows-apfs").path
+        let tool = URL(fileURLWithPath: folder).appendingPathComponent("apfs-inject.exe").path
+        guard FileManager.default.fileExists(atPath: tool) else {
+            throw PatcherError.fileNotFound(
+                "apfs-inject.exe (\(tool)): build it with tools/windows-apfs/build.sh, or set VPHONE_WINAPFS_BUILD",
+            )
+        }
+        return tool
+    }
+#else
     private static func attach(image: URL, at mount: URL) throws -> (device: String, mount: URL) {
 #if os(Linux)
         // hdiutil does not exist here. linux-apfs-rw mounts this image
@@ -427,14 +481,6 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
             throw error
         }
         return (loopPath, mount)
-#elseif os(Windows)
-        // vphone-windows: writing apfs_sealvolume needs the restore ramdisk
-        // mounted read-write (hdiutil on macOS, linux-apfs-rw as root on
-        // Linux). Windows has no APFS driver, so the seal patch refuses.
-        throw VPhoneWindowsUnsupported(
-            "mounting \(image.lastPathComponent) read-write",
-            "Windows has no APFS file system driver; run the restore ramdisk seal patch on macOS or Linux",
-        )
 #else
         let output = try run(
             "/usr/bin/hdiutil",
@@ -461,12 +507,11 @@ final class RestoreRamDiskSealPatcher: BufferedPatcher {
             _ = try run("/usr/bin/umount", ["-l", device])
         }
         _ = try? run("/usr/sbin/losetup", ["-d", device])
-#elseif os(Windows)
-        throw VPhoneWindowsUnsupported("detaching \(device)", "Windows never attaches an APFS image")
 #else
         _ = try run("/usr/bin/hdiutil", ["detach", device])
 #endif
     }
+#endif
 
 #if os(Linux)
     /// The apfs driver is out of tree. Loading order: already loaded, installed
