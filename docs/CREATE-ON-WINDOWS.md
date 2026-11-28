@@ -53,8 +53,9 @@ verified are pinned by size and SHA-256 in `create-phone.py`; the others are loo
 `vphone-cli fw catalog` (Apple's CDN URLs) and checked by size and BuildManifest. A bundle records
 its pairing in `.create-pairing`, so a resumed run keeps it (Warwin.exe resumes without
 `--ios`). `--iphone PATH|URL` still forces any restore. `--scale` accepts 1, 2 or 3; iOS 27 is
-raised to 2x and iPhone19,4 to 3x if less is requested. iOS 27 pairings need the restore ramdisk
-seal patch (`restoreramdisk-boot-apfs_sha3_hash`), which on Windows reads and replaces
+raised to 2x and iPhone19,4 to 3x if less is requested. A restore whose SystemVolume root hash is
+sha3_256_4k needs the restore ramdisk seal patch (`restoreramdisk-boot-apfs_sha3_hash`; iPhone17,3
+27.0.1 does not: its root hash is SHA-256), which on Windows reads and replaces
 `apfs_sealvolume` inside the ramdisk with `apfs-inject --get/--put` (no APFS mount, no admin).
 Use `--no-window` to keep graphics attached without a
 window, or `--trim` to apply the optional trimmed service profile at first boot.
