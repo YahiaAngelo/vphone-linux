@@ -8,6 +8,116 @@ pub struct Phone {
     pub name: String,
     /// `None` when stopped, else the run mode (`normal`, ...).
     pub mode: Option<String>,
+    /// "iOS 26.6.2 · iPhone17,3", from the bundle (`ios_label`); `None` until read.
+    pub ios: Option<String>,
+}
+
+impl Phone {
+    pub fn new(name: String, mode: Option<String>) -> Phone {
+        Phone { name, mode, ios: None }
+    }
+}
+
+/// The string value of `"key"` after `from` in a small JSON text (vphone-cli's restore-info.json).
+fn json_string<'a>(text: &'a str, from: usize, key: &str) -> Option<&'a str> {
+    let at = from + text[from..].find(&format!("\"{key}\""))? + key.len() + 2;
+    let rest = text[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+    rest.split('"').next()
+}
+
+/// The phone's iOS version and source device: setup/create-phone.py's .create-pairing
+/// ("iPhone17,3 27.0.1"), else (phones made before it) restore-info.json, which vphone-cli's
+/// `fw prepare` writes into every bundle, and the FirmwareOriginals/<device>_<version>_<build>_Restore
+/// folder it keeps.
+pub fn ios(phone: &Path) -> Option<(String, Option<String>)> {
+    if let Ok(text) = fs::read_to_string(phone.join(".create-pairing")) {
+        if let Some((device, version)) = text.trim().split_once(' ') {
+            return Some((version.to_string(), Some(device.to_string())));
+        }
+    }
+    let info = fs::read_to_string(phone.join("restore-info.json")).ok()?;
+    let version = json_string(&info, info.find("\"ios\"")?, "version")?.to_string();
+    let device = fs::read_dir(phone.join("FirmwareOriginals")).ok().and_then(|entries| {
+        entries.flatten().find_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let first = name.split('_').next()?.split(',').take(2).collect::<Vec<_>>().join(",");
+            (name.ends_with("_Restore") && first.contains(',')).then_some(first)
+        })
+    });
+    Some((version, device))
+}
+
+/// "iOS 26.6.2 · iPhone17,3" (see `ios`).
+pub fn ios_label(phone: &Path) -> Option<String> {
+    let (version, device) = ios(phone)?;
+    Some(match device {
+        Some(d) => format!("iOS {version} · {d}"),
+        None => format!("iOS {version}"),
+    })
+}
+
+/// The lowest display scale the phone's iOS renders correctly: iOS 27 does not go below 2x, the
+/// iPhone Duo needs 3x (create-phone.py's min_scale).
+pub fn min_scale(phone: &Path) -> u32 {
+    let Some((version, device)) = ios(phone) else { return 1 };
+    let major: u32 = version.split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0);
+    if device.as_deref() == Some("iPhone19,4") {
+        3
+    } else if major >= 27 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Phones whose creation started but did not finish (create-phone.py resumes them).
+pub fn unfinished(phones: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(phones) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| {
+            fs::read_to_string(e.path().join(".create-state")).is_ok_and(|s| !s.lines().any(|l| l.trim() == "booted"))
+        })
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// One device and iOS version setup/create-phone.py creates (`--list --tsv`).
+pub struct Pairing {
+    pub device: String,
+    pub device_name: String,
+    pub ios: String,
+    pub build: String,
+    pub tested: String,
+    pub default: bool,
+}
+
+pub fn parse_pairings(text: &str) -> Vec<Pairing> {
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
+            let [device, device_name, ios, build, tested, default] = f.as_slice() else { return None };
+            Some(Pairing {
+                device: device.to_string(),
+                device_name: device_name.to_string(),
+                ios: ios.to_string(),
+                build: build.to_string(),
+                tested: tested.to_string(),
+                default: *default == "1",
+            })
+        })
+        .collect()
+}
+
+/// A folder name for a new phone of this pairing that is not taken yet: "iPhone 27.0.1", "iPad 26.6.2 (2)".
+pub fn new_name(phones: &Path, pairing: &Pairing) -> String {
+    let kind = if pairing.device.starts_with("iPad") { "iPad" } else { "iPhone" };
+    let base = format!("{kind} {}", pairing.ios);
+    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base} ({n})") })
+        .find(|name| !phones.join(name).exists())
+        .unwrap_or(base)
 }
 
 /// Parses `NAME  stopped, vsock CID 3` / `NAME  normal (QEMU PID 123), vsock CID 3`.
@@ -17,11 +127,11 @@ pub fn parse_list(text: &str) -> Vec<Phone> {
             let (left, _) = line.rsplit_once(", vsock CID ")?;
             let left = left.trim_end();
             if let Some(name) = left.strip_suffix("stopped") {
-                return Some(Phone { name: name.trim_end().to_string(), mode: None });
+                return Some(Phone::new(name.trim_end().to_string(), None));
             }
             let at = left.rfind(" (QEMU PID ")?;
             let (name, mode) = left[..at].trim_end().rsplit_once(' ')?;
-            Some(Phone { name: name.trim_end().to_string(), mode: Some(mode.to_string()) })
+            Some(Phone::new(name.trim_end().to_string(), Some(mode.to_string())))
         })
         .collect()
 }
@@ -164,7 +274,7 @@ impl Translator {
 pub const CREATE_STEPS: [(&str, &str, &str); 9] = [
     ("sanity", "Checking Warwin's tools and free space", ""),
     ("bundle", "Making the phone's storage", ""),
-    ("firmware", "Downloading iOS 26.6.2 and cloudOS 26.4 from Apple", "about 12 GB"),
+    ("firmware", "Downloading iOS and cloudOS 26.4 from Apple", "12-14 GB"),
     ("gpu-driver", "Getting Apple's GPU driver from cloudOS", "reads it from the cloudOS download; a few minutes"),
     ("prepare", "Preparing the iOS firmware", "a few minutes"),
     ("patch", "Patching the firmware for the virtual iPhone", "a few minutes"),
@@ -230,6 +340,47 @@ mod tests {
     }
 
     #[test]
+    fn ios() {
+        let dir = std::env::temp_dir().join(format!("warwin-ios-label-{}", std::process::id()));
+        fs::create_dir_all(dir.join("FirmwareOriginals/iPad16,1,iPad16,2_27.0.1_24A446_Restore")).unwrap();
+        fs::write(
+            dir.join("restore-info.json"),
+            "{\n  \"cloudOS\" : {\n    \"build\" : \"23E5207q\",\n    \"version\" : \"26.4\"\n  },\n  \"device\" : \"iPhone99,11\",\n  \"ios\" : {\n    \"build\" : \"24A446\",\n    \"version\" : \"27.0.1\"\n  }\n}",
+        )
+        .unwrap();
+        assert_eq!(ios_label(&dir).as_deref(), Some("iOS 27.0.1 · iPad16,1"));
+        assert_eq!(min_scale(&dir), 2);
+        fs::remove_dir_all(dir.join("FirmwareOriginals")).unwrap();
+        assert_eq!(ios_label(&dir).as_deref(), Some("iOS 27.0.1"));
+        fs::write(dir.join(".create-pairing"), "iPhone19,4 27.1\n").unwrap();
+        assert_eq!(ios_label(&dir).as_deref(), Some("iOS 27.1 · iPhone19,4"));
+        assert_eq!(min_scale(&dir), 3);
+        fs::write(dir.join(".create-state"), "sanity\nbundle\n").unwrap();
+        let parent = dir.parent().unwrap();
+        assert!(unfinished(parent).iter().any(|n| dir.ends_with(n)));
+        fs::write(dir.join(".create-state"), "sanity\nbooted\n").unwrap();
+        assert!(!unfinished(parent).iter().any(|n| dir.ends_with(n)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pairings() {
+        let list = parse_pairings(
+            "iPhone17,3\tiPhone 16\t26.6.2\t23G90\ttested on Windows\t1\r\n\
+             iPad16,1\tiPad mini (A17 Pro)\t27.0.1\t24A446\ttested on macOS only\t0\n\
+             warning: something else\n",
+        );
+        assert_eq!(list.len(), 2);
+        assert!(list[0].default && !list[1].default);
+        assert_eq!((list[1].device.as_str(), list[1].ios.as_str()), ("iPad16,1", "27.0.1"));
+        let dir = std::env::temp_dir().join(format!("warwin-new-name-{}", std::process::id()));
+        fs::create_dir_all(dir.join("iPad 27.0.1")).unwrap();
+        assert_eq!(new_name(&dir, &list[0]), "iPhone 26.6.2");
+        assert_eq!(new_name(&dir, &list[1]), "iPad 27.0.1 (2)");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn translate() {
         let mut t = Translator::default();
         let start = r#"  [setup] D:\p\python.exe -B -u D:\w\tools\windows_vm.py start D:\vms\final-1 D:\vms\final-1\.windows-runs\normal-30 --mode normal --gfx"#;
@@ -257,7 +408,7 @@ mod tests {
     fn creation() {
         let mut c = Creation::default();
         assert!(matches!(c.line("==> firmware"), Action::Step(s) if s.starts_with("Downloading iOS")));
-        assert_eq!(create_hint("Downloading iOS 26.6.2 and cloudOS 26.4 from Apple"), "about 12 GB");
+        assert_eq!(create_hint("Downloading iOS and cloudOS 26.4 from Apple"), "12-14 GB");
         assert!(matches!(c.line("download: cloudOS-26.4-23E5207q.ipsw 0.5 of 1.2 GB (41%), 30.1 MB/s, 24 s left"),
             Action::Detail(d) if d.starts_with("cloudOS-26.4")));
         assert!(matches!(c.line("  [setup] sanity (already done)"), Action::Ignore));

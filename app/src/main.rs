@@ -43,8 +43,6 @@ const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
     .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 
 const RIO_CONFIG: &str = include_str!("../res/rio.toml");
-/// The phone Warwin sets up when there is none.
-const NEW_PHONE: &str = "iPhone";
 
 fn in_rio() -> bool {
     env::var_os("WARWIN_IN_RIO").is_some() || env::var("TERM_PROGRAM").is_ok_and(|t| t.eq_ignore_ascii_case("rio"))
@@ -293,6 +291,14 @@ enum End {
     Stopped,
 }
 
+/// The display menu's answer.
+enum Display {
+    /// warwin.py's extra arguments (none when the scale stays).
+    Args(&'static [&'static str]),
+    /// "New phone…": set up another phone.
+    NewPhone,
+}
+
 fn fail_and_wait(console: &Console, steps: &mut Steps, why: &str) {
     steps.fail(why);
     ui::pause(console, "Press any key to close.");
@@ -455,8 +461,15 @@ impl App<'_> {
                     let Some((name, created)) = self.pick_phone(&mut steps) else { return ExitCode::SUCCESS };
                     // A phone just set up is running already, at the display it was made with.
                     let extra = if created { &[][..] } else {
-                        let Some(extra) = self.pick_display(&name) else { return ExitCode::SUCCESS };
-                        extra
+                        match self.pick_display(&name) {
+                            None => return ExitCode::SUCCESS,
+                            Some(Display::Args(extra)) => extra,
+                            Some(Display::NewPhone) => {
+                                let Some(name) = self.new_phone(&mut steps) else { return ExitCode::SUCCESS };
+                                again = Some(name);
+                                continue;
+                            }
+                        }
                     };
                     (name, extra)
                 }
@@ -516,7 +529,7 @@ impl App<'_> {
 
     /// The phone to start, and whether it was just set up (then it is running already).
     fn pick_phone(&self, steps: &mut Steps) -> Option<(String, bool)> {
-        let phones = match self.list() {
+        let mut phones = match self.list() {
             Ok(p) => p,
             Err(e) => {
                 steps.line(Mark::Fail, &format!("Listing phones failed: {e}"));
@@ -524,52 +537,109 @@ impl App<'_> {
                 return None;
             }
         };
-        if phones.is_empty() {
-            return self.first_phone(steps).map(|name| (name, true));
+        for p in phones.iter_mut().filter(|p| p.ios.is_none()) {
+            p.ios = phone::ios_label(&self.phone_dir(&p.name));
         }
-        let describe = |p: &Phone| match &p.mode {
-            None => "stopped".to_string(),
-            Some(m) if m == "normal" => "running".to_string(),
-            Some(m) => format!("running ({m})"),
+        let unfinished = phone::unfinished(&self.paths.phones);
+        if phones.is_empty() {
+            return self.first_phone(steps, unfinished.first().map(String::as_str)).map(|name| (name, true));
+        }
+        let describe = |p: &Phone| {
+            let state = match &p.mode {
+                None => "stopped".to_string(),
+                Some(m) if m == "normal" => "running".to_string(),
+                Some(m) => format!("running ({m})"),
+            };
+            p.ios.as_ref().map_or(state.clone(), |ios| format!("{state} · {ios}"))
         };
-        if let [only] = phones.as_slice() {
+        if let ([only], []) = (phones.as_slice(), unfinished.as_slice()) {
             steps.line(Mark::Done, &format!("Phone    {} · {}", only.name, describe(only)));
             return Some((only.name.clone(), false));
         }
-        let items: Vec<(String, String)> = phones.iter().map(|p| (p.name.clone(), describe(p))).collect();
+        let mut items: Vec<(String, String)> = phones.iter().map(|p| (p.name.clone(), describe(p))).collect();
+        items.extend(unfinished.iter().map(|name| {
+            let ios = phone::ios_label(&self.phone_dir(name)).map(|l| format!(" · {l}")).unwrap_or_default();
+            (name.clone(), format!("setup unfinished: continue it{ios}"))
+        }));
         let default = phones.iter().position(|p| p.mode.is_some()).unwrap_or(0);
         match ui::menu(self.console, "Phone", &items, default, None, Some(8)) {
-            Choice::Picked(i) => Some((phones[i].name.clone(), false)),
+            Choice::Picked(i) if i < phones.len() => Some((phones[i].name.clone(), false)),
+            Choice::Picked(i) => self.set_up(steps, &unfinished[i - phones.len()], None).map(|name| (name, true)),
             Choice::Quit => None,
         }
     }
 
-    /// No phone yet: checks this PC, then sets one up with setup/create-phone.py (which resumes
-    /// an interrupted setup). Returns its name once it runs.
-    fn first_phone(&self, steps: &mut Steps) -> Option<String> {
-        let resuming = self.phone_dir(NEW_PHONE).join(".create-state").is_file();
-        if resuming {
-            steps.line(Mark::Info, "Setting up your iPhone was interrupted; Warwin continues where it stopped.");
-        } else {
-            steps.line(Mark::Info, &format!("No phone yet in {}. Warwin sets one up for you:", self.paths.phones.display()));
-            steps.line(Mark::Info, "iOS 26.6.2 (iPhone17,3), downloaded from Apple (about 12 GB) and installed;");
-            steps.line(Mark::Info, "it takes about 3 hours. Close Warwin any time: it continues where it stopped.");
+    /// No phone yet: continues an interrupted setup, or asks which iOS to set up (the default
+    /// after a countdown). Returns the phone's name once it runs.
+    fn first_phone(&self, steps: &mut Steps, resume: Option<&str>) -> Option<String> {
+        if let Some(name) = resume {
+            let ios = phone::ios_label(&self.phone_dir(name)).map(|l| format!(" ({l})")).unwrap_or_default();
+            steps.line(Mark::Info, &format!("Setting up {name}{ios} was interrupted; Warwin continues where it stopped."));
+            let items = [
+                ("Continue setting it up".to_string(), "download, install and start iOS".to_string()),
+                ("Quit".to_string(), String::new()),
+            ];
+            if !matches!(ui::menu(self.console, "Continue", &items, 0, None, Some(15)), Choice::Picked(0)) {
+                return None;
+            }
+            return self.set_up(steps, name, None);
         }
-        let items = [
-            ("Set up my iPhone".to_string(), "download iOS, install it, start it".to_string()),
-            ("Quit".to_string(), String::new()),
-        ];
-        let title = if resuming { "Continue" } else { "First phone" };
-        if !matches!(ui::menu(self.console, title, &items, 0, None, Some(15)), Choice::Picked(0)) {
+        steps.line(Mark::Info, &format!("No phone yet in {}. Warwin sets one up for you:", self.paths.phones.display()));
+        steps.line(Mark::Info, "the iOS you choose is downloaded from Apple (12-14 GB) and installed;");
+        steps.line(Mark::Info, "it takes about 3 hours. Close Warwin any time: it continues where it stopped.");
+        self.new_phone_as(steps, "Which iOS?")
+    }
+
+    /// "New phone…" from the display menu: another phone, with the iOS the user picks.
+    fn new_phone(&self, steps: &mut Steps) -> Option<String> {
+        steps.line(Mark::Info, "A new phone downloads its iOS from Apple (12-14 GB, once per version) and takes");
+        steps.line(Mark::Info, "about 3 hours to set up. Close Warwin any time: it continues where it stopped.");
+        self.new_phone_as(steps, "New phone")
+    }
+
+    /// The iOS menu (create-phone.py's pairings; its default is picked after the countdown),
+    /// then the setup of a phone named after the choice.
+    fn new_phone_as(&self, steps: &mut Steps, title: &str) -> Option<String> {
+        let script = self.layout.scripts.join("setup/create-phone.py");
+        let out = self.layout.python(&script).args(["--list", "--tsv"]).stderr(Stdio::piped()).output();
+        let pairings = match out {
+            Ok(out) if out.status.success() => phone::parse_pairings(&String::from_utf8_lossy(&out.stdout)),
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or_default().to_string();
+                steps.line(Mark::Fail, &format!("Listing the iOS versions failed: {err}"));
+                Vec::new()
+            }
+            Err(e) => {
+                steps.line(Mark::Fail, &format!("Listing the iOS versions failed: {e}"));
+                Vec::new()
+            }
+        };
+        if pairings.is_empty() {
+            ui::pause(self.console, "Press any key to close.");
             return None;
         }
+        let items: Vec<(String, String)> = pairings
+            .iter()
+            .map(|p| (format!("iOS {} · {}", p.ios, p.device_name), format!("{} · {} · {}", p.build, p.device, p.tested)))
+            .collect();
+        let default = pairings.iter().position(|p| p.default).unwrap_or(0);
+        let Choice::Picked(i) = ui::menu(self.console, title, &items, default, Some((default, "default")), Some(15)) else {
+            return None;
+        };
+        let name = phone::new_name(&self.paths.phones, &pairings[i]);
+        self.set_up(steps, &name, Some(&pairings[i]))
+    }
+
+    /// Sets up (or, without a pairing, continues setting up) the phone `name` with
+    /// setup/create-phone.py, which resumes an interrupted setup. Returns `name` once it runs.
+    fn set_up(&self, steps: &mut Steps, name: &str, pairing: Option<&phone::Pairing>) -> Option<String> {
         loop {
-            if !self.creation_checks(steps, resuming) {
+            if !self.creation_checks(steps, pairing.is_none()) {
                 ui::pause(self.console, "Press any key to close.");
                 return None;
             }
-            match self.create(steps) {
-                Boot::Ready(_) => return Some(NEW_PHONE.to_string()),
+            match self.create(steps, name, pairing) {
+                Boot::Ready(_) => return Some(name.to_string()),
                 Boot::Cancelled => return None,
                 Boot::Failed => {
                     if !self.ask(" Enter: try again · q: quit ") {
@@ -617,12 +687,16 @@ impl App<'_> {
         true
     }
 
-    /// Runs setup/create-phone.py for NEW_PHONE as steps. q (or Ctrl+C) stops it safely: Ctrl+Break
-    /// lets it stop its setup VM; the next run continues from its last finished step.
-    fn create(&self, steps: &mut Steps) -> Boot {
+    /// Runs setup/create-phone.py for the phone `name` as steps; `pairing` picks its device and iOS
+    /// (a resumed setup keeps its own). q (or Ctrl+C) stops it safely: Ctrl+Break lets it stop its
+    /// setup VM; the next run continues from its last finished step.
+    fn create(&self, steps: &mut Steps, name: &str, pairing: Option<&phone::Pairing>) -> Boot {
         let console = self.console;
         let mut command = self.layout.python(&self.layout.scripts.join("setup/create-phone.py"));
-        command.args(["--name", NEW_PHONE, "--library"]).arg(&self.paths.phones).env("VPHONE_PROGRESS", "lines");
+        command.args(["--name", name, "--library"]).arg(&self.paths.phones).env("VPHONE_PROGRESS", "lines");
+        if let Some(p) = pairing {
+            command.args(["--device", &p.device, "--ios", &p.ios]);
+        }
         if env::var_os("REIMS_VGPU_STATS").is_none() {
             command.env("REIMS_VGPU_STATS", "1");
         }
@@ -646,7 +720,7 @@ impl App<'_> {
                     Event::Out(l) | Event::Err(l) => l,
                     Event::Exit(code) => {
                         if stopping.is_some() {
-                            self.after_stop(steps);
+                            self.after_stop(steps, name);
                             return Boot::Cancelled;
                         }
                         if code == Some(0) {
@@ -691,7 +765,7 @@ impl App<'_> {
             match stopping {
                 Some(since) if since.elapsed() > Duration::from_secs(180) => {
                     job.kill();
-                    self.after_stop(steps);
+                    self.after_stop(steps, name);
                     return Boot::Cancelled;
                 }
                 Some(_) => thread::sleep(Duration::from_millis(50)),
@@ -708,30 +782,38 @@ impl App<'_> {
     }
 
     /// After a stopped setup: a VM it left running is shut down (iOS) or powered off (setup modes).
-    fn after_stop(&self, steps: &mut Steps) {
-        if let Some(run) = phone::active_run(&self.phone_dir(NEW_PHONE)).filter(|r| status::alive(r)) {
+    fn after_stop(&self, steps: &mut Steps, name: &str) {
+        if let Some(run) = phone::active_run(&self.phone_dir(name)).filter(|r| status::alive(r)) {
             let normal = run.file_name().is_some_and(|n| n.to_string_lossy().starts_with("normal-"));
             if normal {
-                self.stop(steps, NEW_PHONE, Some(&run));
+                self.stop(steps, name, Some(&run));
             } else {
                 self.power_off(steps, &run);
             }
         }
         steps.done();
-        steps.line(Mark::Info, "Stopped. Open Warwin again to continue setting up your iPhone.");
+        steps.line(Mark::Info, &format!("Stopped. Open Warwin again to continue setting up {name}."));
     }
 
-    /// The display menu; returns warwin.py's extra arguments (none when the scale stays).
-    fn pick_display(&self, name: &str) -> Option<&'static [&'static str]> {
-        let current = phone::display(&self.phone_dir(name));
-        let items: Vec<(String, String)> =
-            phone::DISPLAYS.iter().map(|(label, note, _, _)| (label.to_string(), note.to_string())).collect();
-        let at = current.as_ref().map(|(s, _)| (*s as usize).clamp(1, 3) - 1);
+    /// The display menu: the scales the phone's iOS renders (iOS 27 starts at 2x), and
+    /// "New phone…".
+    fn pick_display(&self, name: &str) -> Option<Display> {
+        let path = self.phone_dir(name);
+        let current = phone::display(&path);
+        let low = phone::min_scale(&path);
+        let shown: Vec<usize> = (0..phone::DISPLAYS.len()).filter(|&i| phone::DISPLAYS[i].3 >= low).collect();
+        let mut items: Vec<(String, String)> =
+            shown.iter().map(|&i| (phone::DISPLAYS[i].0.to_string(), phone::DISPLAYS[i].1.to_string())).collect();
+        items.push(("New phone…".to_string(), "set up another phone, with the iOS you choose".to_string()));
+        let at = current.as_ref().and_then(|(s, _)| shown.iter().position(|&i| phone::DISPLAYS[i].3 == *s));
         let tag = current.as_ref().map(|(_, size)| format!("current, {size}"));
         let tag = at.zip(tag.as_deref());
         match ui::menu(self.console, "Display", &items, at.unwrap_or(0), tag, Some(6)) {
-            Choice::Picked(i) if current.as_ref().is_some_and(|(s, _)| *s == phone::DISPLAYS[i].3) => Some(&[]),
-            Choice::Picked(i) => Some(phone::DISPLAYS[i].2),
+            Choice::Picked(i) if i == shown.len() => Some(Display::NewPhone),
+            Choice::Picked(i) if current.as_ref().is_some_and(|(s, _)| *s == phone::DISPLAYS[shown[i]].3) => {
+                Some(Display::Args(&[]))
+            }
+            Choice::Picked(i) => Some(Display::Args(phone::DISPLAYS[shown[i]].2)),
             Choice::Quit => None,
         }
     }
