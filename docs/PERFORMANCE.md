@@ -878,12 +878,26 @@ guest/window FPS (30.2, 57.4 and 57.3). Window GPU time averaged 0.57, 0.56 and 
 The reported stalls were already present at the guest-frame boundary. That does not distinguish
 guest computation from interrupt delivery or scheduling of the vCPU threads.
 
+The later stock sanity run (`logs/perf/baseline-tune2/clean-bench.json`) likewise showed matched
+guest/window rates of 16.1, 35.8 and 38.6 FPS, and guest/window gaps of 1553.0/1552.8,
+644.6/644.6 and 5239.7/5239.8 ms. Other host activity used 4.08, 3.86 and 3.71 cores during
+those runs; do not use either historical boot as a speed A/B control.
+
+The older 3x Vulkan trace (`logs/traces/vgpu-D.trace`, arm D above) has 729.8, 598.0 and
+555.6 ms guest gaps with only 19.4, 49.5 and 51.8 ms of host GPU-path work outstanding
+respectively, despite the higher GPU cost at 3x. In five archived 1x posted drags
+(`logs/controls2/new-drag-*`), the post-to-touch-callback p90 was 0.11–0.15 ms and the
+callback-to-guest-USB-report p90 was 0.11–0.15 ms after normalizing the coordinates. The time
+from the first movement report to the next guest frame ranged from 8 to 169 ms; this is not
+a touch-to-photon measurement.
+
 Use `REIMS_VGPU_TRACE` and `tools/vgpu-trace-analyze.py --bench` in a separate diagnostic boot:
 compare long guest gaps with outstanding FIFO, submit and GPU work. `VPHONE_INPUT_TRACE` with
 `tools/input-latency.py` measures posted window input through the USB report to the next guest
 frame (which need not contain the input's visual effect). Do not compare trace and non-trace
 arms as a speed A/B. For Windows scheduler variants, hold all other inputs and GPU clocks
-constant and use a fresh, settled 1x boot per arm and three sweeps.
+constant, interleave same-session control and variant boots, and run three sweeps per fresh,
+settled 1x boot. Record other-host cores per sweep and discard mismatched-load comparisons.
 
 - A hidden Win32 Vulkan surface on the RTX 3060 advertised FIFO, FIFO_RELAXED, MAILBOX,
   IMMEDIATE and FIFO_LATEST_READY, with an image-count range of 2–8. The stock policy requests
