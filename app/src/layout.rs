@@ -32,6 +32,7 @@ fn checkout(dir: &Path) -> Option<PathBuf> {
 
 pub fn python_fallback() -> bool {
     env::var_os("WARWIN_PYTHON").is_some_and(|value| value == "1")
+        || !env::var_os("WARWIN_NATIVE").is_some_and(|value| value == "1")
 }
 
 fn dev_python(scripts: &Path) -> Option<PathBuf> {
