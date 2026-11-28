@@ -189,8 +189,9 @@ screen, tap, type, install and open apps, and read logs. Setup takes one command
 
 ## What doesn't work (yet)
 
-- **Apple accounts:** signing in to the App Store or iCloud doesn't work, so App Store apps can't be
-  downloaded. Install apps you build or own as `.ipa` files.
+- **Apple services:** Apple Account sign-in and App Store downloads are not supported.
+  See [App Store diagnostics](docs/APP-DEVELOPMENT-WINDOWS.md#diagnose-app-store-connectivity).
+  Install publisher-provided or self-built `.ipa` files instead.
 - **Sound:** the emulated iPhone has no speaker yet, so the volume buttons do nothing.
 - **Battery:** there is no virtual battery, so the status bar shows an empty one.
 - **Speed:** heavy apps and games are slow, and apps that need special processor features (like

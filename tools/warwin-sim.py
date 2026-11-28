@@ -42,6 +42,10 @@ from windows_setup import DEVICES, QMP, VM, Commands, lock_state, read_steps, un
 
 START_VM = TOOLS.parent / "setup" / "warwin.py"
 SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist"
+# Upstream's built-in app download repair (not an Apple Account sign-in fix).
+STORE_SERVICES = ("com.apple.appstored", "com.apple.itunesstored", "com.apple.appstorecomponentsd",
+                  "com.apple.akd", "com.apple.amsaccountsd", "com.apple.appleaccountd")
+STORE_HOSTS = ("apps.apple.com", "itunes.apple.com", "gsa.apple.com")
 # input.button names; "lock" is the side button, checked to have locked.
 BUTTONS = {"home": "home", "lock": "power", "power": "power", "volume-up": "volume-up",
            "volume-down": "volume-down", "mute": "mute", "wake": "wake"}
@@ -692,6 +696,44 @@ def cmd_status(args):
     print(json.dumps(status(resolve(args)), indent=2))
 
 
+def cmd_app_store_status(args):
+    t = resolve(args)
+    overrides = t.rpc("services.disabled")["disabled"]
+    services = {label: overrides.get(label) for label in STORE_SERVICES}
+    probes = {}
+    for host in STORE_HOSTS:
+        try:
+            probes[host] = t.rpc("network.resolve", timeout=10, host=host, family="ipv4",
+                                 port=443, first_only=True, timeout_ms=5000)
+        except (OSError, VphonedError) as exc:
+            probes[host] = {"rpc_error": str(exc)}
+
+    lines = ["Store and account launchd overrides:"]
+    for label, disabled in services.items():
+        state = ("disabled" if disabled is True else
+                 "explicitly enabled" if disabled is False else "no override reported")
+        lines.append(f"  {label}: {state}")
+    lines.append("Guest IPv4 DNS and TCP/443 (first address only):")
+    for host, probe in probes.items():
+        if "rpc_error" in probe:
+            detail = f"probe unavailable: {probe['rpc_error']}"
+        elif probe.get("status") != "resolved":
+            detail = f"DNS {probe.get('status', 'unknown')}"
+            if message := probe.get("message"):
+                detail += f" ({message})"
+        elif addresses := probe.get("addresses"):
+            first = addresses[0]
+            detail = f"{first['address']}, TCP {first.get('connect', 'not reported')}"
+            if error := first.get("connect_error"):
+                detail += f" ({error})"
+        else:
+            detail = "no IPv4 address returned"
+        lines.append(f"  {host}: {detail}")
+    limit = "Does not check TLS, Apple Account sign-in, or app downloads."
+    lines.append(limit)
+    emit(args, {"launchd_disabled_overrides": services, "ipv4_tcp_443": probes, "limit": limit}, "\n".join(lines))
+
+
 def cmd_boot(args):
     print(start_vm(args.vm, unlock=not args.no_unlock, window=not args.no_window))
 
@@ -1020,6 +1062,8 @@ def main():
 
     command(commands, "list", cmd_list, "VMs in the library and their state")
     command(commands, "status", cmd_status, "vphoned health, iOS version, lock state, screen and foreground app")
+    command(commands, "app-store-status", cmd_app_store_status,
+            "check Store service overrides and guest DNS/TCP reachability; no sign-in")
     boot = command(commands, "boot", cmd_boot, "start the VM (setup/warwin.py) and unlock it")
     boot.add_argument("--no-unlock", action="store_true")
     boot.add_argument("--no-window", action="store_true", help="keep the GPU attached without a window")

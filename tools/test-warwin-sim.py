@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Test the simulator's opt-in retry policy without a guest."""
+"""Test simulator CLI behavior without booting a guest."""
+from contextlib import redirect_stdout
 import importlib
+import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -88,6 +91,56 @@ class AXRetryTest(unittest.TestCase):
             sim.tap_element(self, identifier="target")
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(self.sleeps, [])
+
+
+class AppStoreStatusTest(unittest.TestCase):
+    def report(self, *flags, network):
+        def rpc(method, **params):
+            if method == "services.disabled":
+                return {"disabled": {"com.apple.appstored": True, "com.apple.akd": False,
+                                     "com.apple.weatherd": True}}
+            if method != "network.resolve":
+                self.fail(f"unexpected guest RPC: {method}")
+            result = network[params["host"]]
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        out = io.StringIO()
+        with patch.object(sim, "resolve", return_value=SimpleNamespace(rpc=rpc)), \
+                patch.object(sys, "argv", ["warwin-sim.py", "app-store-status", *flags]), redirect_stdout(out):
+            self.assertEqual(sim.main(), 0)
+        return out.getvalue()
+
+    def test_dns_success_does_not_hide_failed_tcp(self):
+        output = self.report(network={
+            "apps.apple.com": {"status": "resolved", "addresses": [
+                {"address": "192.0.2.1", "connect": "error", "connect_error": "Connection refused"},
+                {"address": "192.0.2.2"},
+            ]},
+            "itunes.apple.com": {"status": "timeout"},
+            "gsa.apple.com": {"status": "resolved", "addresses": [
+                {"address": "192.0.2.3", "connect": "connected"},
+            ]},
+        })
+        self.assertIn("apps.apple.com: 192.0.2.1, TCP error (Connection refused)", output)
+        self.assertIn("itunes.apple.com: DNS timeout", output)
+        self.assertIn("gsa.apple.com: 192.0.2.3, TCP connected", output)
+        self.assertIn("Does not check TLS, Apple Account sign-in, or app downloads.", output)
+
+    def test_probe_failure_preserves_override_and_other_results(self):
+        result = json.loads(self.report("--json", network={
+            "apps.apple.com": VphonedError("/v1/rpc", 404, {"message": "unknown method"}),
+            "itunes.apple.com": {"status": "resolved", "addresses": []},
+            "gsa.apple.com": {"status": "error", "message": "Name not resolved"},
+        }))
+        overrides = result["launchd_disabled_overrides"]
+        self.assertIs(overrides["com.apple.appstored"], True)
+        self.assertIs(overrides["com.apple.akd"], False)
+        self.assertIsNone(overrides["com.apple.itunesstored"])
+        self.assertNotIn("com.apple.weatherd", overrides)
+        self.assertIn("unknown method", result["ipv4_tcp_443"]["apps.apple.com"]["rpc_error"])
+        self.assertEqual(result["ipv4_tcp_443"]["gsa.apple.com"]["status"], "error")
 
 
 if __name__ == "__main__":

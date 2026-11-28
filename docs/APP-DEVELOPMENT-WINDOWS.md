@@ -219,6 +219,7 @@ the moment of the call on.
 | --- | --- | --- |
 | `boot`, `shutdown` | `boot [--no-unlock] [--no-window]`, `shutdown [--dry-run]` | wrap `setup/warwin.py`; `boot` on a running VM only unlocks it |
 | `list`, `getenv`-like status | `list`, `status` | status: run, QEMU PID, iOS build, lock state, screen points, foreground app |
+| — | `app-store-status` | Store/account launchd overrides and guest IPv4 DNS/TCP probes; no sign-in |
 | — | `unlock` | `screen.unlock`, then a swipe-up (see below) |
 | `install`, `uninstall`, `launch`, `terminate`, `listapps` | same names | `launch --wait-for-foreground` waits for RunningBoard's confirmation |
 | `get_app_container ID [app\|data]` | same | `apps.info`, `apps.data_dir` |
@@ -355,10 +356,48 @@ and `D:/warwin/dev/build/ppsspp-v1.20.4/`.
   [Debug with LLDB from Windows](TOOLS.md#debug-with-lldb-from-windows).
 - Apps have internet access through the VM's NAT network (Safari and HTTPS verified); see
   [Guest network](CREATE-ON-WINDOWS.md#guest-network).
-- The App Store app launches, but its storefront shows **Cannot Connect**. Guest logs show
-  Anisette error `-45061` and Mescal context establishment failures; these do not establish
-  the root cause. Apple Account and iCloud sign-in were not tested. Use a real device for
-  development that depends on these services.
+- Apple Account sign-in and App Store downloads are not supported. The App Store
+  opened on iOS 26.6.2 but showed **Cannot Connect**. A captured control run had
+  `appstored`, `itunesstored`, and `appstorecomponentsd` disabled by `trimmed`.
+  Other guest logs showed Anisette `-45061` and Mescal context failures; neither
+  observation establishes the only blocker. Use a real device for development
+  that depends on these services.
+
+### Diagnose App Store connectivity
+
+On an already-running test phone, run `python tools/warwin-sim.py --vm PHONE app-store-status`
+(`--json` for a capture). No launchd overrides, accounts, or settings are changed.
+The command reads six Store/account overrides and checks guest IPv4 DNS and TCP
+port 443 on three Apple hosts from [Apple's network requirements](https://support.apple.com/en-us/101555).
+It tests the first IPv4 address only. TCP success does not establish TLS trust,
+storefront availability, or download authorization. No override does not mean a
+job is loaded or running.
+
+The [upstream Store allowlist](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/installd_and_store_download_repair.md#store-services-built-in-app-placeholder-downloads)
+restored built-in Apple app downloads on iOS 27.1. That result did not establish
+third-party downloads or Apple Account sign-in.
+
+On the Windows iOS 26.6.2 scratch comparison, the same App Store product page
+showed **Cannot Connect** both before and after restoring the three
+profile-disabled Store jobs and rebooting. All three sampled Apple hosts
+resolved and accepted guest TCP/443 in both boots. This rules out those
+launchd overrides as a sufficient fix for that guest. No account was entered.
+
+A follow-up trace with the Store jobs enabled saw the App Store complete TLS and
+load configuration from `bag.itunes.apple.com`. It did not show the product page
+loading or establish why that page failed. The guest clock agreed with the host
+within one second at capture.
+
+The standard guest also loads `libsigninfix.dylib`, which suppresses some
+native sign-in sheets, including Media & Purchases. This is separate from
+storefront connectivity. [Upstream made the hook optional](https://github.com/Lakr233/vphone-cli/pull/753)
+under `system-apps-cfw-signin_sheets`; changing the patch selection alone does
+not change an installed guest. Turning it off does not establish that Apple's
+servers will accept sign-in or authorize downloads.
+
+For supported Apple services on Windows, [iCloud.com](https://www.icloud.com/)
+offers [web access to Photos, Drive, Mail, and more](https://support.apple.com/en-us/105119)
+in a Windows browser. That does not sign the Warwin guest in or provision apps.
 
 ## SwiftUI with Apple's SDK
 

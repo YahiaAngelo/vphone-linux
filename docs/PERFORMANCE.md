@@ -129,9 +129,10 @@ increases retry writes. `audioclocksyncd` was already tested on trimmed iOS 26
 upstream: stopping it saved no measurable host CPU.
 
 Do not infer Store compatibility from the app reaching the foreground.
-Windows' [stock storefront already reports Cannot Connect](APP-DEVELOPMENT-WINDOWS.md#4-debug-network-and-services).
-Upstream's `app_store` group is meant for templates that remove those apps;
-its [Store service allowlist](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/installd_and_store_download_repair.md#store-services-built-in-app-placeholder-downloads)
+The [Windows control guest](APP-DEVELOPMENT-WINDOWS.md#diagnose-app-store-connectivity)
+reported Cannot Connect with three Store daemons disabled by `trimmed`.
+Upstream's `app_store` group is meant for templates that remove those apps.
+Its [Store service allowlist](https://github.com/Lakr233/vphone-cli/blob/main/Research/Guest/installd_and_store_download_repair.md#store-services-built-in-app-placeholder-downloads)
 repaired built-in app downloads on iOS 27.1, not Apple Account sign-in or
 third-party storefront use on this iOS 26.6.2 guest.
 
