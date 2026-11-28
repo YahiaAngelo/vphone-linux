@@ -165,6 +165,10 @@ python setup/warwin.py myphone               # start it (--stop, --list, --scale
 Step-by-step details: [docs/CREATE-ON-WINDOWS.md](docs/CREATE-ON-WINDOWS.md). The release zip is
 exactly what `tools/package-app.py` produces.
 
+Testing a GPU or platform the maintainers don’t have? Follow the
+[hardware validation and implementation guide](docs/IMPLEMENTATION-INSTRUCTIONS.md) and open a PR
+with your results, including what you could not test.
+
 ### Building apps
 
 - **SwiftUI apps:** `tools/swift-ios-build.py` builds a Swift package into an app, installs it on
