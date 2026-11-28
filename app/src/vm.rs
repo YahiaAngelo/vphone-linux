@@ -579,7 +579,7 @@ fn pause_loop(run: &Run, qemu: &mut Child) -> io::Result<()> {
     let mut previous = false;
     let mut retry_at = Instant::now();
     let mut clock_job: Option<thread::JoinHandle<()>> = None;
-    let mut host_clock = (env::var("WARWIN_HOST_CLOCK").as_deref() == Ok("1")).then(HostClock::new);
+    let mut host_clock = (env::var("WARWIN_HOST_CLOCK").as_deref() != Ok("0")).then(HostClock::new);
     let marker = run.dir.join(PAUSE_READY);
     let stop = run.dir.join("stop");
     while qemu.try_wait()?.is_none() && !stop.is_file() {

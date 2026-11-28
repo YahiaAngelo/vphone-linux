@@ -479,7 +479,7 @@ class _HostClock:
 
 
 def _host_clock(cid, vsock, mode, env):
-    if mode == "normal" and vsock and env.get("WARWIN_HOST_CLOCK") == "1":
+    if mode == "normal" and vsock and env.get("WARWIN_HOST_CLOCK") != "0":
         return _HostClock(cid, str(vsock))
     return None
 

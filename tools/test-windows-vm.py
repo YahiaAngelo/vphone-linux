@@ -112,9 +112,10 @@ class HostClockTest(unittest.TestCase):
         self.tick = self.enterContext(patch.object(windows_vm.time, "monotonic", return_value=100))
         self.enterContext(patch.object(windows_vm.threading, "Thread", ImmediateThread))
 
-    def test_default_off_and_restore_unchanged(self):
-        self.assertIsNone(windows_vm._host_clock(3, "v.sock", "normal", {}))
-        self.assertIsNone(windows_vm._host_clock(3, "v.sock", "recovery", {"WARWIN_HOST_CLOCK": "1"}))
+    def test_default_on_off_switch_and_restore_unchanged(self):
+        self.assertIsNotNone(windows_vm._host_clock(3, "v.sock", "normal", {}))
+        self.assertIsNone(windows_vm._host_clock(3, "v.sock", "normal", {"WARWIN_HOST_CLOCK": "0"}))
+        self.assertIsNone(windows_vm._host_clock(3, "v.sock", "recovery", {}))
 
     def test_first_contact_and_resume_rechecks_clock_not_unchanged_zone(self):
         self.clock.update()
