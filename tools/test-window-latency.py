@@ -108,6 +108,11 @@ class WindowLatencyTest(unittest.TestCase):
             else:
                 self.assertIsNone(trial["changed_frames_after_touch_lift"])
                 self.assertIsNone(summary["touch_lift_to_last_changed_desktop_ms"])
+        trace = sorted(self.trace + [event(145, "touch-rep", "0 16383 24504 0 0 left 0")])
+        active = self.tool.trial_result(trace, self.frames, "drag", START, START + 8 * MS,
+                                        START + 600 * MS, (448, 932))["changed_desktop_during_touch"]
+        self.assertEqual(active["n"], 2)
+        self.assertEqual(active["interval_ms"]["p95"], 34)
 
 
 if __name__ == "__main__":

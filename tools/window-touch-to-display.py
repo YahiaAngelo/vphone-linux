@@ -166,8 +166,9 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode, last_p
         release = next((t for t, k, a in trace if t > report and k == "kbd-rep"
                         and "1b" not in a[1:3]), None)
     touch_reports = [(t, int(a[0], 16)) for t, k, a in trace if k == "touch-rep"]
+    touch_down = next((t for t, mask in touch_reports if mask), None)
     touch_lift = None
-    if touch_reports and not touch_reports[-1][1] and any(mask for _, mask in touch_reports):
+    if touch_down is not None and not touch_reports[-1][1]:
         touch_lift = touch_reports[-1][0]
     guest = [t for t, k, _ in trace if k == "frame" and trigger <= t <= end]
     # Include the last baseline; skip desktop compositor presents that didn't change this ROI.
@@ -183,8 +184,10 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode, last_p
     last_change = response[-1] if response else None
     # Do not declare a settled gesture if the ROI is still changing at the trial cutoff, or
     # if Desktop Duplication says it skipped presentations after our first observed change.
-    tail_valid = status == "ok" and not any(trigger <= t <= end and n > 1 for t, n, _ in frames)
+    accumulated = sum(n > 1 for t, n, _ in frames if trigger <= t <= end)
+    tail_valid = status == "ok" and not accumulated
     settled = tail_valid and end - last_change >= QUIET_NS
+    active = il.frame_cadence(response, touch_down, touch_lift) if tail_valid and touch_lift is not None else None
     candidates = [t for t in guest if report is not None and t >= report and (first is None or t <= first)]
     return {"status": status, "trigger_ns": trigger, "first_change_ns": first, "callback_ns": cb,
             "first_callback_ns": first_cb,
@@ -193,6 +196,7 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode, last_p
             "last_change_ns": last_change, "settled_at_cutoff": settled if tail_valid else None,
             "changed_frames_after_touch_lift": (sum(t > touch_lift for t in response)
                                                  if settled and touch_lift is not None else None),
+            "changed_desktop_during_touch": active,
             "guest_frames_before_first_change_ns": candidates,
             "first_guest_frame_after_hid_ns": next((t for t in guest if report is not None and t >= report), None),
             "changed_desktop_gap_ns": [b - a for a, b in zip(response, response[1:])],
@@ -200,7 +204,7 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode, last_p
             "touch_reports": sum(k == "touch-rep" for _, k, _ in trace),
             "max_touch_queue": max((int(a[4]) for _, k, a in trace if k == "touch-sync"), default=None),
             "guest_frame_gap_ns": [b - a for a, b in zip(guest, guest[1:])],
-            "accumulated_desktop_updates": sum(n > 1 for t, n, _ in frames if trigger <= t <= end)}
+            "accumulated_desktop_updates": accumulated}
 
 
 def aggregate(trials):
