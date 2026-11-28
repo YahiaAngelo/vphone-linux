@@ -176,6 +176,45 @@ def unlock_guest(guest_rpc, qmp=None, *, timeout=600, note=print, alive=lambda: 
                 time.sleep(min(0.5, remaining))
         return {}
 
+    def swipe_until_unlocked(until):
+        """WARWIN_UNLOCK_LOOP=1: wait for SpringBoard's Lock Screen and repeat the edge swipe.
+
+        While iOS is still starting, device.snapshot can take longer than initial_lock's 3 s, and
+        one late reply used to skip the swipe for up to a minute of Home presses that a booting
+        SpringBoard ignores. Here a late reply is only retried. Before SpringBoard posts
+        finishedstartup the lock state reads "unlocked and lit", so that reading is not trusted.
+        Returns the unlocked state, or None to fall back on the paths below."""
+        while (remaining := until - time.monotonic()) > 0:
+            alive()
+            try:
+                state = lock_state(guest_rpc, timeout=min(15, remaining))
+                up = guest_rpc("notify.state", timeout=min(15, remaining),
+                               name="com.apple.springboard.finishedstartup").get("state") != 0
+            except (OSError, ValueError) as exc:
+                errors.append(f"checking the Lock Screen: {exc}")
+                time.sleep(0.5)
+                continue
+            if state.get("passcode_enabled") is True:
+                return None
+            if state.get("locked") is True and state.get("screen_off") is True:
+                if result := home(min(3, remaining), min(8, remaining + 5)):
+                    return result
+                continue
+            if state.get("locked") is True:
+                if attempt("vphoned edge swipe", lambda: swipe_vphoned(timeout=5)) and (state := settled(4)):
+                    note("unlocked by a vphoned edge swipe")
+                    return state
+                continue
+            if up and state.get("locked") is False and state.get("screen_off") is False:
+                return state
+            time.sleep(0.5)
+        return None
+
+    if windows and os.environ.get("WARWIN_UNLOCK_LOOP") == "1":
+        note("waiting for the Lock Screen, then swiping up from its bottom edge")
+        if result := swipe_until_unlocked(min(deadline, started + 150)):
+            return result
+
     if windows:
         state = initial_lock(30)
         if state.get("locked") is True and state.get("passcode_enabled") is False:
