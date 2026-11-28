@@ -621,7 +621,7 @@ impl App<'_> {
                 ("Continue setting it up".to_string(), "download, install and start iOS".to_string()),
                 ("Quit".to_string(), String::new()),
             ];
-            if !matches!(ui::menu(self.console, "Continue", &items, 0, None, Some(15)), Choice::Picked(0)) {
+            if !matches!(ui::menu(self.console, "Setup", &items, 0, None, Some(15)), Choice::Picked(0)) {
                 return None;
             }
             return self.set_up(steps, name, None);
