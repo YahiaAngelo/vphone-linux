@@ -1189,6 +1189,23 @@ iOS 18.6 also needs an older Metal driver and the matching ABI adapter; iOS 17.7
 upstream desktop experiment has no compatible Metal driver. See
 [Earlier iOS versions](CREATE-ON-WINDOWS.md#earlier-ios-versions).
 
+## v0.7.0 release benchmark (Windows)
+
+The saved v0.6.0 QEMU (`build/stock-baseline`) against the packaged v0.7.0 QEMU, same phone (`final-1`, 1x), same
+launcher defaults, one hold in the order stock, v0.7.0, v0.7.0, stock (`logs/perf/v070-final`), fresh boot per arm,
+`--ready-after 840`, other host load 0.6–0.9 cores, guestbench checksum equal in all 12 runs:
+
+| | stock 1 | v0.7.0 1 | v0.7.0 2 | stock 2 |
+|---|---|---|---|---|
+| guestbench s | 8.47 / 8.16 / 8.17 | 7.24 / 7.19 / 6.47 | 7.60 / 7.11 / 7.28 | 7.86 / 7.99 / 8.27 |
+
+Every v0.7.0 run (6.47–7.60 s) is faster than every stock run (7.86–8.47 s); median 7.21 vs 8.16 s (−12%).
+Scored with `tools/bench-gap-score.py` (medians): Settings scroll active fps 61.8 vs 57.8 warm and 45.5 vs 30.1 on
+the first scroll after boot (that one also depends on post-boot work); Home pages 34.6 vs 35.6 warm (no change).
+Boot to unlocked: 93.0 s for the second v0.7.0 boot vs 111.1 / 107.3 s stock; the first v0.7.0 boot took 271.6 s
+because iOS didn't bring up its network card, an intermittent delay also seen with the old QEMU, so boot time is
+not claimed.
+
 ## Windows TCG lock and wake-up switches (on by default)
 
 `VPHONE_EXC_NOBQL=1` (synchronous exceptions and ERET without the BQL when no EL-change hook needs it),
