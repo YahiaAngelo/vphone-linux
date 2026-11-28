@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""package-app.py [--app DIR] [--qemu EXE] [--no-build]: assemble the Warwin user folder.
+"""Assemble the Warwin user folder.
 
     D:\\warwin\\Warwin\\
       Warwin.exe              the launcher (app/, built here with the workspace's Rust)
@@ -10,7 +10,7 @@
       runtime\\warwin\\         setup\\warwin.py, setup\\create-phone.py and the setup\\lib and tools\\
                               scripts they reach, plus the native Windows USB/IP exporter
       runtime\\create\\         what creating a phone runs (tools/warwin_paths.py names it):
-        vphone-cli\\          vphone-cli.exe and the Swift runtime and codec DLLs it loads
+        vphone-cli\\          vphone-cli.exe (debug sections stripped) and its Swift and codec DLLs
         restore\\             idevicerestore.exe and its libimobiledevice and CLANG64 DLLs
         bin\\                 7z.exe, rcodesign.exe, apfs-inject.exe, apfs-sftp-server.exe (+ DLLs)
         roms\\                the pinned OpenAVB.bin and OpenSEP.bin builds
@@ -23,6 +23,7 @@ No Apple software is packaged: creating a phone downloads Apple's firmware from 
 Idempotent: unchanged files are not rewritten, and files this script no longer places are removed
 from runtime\\qemu, runtime\\python, runtime\\warwin and runtime\\create (only there). QEMU must not
 be running from the folder being replaced.
+Use --compress-create to apply transparent NTFS compression to the creation tools only.
 """
 import argparse
 from importlib.util import module_from_spec, spec_from_file_location
@@ -106,6 +107,22 @@ def place(src, dst, placed):
         print(f"  {dst}")
 
 
+def place_stripped(src, dst, placed, option):
+    """Strip a local build into the package, keyed by source identity and strip option."""
+    stamp = dst.parent / ".source"
+    stat = src.stat()
+    source = f"{option} {src} {stat.st_size} {stat.st_mtime_ns}\n"
+    placed.update((dst, stamp))
+    if dst.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == source:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(dst.name + ".new")
+    subprocess.run([CLANG64 / "llvm-strip.exe", option, "-o", tmp, src], check=True)
+    os.replace(tmp, dst)
+    stamp.write_text(source, encoding="utf-8")
+    print(f"  {dst} ({dst.stat().st_size / 2**20:.0f} MiB, stripped from {stat.st_size / 2**20:.0f} MiB)")
+
+
 def prune(root, placed):
     """Removes what is under root but not in placed, then empty folders."""
     if not root.is_dir():
@@ -165,7 +182,12 @@ def msys2_licenses(files):
 def package_create(dest, placed):
     shipped = []
     for folder, exe, dirs in CREATE_EXES:
-        place(exe, dest / folder / exe.name, placed)
+        target = dest / folder / exe.name
+        if folder == "vphone-cli":
+            # The local Swift debug build carries DWARF; keep the runtime DLLs and metadata intact.
+            place_stripped(exe, target, placed, "--strip-debug")
+        else:
+            place(exe, target, placed)
         shipped.append(exe)
         for dll in dll_closure(exe, dirs):
             place(dll, dest / folder / dll.name, placed)
@@ -181,17 +203,7 @@ def package_create(dest, placed):
 
 
 def package_qemu(qemu, dest, placed):
-    exe = dest / "qemu-system-aarch64.exe"
-    stamp = dest / ".source"
-    source = f"{qemu} {qemu.stat().st_size} {qemu.stat().st_mtime_ns}\n"
-    placed.update((exe, stamp))
-    if not (exe.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == source):
-        dest.mkdir(parents=True, exist_ok=True)
-        tmp = exe.with_name(exe.name + ".new")
-        subprocess.run([CLANG64 / "llvm-strip.exe", "--strip-all", "-o", tmp, qemu], check=True)
-        os.replace(tmp, exe)
-        stamp.write_text(source, encoding="utf-8")
-        print(f"  {exe} ({exe.stat().st_size / 2**20:.0f} MiB, stripped from {qemu.stat().st_size / 2**20:.0f} MiB)")
+    place_stripped(qemu, dest / "qemu-system-aarch64.exe", placed, "--strip-all")
     for dll in dll_closure(qemu):
         place(dll, dest / dll.name, placed)
     for name in ("COPYING", "COPYING.LIB"):
@@ -248,6 +260,8 @@ def main():
     parser.add_argument("--app", type=Path, default=WORKSPACE.parent / "Warwin", help="the user folder")
     parser.add_argument("--qemu", type=Path, default=Path(os.environ.get("WARWIN_QEMU") or QEMU))
     parser.add_argument("--no-build", action="store_true", help="use the existing launcher and USB/IP exporter builds")
+    parser.add_argument("--compress-create", action="store_true",
+                        help="compress runtime/create in place on NTFS (requires a volume that supports it)")
     options = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Windows only")
@@ -271,6 +285,8 @@ def main():
         placed = set()
         package(runtime / name, placed)
         prune(runtime / name, placed)
+    if options.compress_create:
+        subprocess.run(["compact.exe", "/C", "/S", "/Q"], cwd=runtime / "create", check=True)
     for name in ("phones", "screenshots", "logs", "downloads"):
         (app / name).mkdir(exist_ok=True)
     for name in parts:
