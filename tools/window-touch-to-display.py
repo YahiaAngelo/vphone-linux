@@ -62,6 +62,7 @@ class DesktopCapture:
         self.lines = queue.SimpleQueue()
         self.frequency = None
         self.frames = []
+        self.latest_change = None
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -78,7 +79,10 @@ class DesktopCapture:
             self.frequency = int(fields[0])
         else:
             stamp = int(first) * 1_000_000_000 // self.frequency
-            self.frames.append((stamp, int(fields[0]), fields[1]))
+            frames = self.frames
+            if not frames or frames[-1][2] != fields[1]:
+                self.latest_change = stamp
+            frames.append((stamp, int(fields[0]), fields[1]))
 
     def wait_baseline(self):
         while not self.frames:
@@ -93,6 +97,17 @@ class DesktopCapture:
                 self._parse(self.lines.get_nowait())
             except queue.Empty:
                 return
+
+    def wait_quiet(self, timeout=4.0):
+        """Wait for inertia or animation from the preceding gesture, without posting inputs."""
+        deadline = il.now_ns() + int(timeout * 1e9)
+        quiet_ns = QUIET_NS + 50_000_000
+        while True:
+            self.collect()
+            now = il.now_ns()
+            if now >= deadline or now - self.latest_change >= quiet_ns:
+                return
+            time.sleep(.05)
 
 
 def trace_window(stream, start, end):
@@ -286,6 +301,7 @@ def main():
             input_trace.seek(0, 2)  # disregard boot and warm-up activity
             for i in range(a.samples):
                 time.sleep(.55)
+                capture.wait_quiet()
                 if bounds(window, a.roi) != region:
                     raise RuntimeError("phone moved or resized during capture")
                 window.posts.clear()

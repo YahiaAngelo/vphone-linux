@@ -798,9 +798,10 @@ DXGI Desktop Duplication reports the desktop presentation's QPC timestamp, not w
 helper reads it back. This measures compositor-visible pixels, not physical scan-out or
 panel response. Trials with no response, an already changing image, a missing input report
 or accumulated desktop presentations before the first change are listed separately.
-The JSON keeps each trial's posts, input trace, and desktop hashes so the medians, p95s
-and maxima can be checked. The p95 of per-trial maximum changed-desktop frame gaps is not
-`warwin-bench.py`'s p95 of per-second longest guest-frame gaps. For notched wheel choose
+The JSON keeps each trial's posts, input trace, desktop hashes and other-host CPU load.
+Compare fresh-boot arms from the same session and exclude materially different host loads.
+The p95 of per-trial maximum changed-desktop frame gaps is not `warwin-bench.py`'s p95 of
+per-second longest guest-frame gaps. For notched wheel choose
 `--workload wheel`; for keyboard, focus a guest text field and choose `--workload keys`
 with a region containing the field instead of running `--prepare-settings`. The keyboard
 workload also traces a 15-character burst at 12 ms per character, separately from display timing.
@@ -813,6 +814,10 @@ correlation, not an independently attributed swapchain delay. The HID-to-frame
 interval can include guest event handling, guest rendering and GPU work. QEMU
 stores the guest's xHCI `IMOD` writes, but its interrupt-raise path does not consult
 that register; setting it lower would not make this virtual controller notify faster.
+`info usb` on final-1 showed usb-touchscreen on the controller's full-speed hub (12 Mb/s,
+`bInterval=4` means 4 ms), and usb-kbd attached directly at high speed (480 Mb/s,
+`bInterval=7` means 8 ms on its boot interface). `bInterval=1` requests 1 ms and 125 µs
+respectively; those are advertised periods, not measurements of guest service time.
 
 Re-matching the earlier 1x controls traces (`D:/warwin/dev/logs/controls2/`) with the
 window-pixel-to-HID coordinate conversion: five 125 Hz drags delivered all 200 callbacks,
