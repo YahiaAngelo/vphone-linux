@@ -1094,3 +1094,34 @@ drivers. The Windows compatibility list uses prelinked cloudOS 26.1–26.4 beta 
 iOS 18.6 also needs an older Metal driver and the matching ABI adapter; iOS 17.7's
 upstream desktop experiment has no compatible Metal driver. See
 [Earlier iOS versions](CREATE-ON-WINDOWS.md#earlier-ios-versions).
+
+## Windows TCG post-lock profile
+
+The profiled iOS 26.6.2 guestbench pair in `logs/perf/tcgcore-ab1` used the same
+25-second sampler window per arm. The earlier TcgCore exception and TLB work-queue
+changes lowered sampled vCPU kernel CPU time from 7.84 to 5.67 seconds; vCPU user
+time was 25.56 vs. 25.19 seconds. Thread sampling also captures parked threads, so
+exclude `windows-wait` when ranking flat samples. In the tuned arm, generated
+code was 61.0% of the remaining samples, page walk/fill functions 4.4%, the
+victim TLB lookup 3.0%, TB lookup and branch helpers 2.8%, all atomic lookup/RMW
+helpers 2.4%, and crypto/CRC helpers 0.22%. These are profile shares, not speedups.
+
+Two independent, Windows-only QEMU experiments are off by default:
+
+- `VPHONE_ATOMIC_FAST=1`: an aligned atomic RMW whose read/write TLB tags both
+  match exactly needs no full-entry metadata load. Dirty, watched, unaligned,
+  MMIO and subpage accesses still use the original helper path. A synthetic
+  host model measured 4.325 → 3.195 ns per clean lookup; this excludes guest
+  compilation and is not a result for iOS or the actual atomic instruction.
+- `VPHONE_TLB_MIN_BITS=11`: set a 2,048-entry minimum in active MMU modes when
+  resizing, vs. the existing 1,024 floor. It does not enlarge modes at startup.
+  A direct-map model of 1,024 deliberately aliasing pages produced 262,144 →
+  1,024 main TLB misses; contiguous pages gave 1,024 in both cases. This is an
+  adversarial example, not a measured conflict rate. Actual win depends on the
+  addresses iOS uses, the victim hit rate, and the cost of flushing larger tables.
+
+Do not add a branch to skip scans of freshly emptied victim TLBs without first
+measuring the hit/miss mix. A Windows host model was 26% faster with all tables
+empty, but 19% to 53% slower with 25% to 75% of tables empty and randomly
+interleaved. No production change to the victim scan was retained.
+
