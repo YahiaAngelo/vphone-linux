@@ -34,19 +34,32 @@ from windows_vm import CLANG64, INFERNO_MUX, QEMU, restore_tree
 from warwin_paths import (APFS_TOOLS, DOWNLOADS, PACKAGED, RCODESIGN, RESTORE_EXE, ROMS as ROM_DIR, SETUP_CACHE,
                           SEVEN_ZIP, vphone_cli, workspace_path)
 
+# The default pairing; setup/data/compatibility.json lists the others (`--list`).
 DEVICE = "iPhone17,3"
 IOS = "26.6.2"
-# name, bytes, SHA-256, URL (Apple's CDN; the firmware is never redistributed, only downloaded).
-FIRMWARE = {
-    "iphone": ("iPhone17,3_26.6.2_23G90_Restore.ipsw", 11254382122,
-               "8c730c684c00c0f149d6654cdbbdab29be2ace8dc3a79dac8582f098245aaae1",
-               "https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/"
-               "iPhone17,3_26.6.2_23G90_Restore.ipsw"),
-    "cloudos": ("cloudOS-26.4-23E5207q.ipsw", 1199454323,
-                "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64",
-                "https://updates.cdn-apple.com/private-cloud-compute/"
-                "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64"),
+COMPATIBILITY = SETUP / "data/compatibility.json"
+# The cloudOS of every pairing Windows creates: the GPU driver creation verifies (b5d95b38) is
+# this cloudOS's, read from its System volume image.
+CLOUDOS = "26.4-23E5207q"
+# name -> bytes, SHA-256, URL of Apple's files verified on Windows (Apple's CDN; the firmware is
+# never redistributed, only downloaded). Other restores come from vphone-cli's firmware catalog
+# (the same CDN URLs) and are checked by size and BuildManifest.
+PINNED = {
+    "iPhone17,3_26.6.2_23G90_Restore.ipsw": (
+        11254382122, "8c730c684c00c0f149d6654cdbbdab29be2ace8dc3a79dac8582f098245aaae1",
+        "https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/"
+        "iPhone17,3_26.6.2_23G90_Restore.ipsw"),
+    "iPhone17,3_27.0.1_24A446_Restore.ipsw": (
+        12343857610, "fc87bb9da8c03d0154d87531950f4a170195f6663ee5208653fa7a26bafb9469",
+        "https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/"
+        "iPhone17,3_27.0.1_24A446_Restore.ipsw"),
+    f"cloudOS-{CLOUDOS}.ipsw": (
+        1199454323, "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64",
+        "https://updates.cdn-apple.com/private-cloud-compute/"
+        "c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64"),
 }
+# The lowest display scale a pairing's iOS renders correctly (compatibility.json's notes).
+MIN_SCALE = {"iPhone19,4": 3}
 RELEASE = "2.17.1"
 RELEASE_ZIP = f"VPhone-{RELEASE}.zip"
 RELEASE_SIZE = 43422675
@@ -60,6 +73,8 @@ ROMS = {
     "OpenSEP.bin": "92690b9c7e900ec0054271dbbc0444ee2d8567c8d41d3a2e491ba011e2b08b12",
 }
 STEPS = ("sanity", "bundle", "firmware", "gpu-driver", "prepare", "patch", "restore", "cfw", "booted")
+# The device and iOS a creation was started with ("iPhone17,3 27.0.1"); a resumed run keeps them.
+PAIRING = ".create-pairing"
 BUNDLE = "AppleParavirtGPUMetalIOGPUFamily.bundle"
 MODULE = "AppleParavirtGPUMetalIOGPUFamily"
 GPU_PATH = Path("Volume1/System/Library/Extensions") / BUNDLE
@@ -265,6 +280,61 @@ def reset_storage(vm):
                 raise ctypes.WinError(ctypes.get_last_error())
 
 
+def pairings():
+    """compatibility.json's pairings Windows creates, in its order, each with "deviceName":
+    iPhone and iPad restores over cloudOS 26.4 (23E5207q) with the standard patch preset. The
+    others need a macOS kernelcache linker, a research-board cloudOS or a non-iOS preset."""
+    data = json.loads(COMPATIBILITY.read_text(encoding="utf-8"))
+    names = {d["id"]: d.get("name", d["id"]) for d in data["devices"]}
+    return [dict(p, deviceName=names.get(p["device"], p["device"])) for p in data["pairings"]
+            if p.get("ipsw") and p.get("cloudOS") == CLOUDOS and p.get("preset") == "standard"
+            and not p.get("unsupported") and not p.get("requiresMacBuilder")
+            and p["device"].startswith(("iPhone", "iPad"))]
+
+
+def tested(pairing):
+    if pairing.get("windowsTested"):
+        return "tested on Windows"
+    if pairing.get("linuxTested"):
+        return "tested on Linux, not yet on Windows"
+    return "tested on macOS only"
+
+
+def min_scale(device, ios):
+    """iOS 27 does not go below 2x; some devices need their 3x."""
+    return max(MIN_SCALE.get(device, 1), 2 if int(ios.split(".")[0]) >= 27 else 1)
+
+
+def list_pairings(choices, tsv):
+    if tsv:
+        # For Warwin.exe: device, its name, iOS version, build, tested, 1 for the default.
+        for p in choices:
+            print("\t".join((p["device"], p["deviceName"], p["osVersion"], p["build"], tested(p),
+                             "1" if (p["device"], p["osVersion"]) == (DEVICE, IOS) else "0")))
+        return
+    print(f"Windows creates these pairings (all over cloudOS {CLOUDOS}); * is the default:")
+    for p in choices:
+        mark = "*" if (p["device"], p["osVersion"]) == (DEVICE, IOS) else " "
+        scale = min_scale(p["device"], p["osVersion"])
+        print(f"  {mark} --device {p['device']:<11} --ios {p['osVersion']:<7} {p['deviceName']:<20} "
+              f"build {p['build']:<9} {tested(p)}" + (f"; {scale}x display or larger" if scale > 1 else ""))
+
+
+def catalog_url(cli, env, device, name):
+    """Apple's URL of the restore IPSW `name` in vphone-cli's firmware catalog, or None."""
+    out = subprocess.run([*cli, "fw", "catalog", "--json", "--device", device], capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=600, env=env)
+    if out.returncode or "{" not in out.stdout:
+        raise RuntimeError(f"vphone-cli fw catalog failed: {(out.stderr or out.stdout).strip()[-300:]}")
+    data = json.loads(out.stdout[out.stdout.index("{"):])
+    for entry in (data, *data.get("devices", ())):
+        for pairing in entry.get("pairings", ()):
+            url = (pairing.get("ios") or {}).get("url", "")
+            if urlsplit(url).path.rsplit("/", 1)[-1] == name:
+                return url
+    return None
+
+
 class Creator:
     def __init__(self, options):
         self.options = options
@@ -296,7 +366,7 @@ class Creator:
             self.env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp))
         self.work = self.path / ".cfw-work"
         self.image_tried = False      # static_gpu runs at most once per run
-        self.inputs = {key: self.resolve_ipsw(key, getattr(options, key)) for key in FIRMWARE}
+        self.inputs = {key: self.resolve_ipsw(key, getattr(options, key)) for key in ("iphone", "cloudos")}
 
     def loop(self):
         gfx, gfx3 = self.path / "gfx-res", self.path / "gfx-res.3x"
@@ -403,21 +473,38 @@ class Creator:
         self.cmd.note(f"record vsock CID {self.vm.cid} in {self.path / 'cid'}")
         if not self.dry:
             (self.path / "cid").write_text(f"{self.vm.cid}\n", encoding="ascii", newline="\n")
+        self.cmd.note(f"record {self.options.device} iOS {self.options.ios} in {self.path / PAIRING}")
+        if not self.dry:
+            (self.path / PAIRING).write_text(f"{self.options.device} {self.options.ios}\n", encoding="ascii",
+                                             newline="\n")
 
     def resolve_ipsw(self, key, value):
-        """(path, URL or None, bytes or None, SHA-256 or None) of one IPSW input."""
-        name, size, sha256, pinned_url = FIRMWARE[key]
+        """(path, URL or None, bytes or None, SHA-256 or None, catalog) of one IPSW input. A
+        listed restore that is not pinned has no URL yet (catalog True): fetch_ipsw finds it in
+        vphone-cli's firmware catalog when it has to download it."""
+        name = self.options.ipsw if key == "iphone" else f"cloudOS-{CLOUDOS}.ipsw"
+        size, sha256, pinned_url = PINNED.get(name, (None, None, None))
         if value and urlsplit(value).scheme not in ("https", "http"):
             path = Path(value).resolve()
-            return (path, None, *((size, sha256) if path.name == name else (None, None)))
+            return (path, None, *((size, sha256) if path.name == name else (None, None)), False)
         if value and value != pinned_url:
             remote_name = urlsplit(value).path.rsplit("/", 1)[-1]
             if not remote_name.lower().endswith(".ipsw"):
                 remote_name = f"{key}-{hashlib.sha256(value.encode()).hexdigest()[:12]}.ipsw"
-            return (DOWNLOADS / remote_name, value, *((size, sha256) if remote_name == name else (None, None)))
-        return DOWNLOADS / name, pinned_url, size, sha256
+            return (DOWNLOADS / remote_name, value, *((size, sha256) if remote_name == name else (None, None)),
+                    False)
+        return DOWNLOADS / name, pinned_url, size, sha256, not pinned_url
 
-    def fetch_ipsw(self, path, url, size, sha256):
+    def fetch_ipsw(self, path, url, size, sha256, catalog):
+        if catalog and (self.dry or not existing(path)):
+            self.cmd.note(f"find {path.name} in vphone-cli's firmware catalog (Apple's download URL)")
+            if self.dry:
+                url = f"<catalog URL of {path.name}>"
+            else:
+                url = catalog_url(self.cli, self.env, self.options.device, path.name)
+                if not url:
+                    raise ValueError(f"vphone-cli's firmware catalog has no {path.name}; pass --iphone with "
+                                     "its URL or path")
         if url and size is None and not self.dry:
             # An unpinned URL: the server's length.
             try:
@@ -997,8 +1084,9 @@ def interrupted(*_):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default=os.environ.get("DEVICE", DEVICE))
-    parser.add_argument("--ios", default=os.environ.get("IOS", IOS))
+    parser.add_argument("--device", default=os.environ.get("DEVICE"),
+                        help=f"the device to emulate (default {DEVICE}; see --list)")
+    parser.add_argument("--ios", default=os.environ.get("IOS"), help=f"the iOS version (default {IOS}; see --list)")
     parser.add_argument("--iphone", "--ipsw", default=os.environ.get("IPSW_PATH") or os.environ.get("IPSW_URL"),
                         help="iPhone IPSW path or URL")
     parser.add_argument("--cloudos", default=os.environ.get("CLOUDOS_IPSW_PATH") or os.environ.get("CLOUDOS_IPSW_URL"),
@@ -1023,27 +1111,43 @@ def main():
     parser.add_argument("--migration-timeout", type=int, default=os.environ.get("VPHONE_MIGRATION_TIMEOUT", "0"))
     parser.add_argument("--trim", action="store_true", default=os.environ.get("TRIM") == "1")
     parser.add_argument("--no-window", action="store_true")
-    parser.add_argument("--list", action="store_true", help="list the pinned Windows pairing")
+    parser.add_argument("--list", action="store_true", help="list the devices and iOS versions Windows creates")
+    parser.add_argument("--tsv", action="store_true", help="with --list: tab-separated lines for Warwin.exe")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without writing or running commands")
     args = parser.parse_args()
+    choices = pairings()
     if args.list:
-        print(f"{DEVICE} iOS {IOS} (23G90), cloudOS 26.4 (23E5207q)")
+        list_pairings(choices, args.tsv)
         return
     if sys.platform != "win32" and not args.dry_run:
         parser.error("native Windows is required")
-    if (args.device, args.ios) != (DEVICE, IOS) and not args.iphone:
-        parser.error("non-default device or iOS requires an explicit --iphone IPSW path or URL")
-    if args.ios.startswith("27.") and args.scale == 1:
-        print("warning: iOS 27 does not go below 2x; using scale 2", file=sys.stderr)
-        args.scale = 2
+    name = args.name or f"vphone-{(args.device or DEVICE).replace(',', '-')}-{(args.ios or IOS).replace('.', '')}"
+    if not args.vm_dir and (Path(name).name != name or name.startswith(".")):
+        parser.error("--name must be a VM directory name, not a path; use --vm-dir for paths")
+    args.vm = (args.vm_dir or args.library / name).resolve()
+    # A started creation continues with its own device and iOS (Warwin.exe resumes without them).
+    recorded = args.vm / PAIRING
+    if recorded.is_file():
+        device, ios = recorded.read_text(encoding="ascii").split()
+        if (args.device or device, args.ios or ios) != (device, ios):
+            parser.error(f"{args.vm} is being created as {device} iOS {ios}; pass those or another --name")
+        args.device, args.ios = device, ios
+    args.device, args.ios = args.device or DEVICE, args.ios or IOS
+    pairing = next((p for p in choices if (p["device"], p["osVersion"]) == (args.device, args.ios)), None)
+    if not pairing and not args.iphone:
+        parser.error(f"Windows does not create {args.device} iOS {args.ios} (see --list); pass --iphone with "
+                     "an IPSW path or URL to try another restore")
+    if pairing and not pairing.get("windowsTested"):
+        print(f"warning: {args.device} iOS {args.ios} is {tested(pairing)}", file=sys.stderr)
+    args.ipsw = pairing["ipsw"] if pairing else None
+    if args.scale < (low := min_scale(args.device, args.ios)):
+        print(f"warning: {args.device} iOS {args.ios} needs a {low}x display or larger; using scale {low}",
+              file=sys.stderr)
+        args.scale = low
     if not 3 <= args.cid < (1 << 32) - 1:
         parser.error("--cid must be between 3 and 4294967294")
     if min(args.restore_timeout, args.boot_timeout, args.shutdown_timeout) <= 0 or args.migration_timeout < 0:
         parser.error("timeouts must be positive (migration permits 0 for unlimited)")
-    name = args.name or f"vphone-{args.device.replace(',', '-')}-{args.ios.replace('.', '')}"
-    if not args.vm_dir and (Path(name).name != name or name.startswith(".")):
-        parser.error("--name must be a VM directory name, not a path; use --vm-dir for paths")
-    args.vm = (args.vm_dir or args.library / name).resolve()
     if not args.vm.name or args.vm.name.startswith("."):
         parser.error("the VM directory name must not start with '.'")
     args.cache = args.cache.resolve()

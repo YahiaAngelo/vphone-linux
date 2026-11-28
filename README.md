@@ -61,16 +61,32 @@ The first time, Warwin sets everything up for you and shows each step as it goes
   the normal Windows terminal.
 - **Checks.** A graphics card with a Vulkan driver (it stops with a plain explanation if there is
   none), about 60 GB of free disk space, and whether Apple's and GitHub's servers answer.
-- **Your first iPhone.** With no phone yet, it offers to set one up (and starts by itself after 15
-  seconds): it downloads iOS 26.6.2 and cloudOS 26.4 from Apple into `downloads\` (about 12 GB,
-  resumable, checked by size and SHA-256), reads Apple's graphics driver out of the cloudOS image,
-  prepares and patches the firmware, installs iOS, adds Warwin's helpers and boots it.
+- **Your first iPhone.** With no phone yet, it asks **which iOS** to set up and takes the default,
+  iOS 26.6.2 on an iPhone 16, by itself after 15 seconds. It downloads that iOS and cloudOS 26.4
+  from Apple into `downloads\` (12-14 GB, resumable, checked by size and, for the versions tested
+  on Windows, SHA-256), reads Apple's graphics driver out of the cloudOS image, prepares and
+  patches the firmware, installs iOS, adds Warwin's helpers and boots it.
   That takes 2–3 hours, mostly installing iOS inside the emulated iPhone (measured on a Ryzen 7
   5800X: installing iOS 31 min, adding Warwin's helpers 75 min). Press `q` or close the window at any time: the next start continues
   from the last finished step.
 
 Tip: if you already have Apple's two `.ipsw` files, copy them into `downloads\` first to skip the
 download (they are still checked).
+
+### iOS versions
+
+| iOS | Device | On Windows |
+|---|---|---|
+| **26.6.2** (default) | iPhone 16 (iPhone17,3) | tested |
+| 27.0.1 | iPhone 16 (iPhone17,3) | tested on Linux |
+| 27.0 | iPhone 16 (iPhone17,3) | tested on macOS |
+| 27.0.1, 26.6.2 | iPhone 17 Pro (iPhone18,1), iPad mini A17 Pro (iPad16,1) | tested on macOS |
+| 27.0.1 | iPhone 17 Pro Max (iPhone18,2), iPhone 18 Pro (iPhone19,2) | tested on macOS |
+| 27.1 | iPhone Duo (iPhone19,4) | tested on Linux; 3x display only |
+
+iOS 27 runs at 2x or 3x (it does not go below 2x). The full list, with builds, is
+`python setup\create-phone.py --list`. To add another phone later, pick **New phone…** at the
+end of the Display menu; each phone keeps its own iOS, shown in the phone list.
 
 After that, `Warwin.exe` starts your iPhone in about two minutes and leaves it unlocked on the
 Home Screen. While it runs, the Warwin window shows live stats; press:

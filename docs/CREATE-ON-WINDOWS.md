@@ -40,12 +40,23 @@ In PowerShell, from the checkout:
 ```powershell
 python setup/create-phone.py --name myphone --dry-run
 python setup/create-phone.py --name myphone
+python setup/create-phone.py --list
+python setup/create-phone.py --name ios27 --device iPhone17,3 --ios 27.0.1
 ```
 
 This defaults to **iPhone17,3 / iOS 26.6.2 (23G90)** with **cloudOS 26.4 (23E5207q)**, scale 1x,
-and vsock CID 3. Run with `--list` to see the pinned pairing. Other inputs are not verified on
-Windows; a different `--device` or `--ios` requires `--iphone`. `--scale` accepts 1, 2 or 3;
-iOS 27 is raised to 2x if 1x is requested. Use `--no-window` to keep graphics attached without a
+and vsock CID 3. `--device ID --ios VERSION` picks another pairing from
+`setup/data/compatibility.json`; `--list` prints the ones Windows creates: iPhone and iPad
+restores with the standard patch preset over cloudOS 26.4 (23E5207q), whose GPU driver creation
+verifies (`windowsTested` marks the pairings proven end to end on Windows). Restores Windows has
+verified are pinned by size and SHA-256 in `create-phone.py`; the others are looked up in
+`vphone-cli fw catalog` (Apple's CDN URLs) and checked by size and BuildManifest. A bundle records
+its pairing in `.create-pairing`, so a resumed run keeps it (Warwin.exe resumes without
+`--ios`). `--iphone PATH|URL` still forces any restore. `--scale` accepts 1, 2 or 3; iOS 27 is
+raised to 2x and iPhone19,4 to 3x if less is requested. iOS 27 pairings need the restore ramdisk
+seal patch (`restoreramdisk-boot-apfs_sha3_hash`), which on Windows reads and replaces
+`apfs_sealvolume` inside the ramdisk with `apfs-inject --get/--put` (no APFS mount, no admin).
+Use `--no-window` to keep graphics attached without a
 window, or `--trim` to apply the optional trimmed service profile at first boot.
 
 Boots with graphics use a 2 GiB QEMU translation cache and the TCG switches of the Linux launcher
@@ -79,10 +90,10 @@ python setup/create-phone.py --name myphone --through patch `
   --cloudos ../firmware/cloudOS-26.4-23E5207q.ipsw
 ```
 
-Both options also accept HTTP(S) URLs. The defaults reuse `../firmware` or download from
-[Apple's iOS CDN](https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/iPhone17,3_26.6.2_23G90_Restore.ipsw)
-and [Apple's cloudOS CDN](https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64)
-into `../cache/ipsws`. Downloads use resumable `.part` files and are checked for size and a
+Both options also accept HTTP(S) URLs. The defaults reuse `../firmware` or download into it from
+Apple's CDN: the pinned restores (e.g. [iOS 26.6.2](https://updates.cdn-apple.com/2026SummerFCS/29d685ce-f70d-45a0-9823-b1cd115f3927/iPhone17,3_26.6.2_23G90_Restore.ipsw))
+and [cloudOS](https://updates.cdn-apple.com/private-cloud-compute/c0ecdb4b310cf5239ab2b248dd3098eec297dc5aa3bbe6ada27273262b0b8b64),
+or the URL `vphone-cli fw catalog` gives for another pairing. Downloads use resumable `.part` files and are checked for size and a
 readable `BuildManifest.plist` before being promoted. On a cold release cache the creator
 verifies the official [VPhone 2.17.1 release ZIP](https://github.com/Lakr233/vphone-cli/releases/tag/2.17.1)
 against its published SHA-256 and extracts the guest resources, patch presets and recipes

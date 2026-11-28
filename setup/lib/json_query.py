@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "compatibility.json"
-FLAGS = {"linuxTested": "linux-tested", "macTested": "mac-tested",
+FLAGS = {"linuxTested": "linux-tested", "macTested": "mac-tested", "windowsTested": "windows-tested",
          "requiresMacBuilder": "needs-mac-builder", "recommended": "recommended"}
 
 def load():

@@ -3,7 +3,7 @@
     "schemaVersion": 1,
     "source": "https://github.com/Lakr233/vphone-cli/blob/main/Documents/Guides/compatibility.md",
     "syncedAt": "2026-10-26",
-    "comment": "Device + firmware pairings vphone-linux can create. linuxTested = verified end-to-end on a Linux host; presets are vphone-cli vm create presets."
+    "comment": "Device + firmware pairings vphone-linux can create. linuxTested = verified end-to-end on a Linux host; windowsTested = verified end-to-end with setup/create-phone.py on Windows; presets are vphone-cli vm create presets."
   },
   "devices": [
     {
@@ -70,6 +70,7 @@
       "extraPatches": [],
       "linuxTested": true,
       "macTested": true,
+      "windowsTested": true,
       "recommended": true,
       "note": "Verified end to end on Linux (restore, CFW, boot, home screen); runs at 1x."
     },
