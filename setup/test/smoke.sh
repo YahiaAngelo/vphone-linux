@@ -16,6 +16,28 @@ if command -v shellcheck >/dev/null; then
   shellcheck -x --severity=style $(find "$VSETUP_ROOT" -name '*.sh' -type f) || status=1
 fi
 python3 "$VSETUP_ROOT/lib/json_query.py" validate || status=1
+python3 - "$VSETUP_ROOT" <<'PY' || status=1
+from pathlib import Path
+import subprocess
+import sys
+
+setup = Path(sys.argv[1])
+creator = [sys.executable, "-B", str(setup / "create-phone.py")]
+lines = subprocess.check_output([*creator, "--list", "--tsv"], text=True).splitlines()
+rows = [line.split("\t") for line in lines]
+assert all(len(row) == 6 for row in rows), "incompatible Warwin.exe menu format"
+assert [(row[0], row[2]) for row in rows if row[5] == "1"] == [("iPhone17,3", "26.6.2")]
+pairings = {(row[0], row[2]): row[3] for row in rows}
+assert len(pairings) == len(rows), "ambiguous Windows iOS choice"
+assert pairings["iPhone17,3", "26.5"] == "23F77"
+assert pairings["iPhone18,1", "26.5.1"] == "23F81"
+assert pairings["iPhone17,3", "18.6.2"] == "22G100"
+assert ("iPhone17,3", "26.5.1") not in pairings and ("iPhone11,6", "18.6") not in pairings
+
+query = [sys.executable, "-B", str(setup / "lib/json_query.py")]
+linux = subprocess.check_output([*query, "find", "iPhone17,3", "26.5"], text=True)
+assert linux.split("\t")[1] == "26.5-23F75", "Windows beta pairing changed the Linux choice"
+PY
 bash "$VSETUP_ROOT/test/display-density.sh" || status=1
 "$VSETUP_ROOT/create-vm.sh" --list >/dev/null || status=1
 "$VSETUP_ROOT/test/cfw-work-parent.sh" || status=1
