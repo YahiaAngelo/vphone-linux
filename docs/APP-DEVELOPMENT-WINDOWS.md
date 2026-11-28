@@ -383,17 +383,21 @@ profile-disabled Store jobs and rebooting. All three sampled Apple hosts
 resolved and accepted guest TCP/443 in both boots. This rules out those
 launchd overrides as a sufficient fix for that guest. No account was entered.
 
-A follow-up trace with the Store jobs enabled saw the App Store complete TLS and
-load configuration from `bag.itunes.apple.com`. It did not show the product page
-loading or establish why that page failed. The guest clock agreed with the host
+A follow-up trace with the Store jobs enabled saw the App Store complete TLS
+and receive HTTP 200 over HTTP/3 for configuration from `bag.itunes.apple.com`.
+The app also fetched its interface assets from Apple's CDN. Neither result
+establishes why the product page failed. The guest clock agreed with the host
 within one second at capture.
 
 The standard guest also loads `libsigninfix.dylib`, which suppresses some
 native sign-in sheets, including Media & Purchases. This is separate from
 storefront connectivity. [Upstream made the hook optional](https://github.com/Lakr233/vphone-cli/pull/753)
-under `system-apps-cfw-signin_sheets`; changing the patch selection alone does
-not change an installed guest. Turning it off does not establish that Apple's
-servers will accept sign-in or authorize downloads.
+under `system-apps-cfw-signin_sheets`; changing the selection alone does not
+change an installed guest. On a fresh scratch phone installed with the hook
+off, Settings → Apple Account → Sign in Manually opened Apple's email or phone
+number form. The signed-out Store still showed **Cannot Connect** on the
+product page after its first-launch prompts were dismissed. No account was
+entered, so sign-in, authorization and downloads remain unverified.
 
 For supported Apple services on Windows, [iCloud.com](https://www.icloud.com/)
 offers [web access to Photos, Drive, Mail, and more](https://support.apple.com/en-us/105119)
