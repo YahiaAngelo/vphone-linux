@@ -1249,10 +1249,10 @@ to its interrupt); `tools/vgpu-trace-analyze.py` counts them as host busy.
 iOS 26.6.2 has a native `AppleVirtualPlatformPowerSource` driver that matches PCI
 `106b:1a07`. The opt-in QEMU device uses that interface instead of overlaying the status bar,
 interposing Settings, or creating a guest polling daemon. It samples
-`GetSystemPowerStatus` every five running seconds. On the desktop host, 750,000 API reads
-(including Python FFI overhead) took 0.625 µs/read median across three 250,000-read samples;
-the sample itself costs roughly 0.0000125% of one host core at that period. This is not a
-measurement of total emulator idle cost.
+`GetSystemPowerStatus` every five running seconds. On the desktop host, the direct Win32
+call took 0.330 µs/read median across five 50,000-read samples (0.296–0.341 µs); with Python
+FFI overhead it took 0.625 µs/read. The native call costs roughly 0.0000066% of one host core
+at that period. This is not a measurement of total emulator idle cost.
 
 Do not change QEMU's `-rtc` to local time to fix the status bar. The virtual hardware RTC
 already carries UTC; iOS applies its own IANA zone for display. Nor can an RTC offset undo
