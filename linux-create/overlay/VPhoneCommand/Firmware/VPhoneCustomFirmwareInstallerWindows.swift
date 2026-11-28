@@ -449,14 +449,21 @@ extension VPhoneCustomFirmwareInstaller {
             let path = environment.first { $0.key.uppercased() == "PATH" }?.value ?? ""
             VPhoneWindowsGuestTransport.set(&serverEnvironment, "Path", path.isEmpty ? clang64 : "\(clang64);\(path)")
         }
+        let commands = [server, "--", VPhoneWindowsFiles.win32Path(image.path)]
         let session: VPhoneSFTPSession
         do {
-            session = try VPhoneSFTPSession(
-                arguments: [server, "--", VPhoneWindowsFiles.win32Path(image.path)],
-                environment: serverEnvironment,
-            )
+            session = try VPhoneSFTPSession(arguments: commands, environment: serverEnvironment)
         } catch {
             throw ValidationError("apfs-sftp-server could not serve \(image.lastPathComponent): \(error)")
+        }
+        // APFS decoding and the pipe are served by one thread per process.
+        // The staged image is read-only and each server pins it with a
+        // deny-write/deny-delete handle; all sessions see the same volume.
+        if let value = environment["WARWIN_SETUP_APFS_LANES"], let lanes = Int(value), lanes > 1 {
+            let childEnvironment = serverEnvironment
+            session.enablePool(size: min(lanes, 8), report: { print("  [cryptex APFS] \($0)") }) {
+                try VPhoneSFTPSession(arguments: commands, environment: childEnvironment)
+            }
         }
         do {
             let root = try VPhoneConfinedDirectory.remote(session: session, path: "/")

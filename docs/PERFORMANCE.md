@@ -585,6 +585,21 @@ SFTP server that advertises `limits@openssh.com` already negotiates a larger
 payload, so raising the window without checking that limit is not a new
 transport. No CFW throughput or first-boot timing improvement is claimed here.
 
+**Read-only APFS source lanes for CFW.** The host's cryptex APFS SFTP server
+was single-process even though the guest side and its dyld mirror work in
+parallel. `WARWIN_SETUP_APFS_LANES=4` lets the existing SFTP pool start four
+independent processes reading the same pinned image. On the host, using
+the actual native server with warm-up, 72 MiB across 24 SSH ramdisk files
+took **0.426 / 0.449 s** with one server and **0.165 / 0.154 s** with
+four (2.74× at the median). On **7.05 MiB** across 14 sealed iOS 26.6.2
+AppOS files, it took **0.064 / 0.051 s** and **0.019 / 0.019 s**.
+Per-file SHA-256 matched in every arm; process startup was outside that
+timing. These are host read A/Bs, not end-to-end cryptex copy. Seek a gain
+in the **114 s** historical dyld mirror, which mostly reads local APFS, not in
+the guest-bound SSH write. Keep this off until measured on the actual
+SystemOS mirror and a complete CFW run has passed. Logs:
+`dev/tmp/FirstRun-apfs-warm.log`, `dev/tmp/FirstRun-appos-abba.log`.
+
 ### Guest kernel, GXF monitors and the host hypervisor (2026-11-27)
 
 Findings from reading the `apple-gxf` CPU, the GXF/SPRR emulation and the boot chain, plus
