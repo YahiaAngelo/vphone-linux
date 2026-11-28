@@ -211,21 +211,28 @@ impl<'a> Guest<'a> {
         Ok(enable)
     }
 
-    pub fn swipe_edge(&self, timeout: Duration) -> io::Result<()> {
-        self.rpc("input.touch", json!({"phase":"down","x":0.5,"y":swipe_y(0),"edge":2}), timeout)?;
+    pub fn swipe_edge(&self, timeout: Duration, until: Option<Instant>) -> io::Result<()> {
+        // Leave time to release the contact even when a move runs into the boot deadline.
+        let release = Duration::from_millis(250);
+        let touch = |phase: &str, i| {
+            let wait = until.map_or(timeout, |end| timeout.min(end.saturating_duration_since(Instant::now()).saturating_sub(release)));
+            if wait.is_zero() { return Err(io::Error::new(io::ErrorKind::TimedOut, "edge swipe timed out")); }
+            self.rpc("input.touch", json!({"phase":phase,"x":0.5,"y":swipe_y(i),"edge":2}), wait)
+        };
+        touch("down", 0)?;
         let moves = || -> io::Result<()> {
             for i in 1..=12 {
                 thread::sleep(Duration::from_millis(30));
-                self.rpc("input.touch", json!({"phase":"move","x":0.5,"y":swipe_y(i),"edge":2}), timeout)?;
+                touch("move", i)?;
             }
             Ok(())
         };
         let result = moves();
         let cleanup = Guest::new(self.path);
         let (guest, timeout) = if cancelled(self.cancel).is_ok() {
-            (self, timeout)
+            (self, until.map_or(timeout, |end| timeout.min(end.saturating_duration_since(Instant::now()).max(release))))
         } else {
-            (&cleanup, Duration::from_millis(250))
+            (&cleanup, release)
         };
         let up = guest.rpc("input.touch", json!({"phase":"up","x":0.5,"y":swipe_y(12),"edge":2}), timeout);
         result.and(up.map(|_| ()))

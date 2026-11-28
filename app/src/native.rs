@@ -153,12 +153,55 @@ fn settled(watch: &mut BootWatch<'_>, guest: &Guest<'_>, wait: Duration) -> io::
     }
 }
 
-fn unlock(run: &vm::Run, watch: &mut BootWatch<'_>, budget: Duration, out: &Emitter) -> io::Result<()> {
+fn swipe_until_unlocked(watch: &mut BootWatch<'_>, guest: &Guest<'_>, until: Instant,
+    probe_timeout: Duration, out: &Emitter) -> io::Result<bool> {
+    let remaining = || until.saturating_duration_since(Instant::now());
+    while !remaining().is_zero() {
+        watch.alive()?;
+        // vphoned can be healthy before SpringBoard starts, and snapshot replies can be late.
+        let probe = guest.lock(remaining().min(probe_timeout)).and_then(|lock| {
+            let state = guest.rpc("notify.state", json!({"name":SPRINGBOARD}), remaining().min(probe_timeout))?;
+            Ok((lock, state["state"].as_u64().is_some_and(|value| value != 0)))
+        });
+        if let Ok((lock, startup_finished)) = probe {
+            if lock["passcode_enabled"].as_bool() == Some(true) || remaining().is_zero() { break; }
+            if locked(&lock) {
+                if screen_off(&lock) {
+                    let left = remaining();
+                    if home(guest, left.min(timeout(3)), left.min(timeout(8))).unwrap_or(false)
+                        && startup_finished && !remaining().is_zero() {
+                        return Ok(true);
+                    }
+                } else if guest.swipe_edge(timeout(5), Some(until)).is_ok()
+                    && settled(watch, guest, remaining().min(timeout(4)))?
+                    && startup_finished && !remaining().is_zero() {
+                    step(out, "unlocked by a vphoned edge swipe");
+                    return Ok(true);
+                }
+                continue;
+            }
+            // Before finishedstartup the snapshot can incorrectly read "unlocked and lit".
+            if startup_finished && unlocked(&lock) { return Ok(true); }
+        }
+        sleep_until(Duration::from_millis(500), until, watch.cancel)?;
+    }
+    Ok(false)
+}
+
+fn unlock(run: &vm::Run, watch: &mut BootWatch<'_>, budget: Duration, loop_end: Option<Instant>,
+    out: &Emitter) -> io::Result<()> {
     step(out, "unlocking the screen");
     let guest = run.guest().with_cancel(watch.cancel);
     let started = Instant::now();
     let deadline = started + budget;
     let mut first_home_end = started + timeout(60);
+    // Match the Python launcher's default-on switch: only an exact "0" disables this path.
+    if let Some(loop_end) = loop_end.map(|end| end.min(deadline))
+        && Instant::now() < loop_end
+        && !std::env::var_os("WARWIN_UNLOCK_LOOP").is_some_and(|value| value == "0") {
+        step(out, "waiting for the Lock Screen, then swiping up from its bottom edge");
+        if swipe_until_unlocked(watch, &guest, loop_end, timeout(15), out)? { return Ok(()); }
+    }
     let mut initial = initial_lock(watch, &guest, budget.min(timeout(30)))?;
     if unlocked(&initial) { return Ok(()); }
     if locked(&initial) && initial["passcode_enabled"].as_bool() == Some(false) {
@@ -168,7 +211,7 @@ fn unlock(run: &vm::Run, watch: &mut BootWatch<'_>, budget: Duration, out: &Emit
         }
         if locked(&initial) && initial["screen_off"].as_bool() == Some(false) {
             step(out, "trying a vphoned edge swipe on the Lock Screen");
-            if guest.swipe_edge(timeout(3)).is_ok() && settled(watch, &guest, timeout(3))? {
+            if guest.swipe_edge(timeout(3), None).is_ok() && settled(watch, &guest, timeout(3))? {
                 step(out, "unlocked by a vphoned edge swipe");
                 return Ok(());
             }
@@ -193,7 +236,7 @@ fn unlock(run: &vm::Run, watch: &mut BootWatch<'_>, budget: Duration, out: &Emit
                 let _ = guest.rpc("input.button", json!({"name":"wake"}), timeout(30));
                 sleep_until(timeout(2), deadline, watch.cancel)?;
             }
-            let attempt = if qmp { qmp_swipe(run, watch.cancel) } else { guest.swipe_edge(timeout(5)) };
+            let attempt = if qmp { qmp_swipe(run, watch.cancel) } else { guest.swipe_edge(timeout(5), None) };
             if let Err(e) = attempt { last = Some(e); }
             if settled(watch, &guest, deadline.saturating_duration_since(Instant::now()).min(timeout(10)))? {
                 step(out, &format!("unlocked by a {label}"));
@@ -206,8 +249,8 @@ fn unlock(run: &vm::Run, watch: &mut BootWatch<'_>, budget: Duration, out: &Emit
         last.map(|e| format!("; last error: {e}")).unwrap_or_default())))
 }
 
-fn unlock_for_boot(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Result<()> {
-    match unlock(run, watch, timeout(600), out) {
+fn unlock_for_boot(run: &vm::Run, watch: &mut BootWatch<'_>, loop_end: Instant, out: &Emitter) -> io::Result<()> {
+    match unlock(run, watch, timeout(600), Some(loop_end), out) {
         Ok(()) => { step(out, "screen is unlocked"); Ok(()) }
         Err(e) if e.kind() == io::ErrorKind::TimedOut => {
             warn(out, &format!("iOS is up but {e}; swipe up in the window"));
@@ -217,7 +260,7 @@ fn unlock_for_boot(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> i
     }
 }
 
-fn watchdog(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Result<()> {
+fn watchdog(run: &vm::Run, watch: &mut BootWatch<'_>, loop_end: Instant, out: &Emitter) -> io::Result<()> {
     let g = run.guest().with_cancel(watch.cancel);
     let domain = "com.apple.springboard";
     let current = g.rpc("settings.get", json!({"domain":domain,"key":WATCHDOG}), timeout(120))?;
@@ -234,7 +277,7 @@ fn watchdog(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Resu
         if e.kind() != io::ErrorKind::TimedOut { return Err(e); }
         warn(out, &e.to_string());
     }
-    unlock_for_boot(run, watch, out)
+    unlock_for_boot(run, watch, loop_end, out)
 }
 
 fn network(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Result<()> {
@@ -260,6 +303,7 @@ fn network(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Resul
 }
 
 pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Result<()> {
+    let unlock_loop_end = Instant::now() + timeout(150);
     let vm = vm_config::resolve(path)?;
     let active = vm::active(&vm)?;
     check_cancel(out.cancel())?;
@@ -320,8 +364,8 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Res
                 If this repeats, see {}", HEALTH / 60, dir.join("qemu.log").display())));
         }
         guest_up = true;
-        unlock_for_boot(&run, &mut watch, out)?;
-        watchdog(&run, &mut watch, out)?;
+        unlock_for_boot(&run, &mut watch, unlock_loop_end, out)?;
+        watchdog(&run, &mut watch, unlock_loop_end, out)?;
         network(&run, &mut watch, out)?;
         check_cancel(out.cancel())?;
         if !run.launch.headless { fs::File::create(dir.join(vm::PAUSE_READY))?; }
@@ -383,7 +427,7 @@ pub fn glass(dir: &Path, toggle: bool, out: &Emitter) -> io::Result<()> {
             if let Err(e) = wait {
                 if e.kind() != io::ErrorKind::TimedOut { return Err(e); }
             }
-            unlock(&run, &mut watch, timeout(300), out)?;
+            unlock(&run, &mut watch, timeout(300), None, out)?;
             Ok(enabled)
         })();
         if restore_pause && crate::status::alive(dir) {
@@ -401,7 +445,7 @@ mod tests {
     use crate::job::{Event, Job, Log};
     use crate::vm::test_support::*;
     use socket2::{Domain, SockAddr, Socket, Type};
-    use std::io::Read;
+    use std::io::{Read, Write};
     use std::net::TcpStream;
     use std::sync::{Arc, Mutex};
 
@@ -430,6 +474,71 @@ mod tests {
                 _ => assert!(started.elapsed() < Duration::from_secs(150), "shutdown hung"),
             }
         }
+    }
+
+    #[test]
+    fn unlock_retries_a_late_snapshot_and_swipes_after_startup() {
+        let (_scratch, run) = scratch();
+        fs::write(run.join("state.json"), "{}").unwrap();
+        let path = run.join("v.sock");
+        let listener = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        listener.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+        listener.listen(4).unwrap();
+        let server = thread::spawn(move || {
+            let rpc = |method, result: Option<Value>| {
+                let (sock, _) = listener.accept().unwrap();
+                sock.set_read_timeout(Some(timeout(3))).unwrap();
+                let mut wire = BufReader::new(TcpStream::from(sock));
+                let mut line = String::new();
+                wire.read_line(&mut line).unwrap();
+                assert_eq!(line, "CONNECT 1339\n");
+                wire.get_mut().write_all(b"OK 7\n").unwrap();
+                let mut length = None;
+                loop {
+                    line.clear();
+                    assert_ne!(wire.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" { break; }
+                    if let Some(value) = line.strip_prefix("Content-Length: ") {
+                        length = Some(value.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut body = vec![0; length.unwrap()];
+                wire.read_exact(&mut body).unwrap();
+                let request: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request["method"], method);
+                if let Some(result) = result {
+                    let body = json!({"result":result}).to_string();
+                    write!(wire.get_mut(), "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+                } else {
+                    // No response: keep the socket open until the guest helper times out.
+                    assert_eq!(wire.read(&mut [0]).unwrap(), 0);
+                }
+                request
+            };
+            let unlocked = json!({"lock":{"locked":false,"screen_off":false}});
+            rpc("device.snapshot", None);
+            rpc("device.snapshot", Some(unlocked.clone()));
+            assert_eq!(rpc("notify.state", Some(json!({"state":0})))["params"]["name"], SPRINGBOARD);
+            rpc("device.snapshot", Some(json!({"lock":{"locked":true,"screen_off":false}})));
+            assert_eq!(rpc("notify.state", Some(json!({"state":1})))["params"]["name"], SPRINGBOARD);
+            for phase in ["down"].into_iter().chain(["move"; 12]).chain(["up"]) {
+                let req = rpc("input.touch", Some(json!({})));
+                assert_eq!(req["params"]["phase"], phase);
+                assert_eq!(req["params"]["edge"], 2);
+            }
+            rpc("device.snapshot", Some(unlocked));
+        });
+        let log: Log = Arc::new(Mutex::new(None));
+        let mut job = Job::native("unlock", &log, move |out| {
+            let mut watch = BootWatch::new(&run, out.cancel());
+            let guest = Guest::new(&path).with_cancel(out.cancel());
+            assert!(swipe_until_unlocked(&mut watch, &guest, Instant::now() + timeout(6),
+                Duration::from_millis(500), out)?);
+            Ok(())
+        }).unwrap();
+        assert!(matches!(job.next(timeout(7)), Some(Event::Out(line)) if line.contains("unlocked by a vphoned edge swipe")));
+        assert!(matches!(job.next(timeout(1)), Some(Event::Exit(Some(0)))));
+        server.join().unwrap();
     }
 
     #[test]
