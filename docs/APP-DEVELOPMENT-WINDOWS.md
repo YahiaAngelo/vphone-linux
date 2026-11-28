@@ -160,11 +160,11 @@ change ("can change the volume only if the current route has volume control"): t
 audio device yet; `warwin-sim.py ui button volume-up` sets the level through vphoned instead.
 Rotation has no HID usage and stays with `warwin-sim.py` (`display.rotation`).
 
-**Latency** (2026-11-27, final-1 at 1x, `VPHONE_INPUT_TRACE` and `tools/input-latency.py`): a
-posted mouse message reaches QEMU's touch callback in 0.1 ms (median), and the guest takes the
-touchscreen report 0.2–0.3 ms later, at the host's event rate (125 Hz mouse: one report every
-8 ms; 1000 Hz: about 250 reports/s, the newest position each). The guest's first frame after a
-drag starts moving was reported 80–245 ms later, and frames run at 24–60 fps during a drag.
+**Latency** (2026-11-27, final-1 at 1x): posted mouse messages reach QEMU's touch callback in
+about 0.1 ms. Matching the callback's coordinates to the HID report, five 125 Hz drags had a
+0.10 ms median and 0.13 ms p95 callback-to-report time, with one report per update. At 1000 Hz
+the pending motion can be replaced by a newer position, with about 250 reports/s. The first guest
+frame after a drag starts moving was reported 80–245 ms later, at 24–60 fps during a drag.
 That trace marks a guest frame notification; it does not say when visibly changed pixels reached
 the Windows desktop. For that distinction use `tools/window-touch-to-display.py`, which compares
 desktop frames in the phone window on the same clock as the posted input and HID trace.

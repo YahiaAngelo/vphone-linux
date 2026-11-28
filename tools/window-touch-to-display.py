@@ -8,6 +8,7 @@ PostMessage only. The display timestamp is DXGI's QPC LastPresentTime, not an op
 scan-out measurement. Raw desktop hashes contain no pixel data and the ROI is configurable.
 """
 import argparse
+from collections import deque
 import ctypes
 import importlib
 import json
@@ -144,6 +145,10 @@ def input_stages(trace, workload, down, trigger, guest_mode):
 
 def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
     cb, sync, report = input_stages(trace, workload, down, trigger, guest_mode)
+    release = None
+    if workload == "keys" and report is not None:
+        release = next((t for t, k, a in trace if t > report and k == "kbd-rep"
+                        and "1b" not in a[1:3]), None)
     guest = [t for t, k, _ in trace if k == "frame" and trigger <= t <= end]
     # Include the last baseline; skip desktop compositor presents that didn't change this ROI.
     changed = [b[0] for a, b in zip(frames, frames[1:]) if a[2] != b[2]]
@@ -157,7 +162,8 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
               "no_visible_change" if first is None else "change_before_hid" if first < report else "ok")
     candidates = [t for t in guest if report is not None and t >= report and (first is None or t <= first)]
     return {"status": status, "trigger_ns": trigger, "first_change_ns": first, "callback_ns": cb,
-            "sync_ns": sync, "report_ns": report, "guest_frames_before_first_change_ns": candidates,
+            "sync_ns": sync, "report_ns": report, "key_release_report_ns": release,
+            "guest_frames_before_first_change_ns": candidates,
             "first_guest_frame_after_hid_ns": next((t for t in guest if report is not None and t >= report), None),
             "changed_desktop_gap_ns": [b - a for a, b in zip(response, response[1:])],
             "touch_callbacks": sum(k == "touch-cb" for _, k, _ in trace),
@@ -170,16 +176,17 @@ def trial_result(trace, frames, workload, down, trigger, end, guest_mode):
 def aggregate(trials):
     ok = [trial for trial in trials if trial["status"] == "ok"]
 
-    def between(a, b):
-        return distribution([r[b] - r[a] for r in ok if r[a] is not None and r[b] is not None])
+    def between(a, b, rows):
+        return distribution([r[b] - r[a] for r in rows if r[a] is not None and r[b] is not None])
 
-    return {"post_to_first_changed_desktop_ms": between("trigger_ns", "first_change_ns"),
-            "post_to_callback_ms": between("trigger_ns", "callback_ns"),
-            "callback_to_hid_enqueue_ms": between("callback_ns", "sync_ns"),
-            "hid_enqueue_to_report_ms": between("sync_ns", "report_ns"),
-            "callback_to_report_ms": between("callback_ns", "report_ns"),
-            "hid_to_first_guest_frame_notification_ms": between("report_ns", "first_guest_frame_after_hid_ns"),
-            "hid_to_first_changed_desktop_ms": between("report_ns", "first_change_ns"),
+    return {"post_to_first_changed_desktop_ms": between("trigger_ns", "first_change_ns", ok),
+            "post_to_matched_callback_ms": between("trigger_ns", "callback_ns", trials),
+            "callback_to_hid_enqueue_ms": between("callback_ns", "sync_ns", trials),
+            "hid_enqueue_to_report_ms": between("sync_ns", "report_ns", trials),
+            "callback_to_report_ms": between("callback_ns", "report_ns", trials),
+            "key_press_report_to_release_report_ms": between("report_ns", "key_release_report_ns", trials),
+            "hid_to_first_guest_frame_notification_ms": between("report_ns", "first_guest_frame_after_hid_ns", ok),
+            "hid_to_first_changed_desktop_ms": between("report_ns", "first_change_ns", ok),
             "first_guest_frame_before_desktop_delta_ms": distribution([
                 r["first_change_ns"] - r["guest_frames_before_first_change_ns"][0] for r in ok
                 if r["guest_frames_before_first_change_ns"]]),
@@ -201,9 +208,31 @@ def gesture(w, workload, i, drag_hz):
         il.do_wheel(w, w.at(0.5, 0.5), sign, 120, 16, False, False, False)
         down = trigger = next(t for t, m, _ in w.posts if m == il.WM_MOUSEWHEEL)
     else:
-        il.do_keys(w, "x", 30)
+        # Post a physical X down/up; independent of the host's current keyboard layout.
+        w.key("x", True, (0x58, 0x2D, 0))
+        w.key("x", False, (0x58, 0x2D, 0))
         down = trigger = next(t for t, m, _ in w.posts if m == il.WM_KEYDOWN)
     return down, trigger
+
+
+def key_burst_stats(trace):
+    """Match ordinary key-downs in FIFO order; modifier traffic can delay those reports."""
+    pending = deque()
+    delays = []
+    previously_down = set()
+    for t, kind, args in trace:
+        if kind == "key-cb" and args[1] == "1" and int(args[0], 16) < 0xe0:
+            pending.append((t, args[0]))
+        elif kind == "kbd-rep":
+            down = set(args[1:3]) - {"0"}
+            pressed = down - previously_down
+            while pending and pending[0][1] in pressed:
+                posted, key = pending.popleft()
+                pressed.remove(key)
+                delays.append(t - posted)
+            previously_down = down
+    return {"press_callback_to_report_ms": distribution(delays), "matched": len(delays),
+            "unmatched": len(pending)}
 
 
 def main():
@@ -243,6 +272,7 @@ def main():
 
     a.out.parent.mkdir(parents=True, exist_ok=True)
     trials = []
+    burst = None
     with a.trace.open(encoding="ascii") as input_trace, subprocess.Popen(
             [str(a.capture.resolve()), *map(str, region)], stdout=subprocess.PIPE,
             text=True, creationflags=subprocess.CREATE_NO_WINDOW) as proc:
@@ -268,6 +298,15 @@ def main():
                 trial.update(posts=window.posts[:], trace=trace)
                 trials.append(trial)
                 print(f"{i + 1}/{a.samples}: {trial['status']}", flush=True)
+            if a.workload == "keys":
+                window.posts.clear()
+                text, gap_ms = "Hello World 123", 12
+                start = il.now_ns()
+                il.do_keys(window, text, gap_ms)
+                time.sleep(1)
+                trace = trace_window(input_trace, start, il.now_ns())
+                burst = dict(key_burst_stats(trace), text=text, gap_ms=gap_ms,
+                             posts=window.posts[:], trace=trace)
         finally:
             proc.terminate()
             capture.reader.join()
@@ -275,6 +314,8 @@ def main():
               "trace": str(a.trace.resolve()), "region": region, "roi": a.roi,
               "guest": window.guest, "client": window.client(), "qpc_frequency": capture.frequency,
               "summary": aggregate(trials), "desktop_frames": capture.frames, "trials": trials}
+    if burst is not None:
+        result["key_burst"] = burst
     a.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result["summary"], indent=1))
     if not any(r["status"] == "ok" for r in trials):

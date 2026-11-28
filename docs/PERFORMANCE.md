@@ -754,7 +754,8 @@ The JSON keeps each trial's posts, input trace, and desktop hashes so the median
 and maxima can be checked. The p95 of per-trial maximum changed-desktop frame gaps is not
 `warwin-bench.py`'s p95 of per-second longest guest-frame gaps. For notched wheel choose
 `--workload wheel`; for keyboard, focus a guest text field and choose `--workload keys`
-with a region containing the field instead of running `--prepare-settings`.
+with a region containing the field instead of running `--prepare-settings`. The keyboard
+workload also traces a 15-character burst at 12 ms per character, separately from display timing.
 
 In QEMU, `touch-cb` is the window thread, `touch-sync` is HID enqueue, and `touch-rep`
 is when the device makes the report available to the xHCI transfer. A subsequent
@@ -764,6 +765,15 @@ correlation, not an independently attributed swapchain delay. The HID-to-frame
 interval can include guest event handling, guest rendering and GPU work. QEMU
 stores the guest's xHCI `IMOD` writes, but its interrupt-raise path does not consult
 that register; setting it lower would not make this virtual controller notify faster.
+
+Re-matching the earlier 1x controls traces (`D:/warwin/dev/logs/controls2/`) with the
+window-pixel-to-HID coordinate conversion: five 125 Hz drags delivered all 200 callbacks,
+with callback-to-report median/p95/max **0.10/0.13/3.50 ms**. Two 1000 Hz drags delivered
+203 reports from 544 callbacks (about 250/s), **0.10/2.01/3.20 ms** for the moves that
+survived coalescing. The keyboard is different: the earlier 12 ms `Hello World 123`
+burst delivered all 15 presses but the median/p95/max to the press report was
+**61.72/89.48/89.48 ms** (`new-keys.trace`). Queued key-down and key-up reports cannot
+be coalesced the way touch positions can.
 
 ## Windows package size
 
