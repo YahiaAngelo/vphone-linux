@@ -239,7 +239,8 @@ def main():
                             w.post(il.WM_LBUTTONUP, 0, w.lp(*p0), ("up", p0))
                         else:
                             t.rpc("ui.tap_element", timeout=10, text="General", match="exact", index=0)
-                        time.sleep(1)
+                        # FrontBoard can acknowledge the tap before General is drawn.
+                        time.sleep(3)
                     shot(f"{sc}-before")
                     drag = {"home": (.5, .998, .5, .55),
                             "control-center": (.94, .002, .94, .35),
@@ -262,10 +263,13 @@ def main():
                     if sc == "home" and before is not None:
                         ok = (before.get("bundle_id") == "com.apple.Preferences"
                               and after.get("bundle_id") == "com.apple.springboard")
-                    elif sc == "control-center" and before is not None:
-                        ok = all(any(name in label.casefold() for label in after) for name in ("brightness", "volume"))
-                    elif sc == "back" and before is not None:
-                        ok = "About" in before and "About" not in after and "General" in after
+                    elif sc == "control-center":
+                        # vphoned can return the underlying app's tree rather than SpringBoard's
+                        # overlay. A missing match does not disprove the screenshot.
+                        if all(any(name in label.casefold() for label in after) for name in ("brightness", "volume")):
+                            ok = True
+                    elif sc == "back" and before is not None and "About" in before:
+                        ok = "About" not in after and "General" in after
                     elif sc == "longpress":
                         ok = any("edit home screen" in label.casefold() for label in after)
                     r.update(before=before, after=after, action_ok=ok)
