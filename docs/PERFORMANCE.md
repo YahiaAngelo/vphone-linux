@@ -531,6 +531,70 @@ This was not a full CFW or Home Screen boot test. Logs: `ssh-ab-retry.log` (tran
 SHA-256 and guest stop), `ssh-ab-samples.log` (source offsets and hashes), and
 `ssh-{round}-{lane}.log` (negotiated SSH algorithms) under the same probe directory.
 
+### Guest kernel, GXF monitors and the host hypervisor (2026-11-27)
+
+Findings from reading the `apple-gxf` CPU, the GXF/SPRR emulation and the boot chain, plus
+host probes. None of the QEMU changes below has a paired final-1 A/B yet: the VM queue did not
+reach this work in its session. They are on the QEMU fork's `agent-KernelDeep` branch, every
+behaviour change behind a switch whose default is the old behaviour.
+
+- **Pointer authentication already costs nothing.** `apple-gxf` sets `pauth-noop`
+  (`target/arm/cpu64.c`): ID_AA64ISAR1.API reads 0xF and `PAUTH_ACTIVE` never enters the TB flags
+  (`tcg/hflags.c`), so `PAC*`/`AUT*` translate to nothing and `BRAA`/`RETAB`/`BLRAA` branch to the
+  register unchanged (`auth_branch_target`); only `XPAC*` strips. No QARMA runs, so QARMA3 or
+  `pauth-impdef` cannot gain anything. iOS boots with it because `APSTS_EL1.MKEYVld` reads 1
+  (`vresearch101.c`) and a no-op `AUT` accepts every pointer, including any signed off-VM.
+- **A GEXIT on vCPU 0 read guest memory for a log line it rarely prints.** `HELPER(gexit)` read
+  255 bytes at `x1` through `cpu_memory_rw_debug` (a software page walk) on every GEXIT of
+  cpu0, with or without `-d guest_errors`, to log a handful of them. `VPHONE_GXF_EXIT_READ=0`
+  reads only when guest errors are logged. Not measured.
+- **Apple's unknown system registers took the BQL.** vresearch101's sink for the
+  implementation-defined `S3_<op1>_C15_*` registers is per-vCPU storage, but it was
+  `ARM_CP_IO`: each access took the BQL and ended the TB. `VPHONE_IMPDEF_IO=0` drops both. The
+  sink's first-use bitmap is now read before its atomic, and the SPRR write handlers' shared log
+  counters count only when guest errors are logged (both pure logging bookkeeping). Which of
+  these registers XNU touches per exception is what `VPHONE_SYSREG_STATS` with
+  `VPHONE_KSTATS` (below) shows; not measured yet.
+- **ERET and exception entry take the BQL.** `HELPER(exception_return)` locks it twice per ERET
+  for the EL-change hooks (the PMU's, and the GICv3 CPU interface's, which every TCG CPU
+  registers though it only matters with EL2/EL3), and `cpu_handle_exception` locks it for every
+  synchronous exception (SVC, aborts, GENTER). Handed to the TCG work (accel/tcg owner).
+- **Windows x64 `longjmp` restores MXCSR.** QEMU's `siglongjmp` on Windows is UCRT
+  `longjmp(_setjmp(env, NULL))`; a probe (`D:/warwin/dev/tmp/KernelDeep/ljmxcsr.c`, CLANG64)
+  set round-toward-zero plus inexact (MXCSR `0x7fa0`) and read `0x1f80` after the jump. With
+  `VPHONE_NATIVE_FP` the host MXCSR holds the guest's rounding mode and its not-yet-folded FPSR
+  flags, so every `cpu_loop_exit` (each syscall, abort, GENTER) dropped those flags and reverted
+  the rounding mode to the one at `cpu_exec` entry. Linux's `siglongjmp` leaves MXCSR alone.
+  Handed to the TCG work, which now saves MXCSR before the jump.
+- **GENTER through a helper** (`VPHONE_GENTER_FAST=1`, default off): SPTM/TXM calls enter GL1
+  in `HELPER(genter)` with `arm_cpu_do_interrupt()`'s own entry code instead of raising an
+  exception (no longjmp, no `cpu_handle_exception`). This is the hottest security path; before
+  any default change it needs equal guestbench checksums, boot to unlock, Settings/Home sweeps,
+  an app install and launch, and a 15-minute session with no panic. Not measured.
+- **`VPHONE_KSTATS=<seconds>`** (diagnostic, `target/arm/tcg/vphone-kstats.c`): each vCPU stamps
+  the host TSC at every level change, and a thread prints per vCPU the cores spent in EL0, EL1,
+  GL0 (TXM), GL1 (SPTM) and halted in WFI, the rates of exceptions by kind and source level,
+  ERETs, GEXITs and WFI halts, the TLB flushes the GXF/SPRR emulation causes (eret into or out of
+  GL0, SPRR permission changes, and same-value SPRR writes it skips), the busiest GENTER
+  selectors (`x16`) with the time until their GEXIT, and the `VPHONE_SYSREG_STATS` table when
+  that is on. `D:/warwin/dev/tmp/KernelDeep/kstats-summary.py QEMU_LOG [BENCH_JSON] [IDLE_JSON]`
+  averages it per warwin-bench window; `kdab.py` and `hold1.sh` there run the diagnostic boot
+  and the paired A/B with a settled 150 s idle window per arm.
+- **Kernel serial output costs nothing after boot.** The patched iBEC's boot-args are
+  `serial=3 -v debug=0x2014e` (vphone-cli `IBootPatcher.bootArgs`; DB_PRT and DB_KPRT send
+  kernel printf to the PL011, which the launcher writes to `qemu.log`). Six final-1 runs logged
+  91-109 KB of guest console text over 4.5-14.6 minutes, 91 KB of it by the end of boot: about
+  25 bytes/s afterwards, one MMIO write per byte.
+- **The Windows host runs under Hyper-V (reported, not changed).** Virtualization-Based Security
+  is running (`Win32_DeviceGuard.VirtualizationBasedSecurityStatus = 2`) with Memory Integrity
+  (HVCI: `SecurityServicesRunning = {2}`, `HypervisorEnforcedCodeIntegrity\Enabled = 1`), so
+  Windows is Hyper-V's root partition (`HypervisorPresent = True`). Mode-based execution control
+  is available (`AvailableSecurityProperties` includes 7: AMD GMET on Zen 3), which keeps HVCI's
+  own overhead low. TCG does not use the hypervisor, but under VBS host memory goes through
+  nested paging and cross-core wakeups through the hypervisor. Measuring the cost needs Memory
+  Integrity off and a reboot (admin, a system setting), so it was not measured. Probe:
+  `D:/warwin/dev/tmp/KernelDeep/hostvirt.ps1`.
+
 ### GPU stack vphone-next4 (release check, 2026-11-09)
 
 The release's GPU stack (reims-vgpu `310da07`, metal2vulkan `8279756`) against v0.4's (reims-vgpu
