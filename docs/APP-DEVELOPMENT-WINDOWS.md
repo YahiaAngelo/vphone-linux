@@ -242,8 +242,11 @@ Lock Screen. `app-switcher` is a swipe up from the bottom edge that rests before
 as vphoned edge touches: from the plain touchscreen SpringBoard starts no system gesture.
 `screen.screenshot` reads black for a few seconds while the switcher animates.
 Text typed before a field has focus is lost: tap the field, wait for it, then `ui type` (or
-`--paste`). Right after an app launches, `ui describe` can fail with `AX element query failed
-(-25216)` for a few seconds; retry.
+`--paste`). RunningBoard can report an app foregrounded before it answers accessibility queries.
+Set `WARWIN_AX_RETRY=1` to opt in to bounded backoff for the transient `AX element query failed`
+(`-25215`/`-25216`) reply in `ui describe`, `ui tap-element` and `ui wait`. A tap is retried only
+when the guest reports that element lookup failed before it could tap; transport timeouts are
+not retried. A failed query does not satisfy `ui wait --gone`.
 
 ### Unlock on Windows boots
 

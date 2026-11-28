@@ -12,6 +12,15 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
+class VphonedError(ValueError):
+    """An explicit error reply from vphoned, not a transport or decode failure."""
+
+    def __init__(self, path, status, error):
+        self.status = status
+        self.error = error
+        super().__init__(f"{path}: {error} (HTTP {status})")
+
+
 def connect(cid, target=None, timeout=120):
     if not target:
         uds = Path(os.environ.get("VSOCK_DIR", "/tmp/vphone-vsock")) / f"{cid}.sock"
@@ -64,7 +73,7 @@ def request(cid, target, method, path, body=None, *, timeout=120, content_type="
     if not isinstance(result, dict):
         raise ValueError(f"{path}: expected a vphoned JSON object")
     if code != 200 or "error" in result:
-        raise ValueError(f"{path}: {result.get('error', result)} (HTTP {code})")
+        raise VphonedError(path, code, result.get("error", result))
     return result
 
 

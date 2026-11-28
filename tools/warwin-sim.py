@@ -37,7 +37,7 @@ sys.dont_write_bytecode = True
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "setup" / "lib"))
-from vphoned_client import connect, request, rpc
+from vphoned_client import VphonedError, connect, request, rpc
 from windows_setup import DEVICES, QMP, VM, Commands, lock_state, read_steps, unlock_guest
 
 START_VM = TOOLS.parent / "setup" / "warwin.py"
@@ -229,9 +229,46 @@ def compact(element):
     return out
 
 
+def _ax_rpc(t, method, timeout=90, **params):
+    """Retry only an explicit, pre-action flat AX list failure, never an ambiguous dispatch."""
+    if os.environ.get("WARWIN_AX_RETRY") != "1":
+        return t.rpc(method, timeout=timeout, **params)
+
+    # IcliKit queries the verified foreground app's flat AX list before selecting
+    # or tapping. AX can be unready even after RunningBoard reports the app foregrounded.
+    # Do not turn a failed query into an empty tree (in particular for wait_gone).
+    start = time.monotonic()
+    wait_ms = params.get("timeout_ms")
+    budget = timeout if wait_ms is None else wait_ms / 1000
+    delays = iter((0.25, 0.5, 1.0, 2.0))
+    elapsed = 0
+    while True:
+        try:
+            result = t.rpc(method, timeout=timeout - elapsed, **params)
+        except VphonedError as exc:
+            error = exc.error
+            if (exc.status != 400 or not isinstance(error, dict) or error.get("code") != "failed"
+                    or error.get("message") not in ("AX element query failed (-25215)",
+                                                    "AX element query failed (-25216)")):
+                raise
+            delay = next(delays, None)
+            if delay is None or time.monotonic() - start + delay >= budget:
+                raise
+            time.sleep(delay)
+            elapsed = time.monotonic() - start
+            if elapsed >= budget:
+                raise
+            if wait_ms is not None:
+                params["timeout_ms"] = wait_ms - int(elapsed * 1000)
+        else:
+            if wait_ms is not None and elapsed:
+                result["waited_ms"] += int(elapsed * 1000)
+            return result
+
+
 def describe_ui(t, clickable_only=False, max_elements=500):
     """The frontmost app's visible accessibility elements, compacted (ui.tree, flat)."""
-    tree = t.rpc("ui.tree", timeout=90, visible_only=True, clickable_only=clickable_only, max_elements=max_elements)
+    tree = _ax_rpc(t, "ui.tree", visible_only=True, clickable_only=clickable_only, max_elements=max_elements)
     return {"pid": tree.get("pid"), "count": tree.get("count"), "truncated": bool(tree.get("truncated")),
             "elements": [compact(e) for e in tree.get("elements") or []]}
 
@@ -261,15 +298,15 @@ def tap_element(t, text=None, identifier=None, role=None, match="contains", inde
     params = {k: v for k, v in (("text", text), ("identifier", identifier), ("role", role)) if v}
     if not params.keys() & {"text", "identifier"}:
         raise ValueError("pass a label text or an identifier")
-    return t.rpc("ui.tap_element", timeout=90, match=match, index=index, **params)
+    return _ax_rpc(t, "ui.tap_element", match=match, index=index, **params)
 
 
 def wait_element(t, text=None, identifier=None, gone=False, timeout=10.0, role=None, match="contains"):
     params = {k: v for k, v in (("text", text), ("identifier", identifier), ("role", role)) if v}
     if not params.keys() & {"text", "identifier"}:
         raise ValueError("pass a label text or an identifier")
-    return t.rpc("ui.wait_gone" if gone else "ui.wait", timeout=timeout + 60, match=match,
-                 timeout_ms=int(timeout * 1000), **params)
+    return _ax_rpc(t, "ui.wait_gone" if gone else "ui.wait", timeout=timeout + 60, match=match,
+                  timeout_ms=int(timeout * 1000), **params)
 
 
 def press_button(t, name):
