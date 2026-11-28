@@ -409,6 +409,31 @@ An IPv4-only comparison reached TLS but did not display a product and
 did not reproduce the same session exchange in the capture window.
 These observations do not identify a kernel fault or isolate the cause.
 
+### Native activation and push
+
+On the signed-out, untrimmed iOS 26.6.2 scratch guest, `apsd`,
+`identityservicesd`, and the Apple Account services were enabled and running.
+After the host clock relay brought the guest within 10 ms of the host at the
+sample, guest IPv4 DNS and TCP connects to Apple's push courier succeeded on
+[ports 5223 and 443](https://support.apple.com/en-us/102266). That was a
+transport check, not a push registration.
+
+`apsd` still could not obtain the guest's activation identity.
+`mobileactivationd` reported `Failed to copy identity: -25300` (item not found);
+`identityservicesd` reported a missing push token. The local activation patch
+in the scratch phone's firmware receipt lets the guest reach the Home Screen;
+it does not issue a server-backed identity. Neither reboot, an enabled
+launchd job, nor an open Apple Account sign-in form proves native activation.
+This trace does not prove that the missing identity alone caused the Store's
+HTTP 500, or that other service failures have the same cause.
+
+Do not use a personal Apple Account to diagnose this state. The next positive
+control is an Apple-issued activation identity for the guest itself and a
+successful native APNs registration. An Xcode development provisioning
+profile signs an app; it does not activate the device. Apple's documented
+[iCloud identity for VMs](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines)
+applies to eligible macOS guests on Apple silicon, not an iOS guest on Windows.
+
 ### Browse the public App Store without an account
 
 Run `python tools/warwin-sim.py app-store-search "Signal" --country US` on the
