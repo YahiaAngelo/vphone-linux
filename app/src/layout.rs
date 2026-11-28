@@ -30,9 +30,11 @@ fn checkout(dir: &Path) -> Option<PathBuf> {
     [dir.to_path_buf(), dir.join("warwin")].into_iter().find(|d| d.join("setup/warwin.py").is_file())
 }
 
+/// Whether to boot and drive phones through the Python launcher and supervisor instead of the
+/// native ones: WARWIN_PYTHON=1 (or WARWIN_NATIVE=0).
 pub fn python_fallback() -> bool {
     env::var_os("WARWIN_PYTHON").is_some_and(|value| value == "1")
-        || !env::var_os("WARWIN_NATIVE").is_some_and(|value| value == "1")
+        || env::var_os("WARWIN_NATIVE").is_some_and(|value| value == "0")
 }
 
 fn dev_python(scripts: &Path) -> Option<PathBuf> {

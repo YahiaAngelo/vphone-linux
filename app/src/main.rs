@@ -46,8 +46,8 @@ const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
     missing, Warwin installs Rio's official portable build there (per-user, no administrator).\n\
     WARWIN_RIO=PATH uses that rio.exe; WARWIN_RIO=none never uses Rio (this console instead);\n\
     WARWIN_RIO=own uses only Warwin's own copy (installing it when missing).\n\
-    WARWIN_NATIVE=1 opts into native boot and everyday controls for existing phones.\n\
-    WARWIN_PYTHON=1 forces the original Python launcher and supervisor.\n\
+    Existing phones boot and run through Warwin's native launcher and supervisor;\n\
+    WARWIN_PYTHON=1 (or WARWIN_NATIVE=0) uses the original Python ones instead.\n\
     WARWIN_SETUP_PROGRESS=1 shows measured progress and named stages during phone creation.\n\
     .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 

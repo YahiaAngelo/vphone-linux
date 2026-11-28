@@ -1095,10 +1095,12 @@ or the creation scripts load those binaries.
 
 ## Native Windows launcher
 
-`WARWIN_NATIVE=1` starts an existing phone at its saved display scale through a Rust launcher
+Warwin.exe starts an existing phone at its saved display scale through a Rust launcher
 worker and a detached Rust supervisor (`Warwin.exe --supervise`). QEMU is the only child the
 supervisor owns. The normal-boot arguments and environment follow the Python launcher's.
-Python remains the default during rollout; `WARWIN_PYTHON=1` explicitly forces it. First setup,
+`WARWIN_PYTHON=1` (or `WARWIN_NATIVE=0`) uses the Python launcher and supervisor instead. Paired
+starts measured no meaningful difference in time to ready (Rust 117–133 s, Python 127–131 s) with
+3 instead of 5 processes and a 9–14 MB instead of 24 MB supervisor. First setup,
 restore and changing the saved display scale use Python in either mode. Shut down the current
 run before switching backends: attaching to a running phone keeps its original supervisor.
 
