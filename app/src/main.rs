@@ -8,6 +8,7 @@ mod guest;
 mod job;
 mod layout;
 mod native;
+mod panel;
 mod phone;
 mod setup;
 mod status;
@@ -32,7 +33,7 @@ use job::{Event, Job, Log};
 use layout::{Layout, Paths};
 use phone::{Action, Creation, Phone, Translator};
 use term::{Console, Key};
-use ui::{ACCENT, BOLD, Choice, DIM, GREEN, Mark, RESET, Steps, TEXT, YELLOW};
+use ui::{ACCENT, Choice, DIM, GREEN, Mark, RESET, Steps, TEXT};
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, SYSTEMTIME};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
@@ -1034,6 +1035,9 @@ impl App<'_> {
     fn monitor(&self, name: &str, run: &Path) -> End {
         let console = self.console;
         let display = phone::display(&self.phone_dir(name)).map(|(s, size)| format!("{s}x {size}")).unwrap_or_default();
+        let ios = phone::ios_label(&self.phone_dir(name));
+        let pause_setting = env::var("WARWIN_PAUSE_ON_MINIMIZE").as_deref() != Ok("0");
+        let mut panel = panel::Panel::default();
         console.write(&format!(
             "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   {ACCENT}[g]{RESET} liquid glass   \
              {ACCENT}[r]{RESET} restart   {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
@@ -1062,21 +1066,29 @@ impl App<'_> {
             glass_task(false).ok().map(|job| (job, false, String::new(), String::new()));
         let mut status = String::new();
         let mut next = Instant::now();
+        // Messages go above the live panel; the cursor waits at the panel's top-left corner.
         let say = |status: &str, mark: Mark, text: &str| {
             let (color, sign, text_color) = mark.style();
             let text = ui::fit(text, console.columns().saturating_sub(8));
-            console.write(&format!("\r  {color}[{sign}]{RESET} {text_color}{text}{RESET}\x1b[K\n{status}"));
+            console.write(&format!("{}  {color}[{sign}]{RESET} {text_color}{text}{RESET}\n{status}", panel::ERASE));
         };
         loop {
             if Instant::now() >= next {
                 next = (next + Duration::from_secs(1)).max(Instant::now());
                 self.installs.lock().unwrap().extend(take_queued_installs());
                 if !watch.alive() {
-                    console.write("\r\x1b[K");
+                    console.write(panel::ERASE);
                     return End::Stopped;
                 }
-                status = format!("\r{}\x1b[K", status_line(name, &display, &watch.sample(), glass, console.columns()));
-                console.write(&status);
+                let info = panel::Info {
+                    name,
+                    ios: ios.as_deref(),
+                    display: &display,
+                    glass,
+                    pauses_when_minimized: pause_setting && run.join(vm::PAUSE_READY).is_file(),
+                };
+                status = panel.draw(&info, &watch.sample(), console.columns());
+                console.write(&format!("{}{status}", panel::ERASE));
             }
             if let Some((job, toggling, out, last)) = &mut glass_job {
                 while let Some(event) = job.next(Duration::ZERO) {
@@ -1232,26 +1244,21 @@ impl App<'_> {
                     picking = Some(dialog::pick_ipas(window::dialog_owner(in_rio())));
                 }
                 Some(Key::Char('r')) => {
-                    console.write("\r\x1b[K");
+                    console.write(panel::ERASE);
                     return End::Restart;
                 }
                 Some(Key::Char('d')) => {
-                    console.write("\r\x1b[K");
+                    console.write(panel::ERASE);
                     return End::Detach;
                 }
                 Some(Key::Char('q') | Key::Interrupt) => {
-                    console.write("\r\x1b[K");
+                    console.write(panel::ERASE);
                     return End::Quit;
                 }
                 _ => {}
             }
         }
     }
-}
-
-fn clock(d: Duration) -> String {
-    let s = d.as_secs();
-    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
 /// `"liquid_glass": "on"|"off"` in warwin-sim's JSON: whether Liquid Glass is on.
@@ -1264,43 +1271,6 @@ fn glass_state(json: &str) -> Option<bool> {
     } else {
         None
     }
-}
-
-/// `● final-1 1x 448x932 │ 24 fps │ QEMU 17% CPU · 3.4 GB │ up 0:12:31 │ glass off`, cut to the
-/// window width (Liquid Glass is shown only when it is off).
-fn status_line(name: &str, display: &str, s: &status::Sample, glass: Option<bool>, columns: usize) -> String {
-    let fps = match s.guest_fps {
-        Some(f) if f >= 0.5 => {
-            let color = if f >= 30.0 { GREEN } else if f >= 12.0 { YELLOW } else { TEXT };
-            (format!("{f:.0} fps"), color)
-        }
-        Some(_) => ("idle".to_string(), DIM),
-        None => ("– fps".to_string(), DIM),
-    };
-    let cpu = s.cpu_percent.map_or("–".into(), |c| format!("{c:.0}%"));
-    let memory = s.memory_bytes.map_or(String::new(), |m| format!(" · {:.1} GB", m as f64 / (1u64 << 30) as f64));
-    let mut parts: Vec<(String, &str)> = vec![
-        (format!("{name} {display}"), TEXT),
-        fps,
-        (format!("QEMU {cpu} CPU{memory}"), TEXT),
-        (format!("up {}", clock(s.uptime)), DIM),
-    ];
-    if glass == Some(false) {
-        parts.push(("glass off".to_string(), DIM));
-    }
-    let mut out = format!("  {GREEN}●{RESET} ");
-    let mut width = 4;
-    for (i, (text, color)) in parts.iter().enumerate() {
-        let sep = if i == 0 { "" } else { "  │  " };
-        let w = sep.chars().count() + text.chars().count();
-        if width + w >= columns {
-            break;
-        }
-        width += w;
-        let bold = if i == 0 { BOLD } else { "" };
-        out += &format!("{DIM}{sep}{RESET}{bold}{color}{text}{RESET}");
-    }
-    out
 }
 
 /// Keeps the newest `keep` files named `prefix*` in `dir`.
