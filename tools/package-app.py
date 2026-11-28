@@ -10,7 +10,7 @@
       runtime\\warwin\\         setup\\warwin.py, setup\\create-phone.py and the setup\\lib and tools\\
                               scripts they reach, plus the native Windows USB/IP exporter
       runtime\\create\\         what creating a phone runs (tools/warwin_paths.py names it):
-        vphone-cli\\          vphone-cli.exe (debug sections stripped) and its Swift and codec DLLs
+        vphone-cli\\          vphone-cli.exe and its Swift and codec DLLs
         restore\\             idevicerestore.exe and its libimobiledevice and CLANG64 DLLs
         bin\\                 7z.exe, rcodesign.exe, apfs-inject.exe, apfs-sftp-server.exe (+ DLLs)
         roms\\                the pinned OpenAVB.bin and OpenSEP.bin builds
@@ -23,7 +23,8 @@ No Apple software is packaged: creating a phone downloads Apple's firmware from 
 Idempotent: unchanged files are not rewritten, and files this script no longer places are removed
 from runtime\\qemu, runtime\\python, runtime\\warwin and runtime\\create (only there). QEMU must not
 be running from the folder being replaced.
-Use --compress-create to apply transparent NTFS compression to the creation tools only.
+Use --trim-create to strip the Swift CLI's debug sections, and --compress-create to
+apply transparent NTFS compression to the creation tools only.
 """
 import argparse
 from importlib.util import module_from_spec, spec_from_file_location
@@ -108,10 +109,10 @@ def place(src, dst, placed):
 
 
 def place_stripped(src, dst, placed, option):
-    """Strip a local build into the package, keyed by source identity and strip option."""
+    """Strip a local build into the package, keyed by source identity."""
     stamp = dst.parent / ".source"
     stat = src.stat()
-    source = f"{option} {src} {stat.st_size} {stat.st_mtime_ns}\n"
+    source = f"{src} {stat.st_size} {stat.st_mtime_ns}\n"
     placed.update((dst, stamp))
     if dst.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == source:
         return
@@ -179,11 +180,11 @@ def msys2_licenses(files):
     return wanted
 
 
-def package_create(dest, placed):
+def package_create(dest, placed, *, trim):
     shipped = []
     for folder, exe, dirs in CREATE_EXES:
         target = dest / folder / exe.name
-        if folder == "vphone-cli":
+        if trim and folder == "vphone-cli":
             # The local Swift debug build carries DWARF; keep the runtime DLLs and metadata intact.
             place_stripped(exe, target, placed, "--strip-debug")
         else:
@@ -262,6 +263,8 @@ def main():
     parser.add_argument("--app", type=Path, default=WORKSPACE.parent / "Warwin", help="the user folder")
     parser.add_argument("--qemu", type=Path, default=Path(os.environ.get("WARWIN_QEMU") or QEMU))
     parser.add_argument("--no-build", action="store_true", help="use the existing launcher and USB/IP exporter builds")
+    parser.add_argument("--trim-create", action="store_true",
+                        help="strip debug sections from the packaged Swift CLI")
     parser.add_argument("--compress-create", action="store_true",
                         help="compress runtime/create in place on NTFS (requires a volume that supports it)")
     options = parser.parse_args()
@@ -282,7 +285,8 @@ def main():
     place(launcher, app / "Warwin.exe", placed)
     place(REPO / "app/README.txt", app / "README.txt", placed)
     parts = {"qemu": lambda d, p: package_qemu(options.qemu.resolve(strict=True), d, p),
-             "python": package_python, "warwin": package_scripts, "create": package_create}
+             "python": package_python, "warwin": package_scripts,
+             "create": lambda d, p: package_create(d, p, trim=options.trim_create)}
     for name, package in parts.items():
         placed = set()
         package(runtime / name, placed)

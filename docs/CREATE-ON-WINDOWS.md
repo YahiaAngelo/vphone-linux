@@ -28,10 +28,10 @@ are staged. From the Warwin checkout at `D:\warwin\dev\warwin`, the default path
 Use an NTFS volume with about 60 GiB free if you need to cache firmware as well as create the VM.
 The bundle's 64 GiB `Disk.img` is sparse. Keep at least 25 GiB free on the VM volume for restore.
 
-`tools/package-app.py` leaves the developer's Swift CLI build intact and strips its debug sections
-from the packaged copy. `--compress-create` additionally applies transparent NTFS compression to
-`runtime\create` on supported volumes. It leaves normal-boot files and user data alone; the
-packaging summary still reports logical file sizes.
+`tools/package-app.py --trim-create` strips debug sections from the packaged Swift CLI without
+touching the developer build. `--compress-create` applies transparent NTFS compression to
+`runtime\create` on supported volumes. Both are opt-in and leave normal-boot files and user
+data alone; the packaging summary still reports logical file sizes.
 
 ## Make, restore, and boot a new VM
 
