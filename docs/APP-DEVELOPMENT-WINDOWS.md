@@ -148,12 +148,17 @@ supervisor therefore sends the host's time through vphoned (`time.clock`), as th
 window does every minute; `supervisor.log` in the run directory records "Moved the iOS clock N
 s to the host's time".
 
-`WARWIN_HOST_CLOCK=1` also offers Windows time when vphoned first comes up and at one-minute
-intervals while running, including headless boots. It sends the Windows time zone on first
-connection and when the host zone changes. The relay stays out of the guest while it is
-paused and does not change an iOS clock set by hand. iOS's `time.timezone` pins the requested
+The host clock relay is on by default (`WARWIN_HOST_CLOCK=0` disables it). It offers Windows time
+when vphoned first comes up and at one-minute intervals, including on headless boots. It sends
+the Windows time zone on first connection and when the host zone changes. The relay stays out of
+the guest while it is paused and does not change an iOS clock set by hand. iOS's `time.timezone` pins the requested
 IANA zone (and disables automatic zone selection); that choice persists in the phone.
 Windows zone names are translated by the OS's ICU mapping, not by the current UTC offset.
+
+With the relay disabled on a cold iOS 26.6.2 scratch boot, the guest clock was about 212 seconds
+behind at first vphoned health and still 212 seconds behind ten seconds later, with automatic
+time on. For Apple service diagnostics, check the guest clock before interpreting early DNS or TLS
+errors. Synchronizing it does not provision an activation identity.
 
 `WARWIN_HOST_BATTERY=1` enables the Apple Virtual Platform battery device on
 Windows builds that include `vresearch-battery-pci`. It exposes the host charge
