@@ -49,7 +49,7 @@ VUSB = WORKSPACE / "build/vusb-usbip/release/vusb-usbip.exe"
 PYTHON_SKIP = {"python.cat", "pythonw.exe", "_remote_debugging.pyd", "_sqlite3.pyd", "sqlite3.dll", "winsound.pyd"}
 # What the runtime runs: the launcher's entry points and the scripts they start by name.
 ENTRY = ["setup/warwin.py", "setup/create-phone.py", "setup/lib/make-bundle.py", "tools/warwin-sim.py",
-         "tools/windows_vm.py", "tools/warwin_paths.py", "tools/install-ipa.py"]
+         "tools/warwin-mcp.py", "tools/windows_vm.py", "tools/warwin_paths.py", "tools/install-ipa.py"]
 # runtime\create: (folder, executable, DLL search folders in the order the developer setup loads them).
 CREATE_EXES = [
     ("vphone-cli", WORKSPACE / "build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe",
