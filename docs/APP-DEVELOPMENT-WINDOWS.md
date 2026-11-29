@@ -445,6 +445,13 @@ profile signs an app; it does not activate the device. Apple's documented
 [iCloud identity for VMs](https://developer.apple.com/documentation/virtualization/using-icloud-with-macos-virtual-machines)
 applies to eligible macOS guests on Apple silicon, not an iOS guest on Windows.
 
+A scratch-only launcher experiment attached the existing USB exporter and
+loopback mux during a normal boot. The Windows client enumerated USB product
+`0x12a8` and received `com.apple.mobile.lockdown` from a read-only `QueryType`
+request. This verifies a local transport path. The stock launcher does not
+expose it by default, and the experiment did not pair, send an activation
+request to Apple, or obtain an identity.
+
 ### Browse the public App Store without an account
 
 Run `python tools/warwin-sim.py app-store-search "Signal" --country US` on the
