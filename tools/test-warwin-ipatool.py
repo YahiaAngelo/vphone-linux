@@ -22,9 +22,9 @@ class LookupTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             script, app, on_path = (root / name for name in ("tools", "app", "on path"))
-            choices = [directory / ipatool.EXE_NAME for directory in (script, app, on_path)]
+            choices = [directory / ipatool.EXE_NAME for directory in (script, app / "tools/ipatool", on_path)]
             for candidate in choices:
-                candidate.parent.mkdir()
+                candidate.parent.mkdir(parents=True)
                 candidate.touch(mode=0o700)
 
             with patch.multiple(ipatool, TOOLS=script, APP=app, PACKAGED=True), \

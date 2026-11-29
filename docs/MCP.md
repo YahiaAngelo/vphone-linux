@@ -78,7 +78,7 @@ Tool failures contain `isError: true` and an explanation. Tools with machine-rea
 ## Optional host App Store downloads
 
 The host-only ipatool helper is **not an MCP tool**. Place [upstream ipatool](https://github.com/majd/ipatool/releases)
-beside `Warwin.exe` and run its documented `auth login` command directly in your own terminal.
+in Warwin's `tools\ipatool` folder and run its documented `auth login` command directly in your own terminal.
 Warwin never asks for Apple credentials or handles login.
 
 For the window workflow, click **Install App** on the phone's right rail (or press **`i`** in
@@ -88,7 +88,7 @@ for an IPA authorized and compatible for local install. If that run has ended, s
 file manually instead. The CLI is also available:
 
 ```powershell
-& .\ipatool.exe auth login
+& .\tools\ipatool\ipatool.exe auth login
 .\Warwin.exe --ipatool search 'Example App'
 .\Warwin.exe --ipatool download com.example.app --output 'C:\Downloads\Example.ipa'
 ```
@@ -102,7 +102,13 @@ Upstream ipatool may ask for its **local keyring passphrase** on Windows during 
 Type it at the masked upstream prompt in your terminal. Warwin does not read or pass that input
 and does not accept a passphrase or password flag.
 
-Warwin checks for `ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then beside `Warwin.exe`, then in absolute directories on `PATH`. To override lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`; the first flag selects the helper and the second selects the executable. Use the same upstream executable for login. From a checkout, replace `.\Warwin.exe --ipatool` with `python -B tools/warwin-ipatool.py`; the checkout checks beside the helper and on `PATH`, unless overridden.
+Warwin checks for `ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then in
+`tools\ipatool` under the Warwin installation, then in absolute directories on `PATH`. To override
+lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`;
+the first flag selects the helper and the second selects the executable. Use the same upstream
+executable for login. From a checkout, replace `.\Warwin.exe --ipatool` with
+`python -B tools/warwin-ipatool.py`; the checkout checks beside the helper and on `PATH`,
+unless overridden.
 
 ## Host-only verification
 

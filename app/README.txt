@@ -32,10 +32,10 @@ IN THE WARWIN WINDOW
   d  close this window but keep the iPhone running (open Warwin.exe again to come back)
   q  shut the iPhone down
 
-  Install upstream ipatool and sign in there, not in Warwin. Then choose
-  Search the App Store in Install App. Files go in downloads\apps. Warwin
-  only queues a downloaded IPA if you explicitly confirm; apps that require
-  App Store installation still need the App Store.
+  Put upstream ipatool in tools\ipatool and sign in with ipatool.exe,
+  not in Warwin. Then choose Search the App Store in Install App.
+  Files go in downloads\apps. Warwin queues a downloaded IPA only if you
+  confirm. Apps that require App Store installation still need the App Store.
   PowerShell also supports Warwin.exe --ipatool search or download.
 
 IN THE IPHONE WINDOW

@@ -46,7 +46,7 @@ def find_ipatool(explicit):
 
     folders = [TOOLS]
     if PACKAGED:
-        folders.append(APP)
+        folders.append(APP / "tools/ipatool")
     # Do not implicitly search the working directory for third-party software.
     folders.extend(path for entry in os.get_exec_path()
                    if (path := Path(entry.strip('"'))).is_absolute())
@@ -55,7 +55,7 @@ def find_ipatool(explicit):
         if executable(path):
             return path
     raise FileNotFoundError(f"{EXE_NAME} not found; install upstream ipatool and use --ipatool PATH, "
-                            "place it beside Warwin or this helper, or add its folder to PATH")
+                            "place it in Warwin's tools/ipatool folder or beside this helper, or add it to PATH")
 
 
 def run_ipatool(tool, action, *args, stdout=subprocess.DEVNULL):

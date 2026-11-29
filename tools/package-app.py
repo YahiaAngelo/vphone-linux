@@ -283,10 +283,19 @@ def main():
         launcher = build_app(bw)
         bw.vusb(WORKSPACE / "build", 4, "idle")
     print(f"packaging into {app}")
+    # Move the two formerly top-level files in existing installs. Windows rename never
+    # overwrites a destination, so an independently installed ipatool stays intact.
+    for name, folder in (("ipatool.exe", "tools/ipatool"), ("LICENSE.ascii-splash.txt", "licenses")):
+        old = app / name
+        if old.is_file():
+            destination = app / folder / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(destination)
+            print(f"  moved {old} to {destination}")
     placed = set()
     place(launcher, app / "Warwin.exe", placed)
     place(REPO / "app/README.txt", app / "README.txt", placed)
-    place(REPO / "app/res/LICENSE.ascii-splash.txt", app / "LICENSE.ascii-splash.txt", placed)
+    place(REPO / "app/res/LICENSE.ascii-splash.txt", app / "licenses/LICENSE.ascii-splash.txt", placed)
     parts = {"qemu": lambda d, p: package_qemu(options.qemu.resolve(strict=True), d, p),
              "python": package_python, "warwin": package_scripts,
              "create": lambda d, p: package_create(d, p, trim=options.trim_create)}
