@@ -30,6 +30,9 @@ STORE_URL = f"https://github.com/majd/ipatool/releases/download/v{STORE_VERSION}
 STORE_ARCHIVE_SHA256 = "a8ccd8075bc083f99caa49976997860ba5e0e3e8f76b450360cd805262542e97"
 STORE_EXE_SHA256 = "1c8145d4b39ff993ebce7cf832d5504ed563cc1526bb21ef5cef27d28aceb2dd"
 STORE_ARCHIVE_MEMBER = f"bin/{STORE_RELEASE}.exe"
+STORE_TERMS_EXE = "ipatool-terms.exe"
+STORE_TERMS_SHA256 = "f7603094321490384247ec7e52dc32413b3175df3243be1788a792392b0671dd"
+APPLE_TERMS_INDEX = "https://www.apple.com/legal/internet-services/itunes/ww/"
 
 # Exact JSON error values from v2.8.1 and its file-keyring dependencies.
 ACCOUNT_MISSING = "failed to get account: failed to get item: The specified item could not be found in the keyring"
@@ -149,7 +152,15 @@ def can_install_store_ipatool():
 
 def find_store_ipatool(explicit):
     # Store sends hidden credentials. Only trust the pinned executable, never look on PATH.
-    candidate = explicit.expanduser().absolute() if explicit is not None else APP / "tools/ipatool" / EXE_NAME
+    folder = APP / "tools/ipatool"
+    if explicit is None:
+        reviewed = folder / STORE_TERMS_EXE
+        if os.path.lexists(reviewed):
+            if not executable(reviewed) or file_sha256(reviewed) != STORE_TERMS_SHA256:
+                raise RuntimeError("The App Store terms preview failed its SHA-256 check. "
+                                   "Reinstall the verified build or move it aside to use official ipatool.")
+            return reviewed
+    candidate = explicit.expanduser().absolute() if explicit is not None else folder / EXE_NAME
     if explicit is not None or os.path.lexists(candidate):
         if not executable(candidate) or file_sha256(candidate) != STORE_EXE_SHA256:
             raise RuntimeError(f"App Store requires official ipatool v{STORE_VERSION}. "
@@ -253,6 +264,11 @@ def license_failure(records):
         return ("STORE-REGION: The account's saved App Store region was rejected. "
                 "Use a build of ipatool with the upstream storefront fix (issue #666); "
                 "do not change the account's country just to work around this error.")
+    if detail.endswith("app store terms were not accepted"):
+        return "STORE-TERMS: You did not accept the updated App Store terms."
+    if "failed to accept app store terms:" in detail:
+        return ("STORE-TERMS: ipatool could not complete Apple's terms check. "
+                "No free license was confirmed; complete any account prompts Apple shows before retrying.")
     if ("unsupported import dyld_lazy_load" in detail and "amsopenurl" in detail):
         return ("STORE-REVIEW: ipatool could not open an App Store dialog. Pending terms are a known "
                 "cause (issue #665). On this PC, sign in at music.apple.com or tv.apple.com with the "
@@ -316,6 +332,14 @@ class StoreSession:
         from ipatool_terminal import run
 
         def prompt(kind):
+            if kind.startswith("terms:"):
+                if args[0] != "purchase" or self.tool.name != STORE_TERMS_EXE:
+                    raise RuntimeError("ipatool unexpectedly requested App Store terms acceptance.")
+                _, country, version = kind.split(":")
+                print(f"Apple requires updated Media Services Terms ({country}, version {version}).")
+                print(f"Review the terms for your account's country at {APPLE_TERMS_INDEX}")
+                answer = input("Type ACCEPT to submit acceptance to Apple, or Enter to cancel: ")
+                return "ACCEPT" if answer.strip() == "ACCEPT" else ""
             # Account credentials belong to explicit sign-in, never to search or commerce operations.
             if kind != "keyring" and args[:2] != ("auth", "login"):
                 raise RuntimeError("ipatool unexpectedly requested Apple Account credentials.")

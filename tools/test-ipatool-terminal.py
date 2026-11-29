@@ -24,9 +24,10 @@ PROMPTS = {
     "code": b"enter 2FA code: ",
     "keyring": (rb'enter passphrase to unlock "C:\\users\\A Person\\.ipatool" '
                 b"(this is separate from your Apple ID password): "),
+    "terms:US:123": b"App Store terms [US/123]. Type ACCEPT to submit, or Enter to cancel: ",
 }
 ANSWERS = {"account": "fixture@example.invalid", "password": "plain päss 日本 🎈",
-           "code": "012345", "keyring": "local passphrase"}
+           "code": "012345", "keyring": "local passphrase", "terms:US:123": "ACCEPT"}
 LONG_NAME = "long\\text 🦊 " * 3500
 DIAGNOSTIC = b"not a real credential or account: private diagnostic"
 
@@ -159,6 +160,7 @@ class ParserTests(unittest.TestCase):
                                                                        rb'D:\\State\\ipatool')), "keyring")
         self.assertIsNone(transport._prompt_kind(PROMPTS["keyring"].replace(b".ipatool", b"fake.ipatool")))
         self.assertIsNone(transport._prompt_kind(PROMPTS["keyring"].replace(b'"', b"")))
+        self.assertIsNone(transport._prompt_kind(PROMPTS["terms:US:123"].replace(b"US", b"../US")))
 
     def test_records_ignore_progress_text_and_keep_long_json(self):
         record = {"app": LONG_NAME, "escaped": "a\r\nb"}

@@ -1,4 +1,4 @@
-"""Run upstream ipatool v2.8.1 with a private Windows console for its stdin."""
+"""Run a verified ipatool build with a private Windows console for its stdin."""
 
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
@@ -26,6 +26,9 @@ _KEYRING_PROMPT = re.compile(
     rb'|\\(?:[\\"abfnrtv]|x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}))*'
     rb'\\\\\.?ipatool)" \(this is separate from your Apple ID password\): '
 )
+_TERMS_PROMPT = re.compile(
+    rb"App Store terms \[([A-Z]{2})/([1-9][0-9]{0,19})\]\. Type ACCEPT to submit, or Enter to cancel: "
+)
 _MAX_PROMPT = 4096
 _CHUNK = 8192
 _PROXY_ERROR = 125  # v2.8.1 Execute returns only 0 or 1
@@ -36,6 +39,8 @@ def _prompt_kind(message: bytes) -> str | None:
         return None
     if message.startswith(b"enter passphrase to unlock ") and _KEYRING_PROMPT.fullmatch(message):
         return "keyring"
+    if message.startswith(b"App Store terms [") and (terms := _TERMS_PROMPT.fullmatch(message)):
+        return "terms:" + ":".join(part.decode("ascii") for part in terms.groups())
     return _PROMPTS.get(message)
 
 

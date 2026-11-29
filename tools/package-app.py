@@ -253,6 +253,14 @@ def package_scripts(dest, placed):
     place(REPO / "app/assets/warwin.png", dest / "app/assets/warwin.png", placed)
 
 
+def package_store_terms(app):
+    build = WORKSPACE / "build/ipatool-terms"
+    preview = build / "ipatool-terms.exe"
+    if preview.is_file():
+        place(preview, app / "tools/ipatool" / preview.name, set())
+        place(build / "LICENSE.ipatool.txt", app / "licenses/LICENSE.ipatool.txt", set())
+
+
 def qemu_running_from(folder):
     out = subprocess.run(["powershell", "-NoProfile", "-Command",
                           "(Get-Process qemu-system-aarch64 -ErrorAction SilentlyContinue).Path"],
@@ -296,6 +304,7 @@ def main():
     place(launcher, app / "Warwin.exe", placed)
     place(REPO / "app/README.txt", app / "README.txt", placed)
     place(REPO / "app/res/LICENSE.ascii-splash.txt", app / "licenses/LICENSE.ascii-splash.txt", placed)
+    package_store_terms(app)
     parts = {"qemu": lambda d, p: package_qemu(options.qemu.resolve(strict=True), d, p),
              "python": package_python, "warwin": package_scripts,
              "create": lambda d, p: package_create(d, p, trim=options.trim_create)}

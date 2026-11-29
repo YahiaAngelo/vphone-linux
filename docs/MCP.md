@@ -94,6 +94,17 @@ For `STORE-REGION`, ipatool's [upstream storefront fix](https://github.com/majd/
 can repair the client-side region without changing the account's country. Neither step can
 guarantee that Apple will grant the license. You can download an IPA without installing it.
 
+The Windows terms preview handles the specific App Store dialog that older ipatool builds
+cannot open. If Apple requires updated terms during a free download, Warwin shows the account's
+store country and links to Apple's published terms. Only typing `ACCEPT` submits acceptance
+to Apple. Press Enter to leave the terms and license unchanged. This is separate from approving
+the download or installing it on the phone.
+
+To include the preview in a Windows package, run `python tools/build-ipatool-terms.py` before
+`tools/package-app.py`. The build pins the upstream source and Go toolchain; the Store verifies
+the resulting binary against its SHA-256 pin before using it. Without the preview, Warwin
+uses the official ipatool release.
+
 For existing sessions or scripting, the CLI is also available:
 
 ```powershell

@@ -528,6 +528,63 @@ class CliTest(unittest.TestCase):
                 self.assertFalse(self.request.exists())
         self.hidden.assert_not_called()
 
+    def test_store_terms_requires_explicit_acceptance_before_download(self):
+        for consent, sent in (("", ""), ("yes", ""), ("ACCEPT", "ACCEPT")):
+            with self.subTest(consent=consent), patch.object(ipatool, "APP", self.root):
+                preview = self.root / "tools/ipatool" / ipatool.STORE_TERMS_EXE
+                preview.parent.mkdir(parents=True, exist_ok=True)
+                preview.write_bytes(b"verified preview fixture")
+                steps = self.set_license_response({"price": 0})
+                upstream = self.private_run.side_effect
+
+                def request_terms(tool, args, prompt):
+                    self.assertEqual(tool, preview)
+                    if args[0] == "purchase":
+                        self.assertEqual(prompt("terms:US:123"), sent)
+                        if not sent:
+                            steps.append("purchase")
+                            return 1, [{"success": False, "error": "failed to accept App Store terms: "
+                                                                "App Store terms were not accepted"}]
+                    return upstream(tool, args, prompt)
+
+                self.private_run.side_effect = request_terms
+                answers = ("Example", "1", "yes", consent, "") if sent else ("Example", "1", "yes", consent)
+                with patch.object(ipatool, "STORE_TERMS_SHA256", hashlib.sha256(preview.read_bytes()).hexdigest()), \
+                        patch("builtins.input", side_effect=answers) as answer, \
+                        patch.object(ipatool.sys, "stdin", Mock(**{"isatty.return_value": True})):
+                    args = ["store", "--output-dir", str(self.downloads), "--install-request", str(self.request)]
+                    if sent:
+                        ipatool.main(args)
+                    else:
+                        with self.assertRaises(SystemExit):
+                            ipatool.main(args)
+                        self.assertIn("STORE-TERMS:", self.stderr.getvalue())
+                self.assertIn("submit acceptance to Apple", answer.call_args_list[3].args[0])
+                self.assertIn(ipatool.APPLE_TERMS_INDEX, self.stdout.getvalue())
+                self.assertEqual(steps, ["auth", "search", "download", "purchase"] + (["download"] if sent else []))
+                self.assertEqual((self.downloads / "example.app.ipa").is_file(), bool(sent))
+                self.assertFalse(self.request.exists())
+
+    def test_store_rejects_terms_prompt_outside_purchase(self):
+        def unexpected(_, args, prompt):
+            if args[0] == "search":
+                prompt("terms:US:123")
+            return 0, [{"success": True}]
+
+        self.private_run.side_effect = unexpected
+        with self.assertRaises(SystemExit):
+            self.invoke_store("Example")
+        self.assertIn("unexpectedly requested App Store terms acceptance", self.stderr.getvalue())
+        self.assertNotIn(ipatool.APPLE_TERMS_INDEX, self.stdout.getvalue())
+
+    def test_store_rejects_unverified_preview_before_starting_it(self):
+        preview = self.root / "tools/ipatool" / ipatool.STORE_TERMS_EXE
+        preview.parent.mkdir(parents=True)
+        preview.write_bytes(b"unknown executable")
+        with patch.object(ipatool, "APP", self.root), self.assertRaisesRegex(RuntimeError, "SHA-256"):
+            ipatool.find_store_ipatool(None)
+        self.private_run.assert_not_called()
+
     def test_store_never_prompts_for_an_apple_password_outside_login(self):
         def upstream(tool, args, prompt):
             self.assertEqual(args[:2], ("auth", "info"))
