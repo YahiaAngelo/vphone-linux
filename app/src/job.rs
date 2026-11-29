@@ -2,7 +2,8 @@
 //! run. First-run and fallback tasks use a child process; everyday native tasks use a thread.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -12,7 +13,12 @@ use std::thread;
 use std::time::Duration;
 
 use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
-use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
 pub enum Event {
     Out(String),
@@ -35,12 +41,41 @@ pub fn log_line(log: &Log, text: &str) {
     }
 }
 
+/// A job object that terminates its members when its owner exits, even on console close.
+pub struct KillOnClose(OwnedHandle);
+
+impl KillOnClose {
+    pub fn new(allow_children_to_outlive_job: bool) -> io::Result<Self> {
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() { return Err(io::Error::last_os_error()); }
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if allow_children_to_outlive_job {
+            limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        }
+        if unsafe { SetInformationJobObject(raw, JobObjectExtendedLimitInformation, (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(job))
+    }
+
+    pub fn assign(&self, child: &Child) -> io::Result<()> {
+        if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), child.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
 pub struct Job {
     worker: Worker,
     rx: Receiver<Raw>,
     open: u8,
     log: Log,
     done: bool,
+    _lifetime: Option<KillOnClose>,
 }
 
 enum Worker {
@@ -75,13 +110,28 @@ fn pump(stream: impl Read + Send + 'static, is_err: bool, tx: Sender<Raw>) {
 }
 
 impl Job {
-    pub fn spawn(mut command: Command, log: &Log) -> std::io::Result<Job> {
+    pub fn spawn(command: Command, log: &Log) -> io::Result<Job> {
+        Self::spawn_child(command, log, None)
+    }
+
+    /// Ties a service to Warwin, but not its detached VM supervisor (if it boots a phone).
+    pub fn spawn_owned(mut command: Command, log: &Log) -> io::Result<Job> {
+        command.creation_flags(CREATE_NO_WINDOW);
+        Self::spawn_child(command, log, Some(KillOnClose::new(true)?))
+    }
+
+    fn spawn_child(mut command: Command, log: &Log, lifetime: Option<KillOnClose>) -> io::Result<Job> {
         log_line(log, &format!("$ {command:?}"));
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        if let Some(job) = &lifetime && let Err(error) = job.assign(&child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
         let (tx, rx) = mpsc::channel();
         pump(child.stdout.take().unwrap(), false, tx.clone());
         pump(child.stderr.take().unwrap(), true, tx);
-        Ok(Job { worker: Worker::Child(child), rx, open: 2, log: log.clone(), done: false })
+        Ok(Job { worker: Worker::Child(child), rx, open: 2, log: log.clone(), done: false, _lifetime: lifetime })
     }
 
     pub fn native(label: &str, log: &Log, run: impl FnOnce(&Emitter) -> std::io::Result<()> + Send + 'static) -> std::io::Result<Job> {
@@ -96,7 +146,7 @@ impl Job {
             };
             let _ = out.tx.send(Raw::NativeExit(code));
         })?;
-        Ok(Job { worker: Worker::Thread(cancel, Some(worker)), rx, open: 1, log: log.clone(), done: false })
+        Ok(Job { worker: Worker::Thread(cancel, Some(worker)), rx, open: 1, log: log.clone(), done: false, _lifetime: None })
     }
 
     pub fn cancel_native(&self) -> bool {
@@ -138,6 +188,11 @@ impl Job {
             }
         }
         let code = match &mut self.worker {
+            Worker::Child(child) if timeout.is_zero() => match child.try_wait() {
+                Ok(None) => return None,
+                Ok(Some(status)) => status.code(),
+                Err(_) => None,
+            },
             Worker::Child(child) => child.wait().ok().and_then(|s| s.code()),
             Worker::Thread(..) => None,
         };

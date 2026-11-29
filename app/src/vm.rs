@@ -1,7 +1,7 @@
 //! Detached Windows supervisor for normal boots. The on-disk run is also the API used by Python
 //! tools: stop is a file request, and QMP and vphoned are discovered through state/launch.json.
 
-use crate::{layout::Paths, vm_config};
+use crate::{job::KillOnClose, layout::Paths, vm_config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{env, fs, io, thread};
@@ -13,10 +13,6 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT};
 use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, UnlockFile};
-use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, SetInformationJobObject,
-};
 use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS, OpenProcess, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW,
@@ -382,35 +378,6 @@ impl Drop for OwnedQemu {
     }
 }
 
-/// A job object that ends its processes when its handle closes. Only the supervisor holds it and
-/// Windows closes it when the supervisor exits for any reason, so QEMU cannot outlive its
-/// supervisor and keep the phone's disk open. Without one (an error is logged) the run goes on.
-struct KillOnClose(Handle);
-impl KillOnClose {
-    fn new() -> Option<Self> {
-        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if raw.is_null() {
-            eprintln!("No kill-on-close job ({}); QEMU could outlive this supervisor", io::Error::last_os_error());
-            return None;
-        }
-        let job = Handle(raw);
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if unsafe { SetInformationJobObject(job.0, JobObjectExtendedLimitInformation, (&raw const limits).cast(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32) } == 0 {
-            eprintln!("No kill-on-close job ({}); QEMU could outlive this supervisor", io::Error::last_os_error());
-            return None;
-        }
-        Some(Self(job))
-    }
-
-    fn assign(&self, child: &Child) {
-        if unsafe { AssignProcessToJobObject((self.0).0, child.as_raw_handle()) } == 0 {
-            eprintln!("Could not tie PID {} to the supervisor ({})", child.id(), io::Error::last_os_error());
-        }
-    }
-}
-
 struct PhoneWindow { pid: u32, hwnd: HWND }
 impl PhoneWindow {
     fn owns(&self, hwnd: HWND) -> bool {
@@ -657,9 +624,13 @@ fn run_supervisor(dir: &Path, launch: Launch) -> io::Result<()> {
     println!("$ {cmd:?}");
     drop(reserve);
     // Declared before `qemu`, so it closes (ending a QEMU that is somehow left) after OwnedQemu's quit.
-    let job = KillOnClose::new();
+    let job = KillOnClose::new(false).inspect_err(|e| {
+        eprintln!("No kill-on-close job ({e}); QEMU could outlive this supervisor");
+    }).ok();
     let child = cmd.stdin(Stdio::null()).stdout(log).stderr(log2).creation_flags(CREATE_NO_WINDOW).spawn()?;
-    if let Some(job) = &job { job.assign(&child); }
+    if let Some(job) = &job && let Err(e) = job.assign(&child) {
+        eprintln!("Could not tie PID {} to the supervisor ({e})", child.id());
+    }
     let mut qemu = OwnedQemu { child, port, name: launch.name.clone() };
     loop {
         if stop.is_file() { return Ok(()); }
@@ -844,8 +815,8 @@ mod tests {
     #[test]
     fn the_job_ends_qemu_with_its_supervisor() {
         let mut qemu = sleeper();
-        let job = KillOnClose::new().unwrap();
-        job.assign(&qemu);
+        let job = KillOnClose::new(false).unwrap();
+        job.assign(&qemu).unwrap();
         assert!(process_alive(qemu.id()));
         drop(job);
         assert!(wait_exit(&mut qemu, Duration::from_secs(5)), "QEMU outlived its job");
