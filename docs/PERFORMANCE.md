@@ -1207,6 +1207,19 @@ Boot to unlocked: 93.0 s for the second v0.7.0 boot vs 111.1 / 107.3 s stock; th
 because iOS didn't bring up its network card, an intermittent delay also seen with the old QEMU, so boot time is
 not claimed.
 
+### Settings prelaunch experiment (not adopted)
+
+One `A B B A` pass on `final-1` compared normal boot (A) to opening Settings,
+waiting 20 s, and returning Home (B). Photos reached verified foreground in
+9.64 / 10.76 / 10.40 / 8.27 s, respectively. The warm-up itself took 34.9 and
+36.2 s. The first stock boot was already at 320 s of vphoned uptime when sampled
+versus 185–189 s for the others. The prelaunch load sample included QEMU, so it
+cannot control for other host load during the Photos launch.
+
+All Settings and Home sweeps lacked renderer stats and were invalid; the
+launcher was not started with `REIMS_VGPU_STATS=1`. No scroll-speed or
+frame-pacing claim is made, and no startup warm-up was added.
+
 ## Windows TCG lock and wake-up switches (on by default)
 
 `VPHONE_EXC_NOBQL=1` (synchronous exceptions and ERET without the BQL when no EL-change hook needs it),
