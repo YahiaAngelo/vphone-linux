@@ -436,6 +436,17 @@ An IPv4-only comparison reached TLS but did not display a product and
 did not reproduce the same session exchange in the capture window.
 These observations do not identify a kernel fault or isolate the cause.
 
+A signed-out native probe requested the Signal App Store listing
+(`874139669`) through `SKStoreProductViewController.loadProduct`. The
+callback returned success in two runs, but the presented product sheet
+showed **Cannot Connect** within 45 seconds; it never showed the listing
+in the captured screens. An API success callback is not evidence that
+the product rendered. No sign-in, purchase, or download was attempted.
+
+[Provision](https://github.com/Dadoum/Provision) supplies Anisette/ADI
+for separate host clients. Its documented workflow does not activate the
+iOS guest or establish that the guest's native Store session works.
+
 ### Native activation and push
 
 On the signed-out, untrimmed iOS 26.6.2 scratch guest, `apsd`,
@@ -482,6 +493,12 @@ A local-only diagnostic repeated that request and captured the nested error:
 returned no session value. This identifies the failing step in the guest; it
 does not say why PCRT collection failed or prove that the Store's HTTP 500
 has the same cause. Local Secure Enclave signing passed separately.
+
+A bounded read of the guest's dyld shared cache found
+`/usr/lib/libInFieldCollection.dylib`, the library that the stock daemon
+loads for PCRT collection. The image links IOKit and MobileGestalt and
+contains AppleKeyStore references. Those facts do not establish that a
+specific kernel or SEP operation caused `-45000`.
 
 Restoring the installer-created `mobileactivationd.bak` on an isolated
 copy did **not** fix session generation. A cold boot verified the stock
