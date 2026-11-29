@@ -443,6 +443,19 @@ showed **Cannot Connect** within 45 seconds; it never showed the listing
 in the captured screens. An API success callback is not evidence that
 the product rendered. No sign-in, purchase, or download was attempted.
 
+A follow-up started AppleMediaServices capture before the product request.
+`storekitd` and the sheet's `ProductPageExtension` both logged HTTP 500
+during the `fpinit.itunes.apple.com` `signSapSetup` exchange. The extension
+then logged a Mescal context failure and media-token encoding error before
+the sheet displayed **Cannot Connect**. Other requests returned HTTP 200.
+The capture identifies the session-setup failure, not the server's reason
+or the HTTP status of the catalog request itself. Device activation's
+local PCRT `-45000` is a separate observed failure.
+
+In a separate run, the native App Store's Search tab showed the typed
+Signal query but no results after Return. The bounded capture did not
+verify a full search request; this is not evidence of server rejection.
+
 [Provision](https://github.com/Dadoum/Provision) supplies Anisette/ADI
 for separate host clients. Its documented workflow does not activate the
 iOS guest or establish that the guest's native Store session works.
