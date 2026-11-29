@@ -1,14 +1,13 @@
 //! The console: VT output, raw key input, Ctrl+C and window-close notification.
 
 use std::io::{self, Write};
-use std::process::{Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
 use windows_sys::Win32::System::Console::{
-    AllocConsole, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT, FlushConsoleInputBuffer,
+    AllocConsole, CONSOLE_SCREEN_BUFFER_INFO, CTRL_BREAK_EVENT, CTRL_C_EVENT,
     GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, INPUT_RECORD, KEY_EVENT,
     ReadConsoleInputW, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
     SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP, SetStdHandle,
@@ -191,27 +190,6 @@ impl Console {
                 return None;
             }
         }
-    }
-
-    /// Let an interactive child use this console while the monitor owns neither input nor drawing.
-    pub fn run_interactive(&self, command: &mut Command) -> io::Result<ExitStatus> {
-        let raw = mode(self.input).ok_or_else(io::Error::last_os_error)?;
-        let cooked = (raw | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)
-            & !ENABLE_QUICK_EDIT_MODE;
-        unsafe { FlushConsoleInputBuffer(self.input) };
-        if unsafe { SetConsoleMode(self.input, cooked) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        self.write("\x1b[?1049h\x1b[?25h");
-        let result = command.status();
-        unsafe {
-            FlushConsoleInputBuffer(self.input);
-            SetConsoleMode(self.input, raw);
-        }
-        // Ctrl+C cancelled the Store, not the phone or the resumed launcher.
-        INTERRUPTED.store(false, Ordering::SeqCst);
-        self.write("\x1b[?1049l\x1b[?25l");
-        result
     }
 
     /// Drops keys typed while nothing was listening (e.g. during a long step).

@@ -49,7 +49,7 @@ VUSB = WORKSPACE / "build/vusb-usbip/release/vusb-usbip.exe"
 PYTHON_SKIP = {"python.cat", "pythonw.exe", "_remote_debugging.pyd", "_sqlite3.pyd", "sqlite3.dll", "winsound.pyd"}
 # What the runtime runs: the launcher's entry points and the scripts they start by name.
 ENTRY = ["setup/warwin.py", "setup/create-phone.py", "setup/lib/make-bundle.py", "tools/warwin-sim.py",
-         "tools/warwin-mcp.py", "tools/warwin-ipatool.py", "tools/windows_vm.py", "tools/warwin_paths.py", "tools/install-ipa.py"]
+         "tools/warwin-mcp.py", "tools/windows_vm.py", "tools/warwin_paths.py", "tools/install-ipa.py"]
 # runtime\create: (folder, executable, DLL search folders in the order the developer setup loads them).
 CREATE_EXES = [
     ("vphone-cli", WORKSPACE / "build/swiftpm/out/Products/Debug-windows-x86_64/vphone-cli.exe",
@@ -253,14 +253,6 @@ def package_scripts(dest, placed):
     place(REPO / "app/assets/warwin.png", dest / "app/assets/warwin.png", placed)
 
 
-def package_store_terms(app):
-    build = WORKSPACE / "build/ipatool-terms"
-    preview = build / "ipatool-terms.exe"
-    if preview.is_file():
-        place(preview, app / "tools/ipatool" / preview.name, set())
-        place(build / "LICENSE.ipatool.txt", app / "licenses/LICENSE.ipatool.txt", set())
-
-
 def qemu_running_from(folder):
     out = subprocess.run(["powershell", "-NoProfile", "-Command",
                           "(Get-Process qemu-system-aarch64 -ErrorAction SilentlyContinue).Path"],
@@ -291,20 +283,16 @@ def main():
         launcher = build_app(bw)
         bw.vusb(WORKSPACE / "build", 4, "idle")
     print(f"packaging into {app}")
-    # Move the two formerly top-level files in existing installs. Windows rename never
-    # overwrites a destination, so an independently installed ipatool stays intact.
-    for name, folder in (("ipatool.exe", "tools/ipatool"), ("LICENSE.ascii-splash.txt", "licenses")):
-        old = app / name
-        if old.is_file():
-            destination = app / folder / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            old.rename(destination)
-            print(f"  moved {old} to {destination}")
+    old_license = app / "LICENSE.ascii-splash.txt"
+    if old_license.is_file():
+        destination = app / "licenses" / old_license.name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        old_license.rename(destination)
+        print(f"  moved {old_license} to {destination}")
     placed = set()
     place(launcher, app / "Warwin.exe", placed)
     place(REPO / "app/README.txt", app / "README.txt", placed)
     place(REPO / "app/res/LICENSE.ascii-splash.txt", app / "licenses/LICENSE.ascii-splash.txt", placed)
-    package_store_terms(app)
     parts = {"qemu": lambda d, p: package_qemu(options.qemu.resolve(strict=True), d, p),
              "python": package_python, "warwin": package_scripts,
              "create": lambda d, p: package_create(d, p, trim=options.trim_create)}

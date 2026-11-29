@@ -102,7 +102,7 @@ to skip it. Waves is adapted from [ascii-splash](https://github.com/reowens/asci
 | Key | Does |
 |---|---|
 | `s` | save a screenshot (into `screenshots\`) |
-| `i` | open Install App: choose local `.ipa` files or open the App Store in Warwin |
+| `i` | install local `.ipa` files |
 | `h` | restart without the phone window, or restart with it again |
 | `m` | turn the local MCP HTTP server on or off; the terminal shows its URL |
 | `c` | register Warwin with installed MCP clients (Claude Code, Codex, omp, and OpenCode) |
@@ -113,8 +113,7 @@ to skip it. Waves is adapted from [ascii-splash](https://github.com/reowens/asci
 Your iPhones live in the `phones\` folder next to `Warwin.exe`. Minimizing the iPhone's window
 pauses it, so it uses almost no CPU until you bring it back.
 Use `Warwin.exe --headless` to start a stopped phone without its window. The GPU stays attached,
-so MCP and screenshots still work. The [ipatool workflow](docs/MCP.md#optional-host-app-store-downloads)
-handles host setup, sign-in and downloads in the Warwin terminal. Installing a downloaded IPA is optional.
+so MCP and screenshots still work.
 
 ## Controls
 
@@ -199,7 +198,7 @@ screen, tap, type, install and open apps, and read logs. Setup takes one command
 ## What doesn't work (yet)
 
 - **Native Apple services:** signing in and downloading apps inside the emulated iPhone are not
-  supported. Warwin's host ipatool integration is separate.
+  supported.
   See [App Store diagnostics](docs/APP-DEVELOPMENT-WINDOWS.md#diagnose-app-store-connectivity).
 - **Sound:** the emulated iPhone has no speaker yet, so the volume buttons do nothing.
 - **Battery:** there is no virtual battery, so the status bar shows an empty one.

@@ -17,7 +17,6 @@ mod phone;
 mod setup;
 mod splash;
 mod status;
-mod store;
 mod term;
 mod ui;
 mod vm;
@@ -46,8 +45,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
 
-const USAGE: &str = "Warwin.exe [--here] [--headless] [APP.ipa ...]\n\
-    Warwin.exe --ipatool [options] {search,download} ...\n\n\
+const USAGE: &str = "Warwin.exe [--here] [--headless] [APP.ipa ...]\n\n\
     Opens Warwin in the Rio terminal, or in this console with --here. Rio is looked for in\n\
     C:\\Program Files\\Rio, %LOCALAPPDATA%\\Programs\\Rio, PATH and Warwin's runtime\\rio; when it is\n\
     missing, Warwin installs Rio's official portable build there (per-user, no administrator).\n\
@@ -228,20 +226,15 @@ fn main() -> ExitCode {
             Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
         };
     }
-    if args.first().is_some_and(|arg| arg == "--ipatool") {
-        return match Layout::find().and_then(|layout| {
-            layout.python(&layout.tool("warwin-ipatool.py"))
-                .args(&args[1..]).stdin(Stdio::inherit()).status().map_err(|e| e.to_string())
-        }) {
-            Ok(status) => ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)),
-            Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
-        };
-    }
     if args.iter().any(|a| a == "-h" || a == "--help" || a == "/?") {
         if term::attached() {
             println!("{USAGE}");
         }
         return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| !matches!(a.as_str(), "--here" | "--headless") && !is_ipa(a)) {
+        eprintln!("Unsupported argument.\n{USAGE}");
+        return ExitCode::FAILURE;
     }
     // .ipa files (dropped on Warwin.exe) as absolute paths: Rio starts Warwin in its own folder.
     for arg in args.iter_mut().filter(|a| is_ipa(a)) {
@@ -1139,7 +1132,7 @@ impl App<'_> {
         let mut mcp = mcp::Server::new(&self.layout, &self.log, name, &self.paths.phones, headless);
         let mut mcp_install: Option<Job> = None;
         let mut install: Option<InstallJob> = None;
-        let mut picking: Option<Receiver<Result<dialog::Install, String>>> = None;
+        let mut picking: Option<Receiver<Result<Vec<PathBuf>, String>>> = None;
         // Dialog choices belong to this run; explorer drop requests can survive a restart.
         let mut run_installs = VecDeque::new();
         let python = layout::python_fallback();
@@ -1259,36 +1252,8 @@ impl App<'_> {
             if let Some(result) = picking.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 picking = None;
                 match result {
-                    Ok(dialog::Install::Cancel) => say(&status, Mark::Quiet, "No app chosen."),
-                    Ok(dialog::Install::Local(files)) => run_installs.extend(files),
-                    Ok(dialog::Install::Store) if !stopped => {
-                        let terminal = window::dialog_owner(in_rio());
-                        if !terminal.is_null() {
-                            unsafe {
-                                if IsIconic(terminal) != 0 { ShowWindow(terminal, SW_RESTORE); }
-                                SetForegroundWindow(terminal);
-                            }
-                        }
-                        match store::browse(console, &self.layout, &self.paths.app, run) {
-                            Ok(Some(ipa)) if watch.alive() => {
-                                run_installs.push_back(ipa);
-                                if !tools_ready {
-                                    say(&status, Mark::Info, "App queued · waiting for the guest tools.");
-                                }
-                            }
-                            Ok(Some(ipa)) => say(&status, Mark::Info,
-                                &format!("Phone stopped. The downloaded IPA is still at {}.", ipa.display())),
-                            Ok(None) => {}
-                            Err(e) => say(&status, Mark::Warn, &format!("App Store: {e}")),
-                        }
-                        // The Store is modal. Do not execute a restart or quit queued behind it.
-                        if let Some(actions) = &window_actions {
-                            while actions.take().is_some() {}
-                        }
-                        next = Instant::now();
-                        continue;
-                    }
-                    Ok(dialog::Install::Store) => {}
+                    Ok(files) if files.is_empty() => say(&status, Mark::Quiet, "No app chosen."),
+                    Ok(files) => run_installs.extend(files),
                     Err(error) => {
                         job::log_line(&self.log, &error);
                         say(&status, Mark::Warn, &error);
@@ -1437,7 +1402,7 @@ impl App<'_> {
                         owner = window::dialog_owner(in_rio());
                     }
                     if tools_ready {
-                        say(&status, Mark::Info, "Choose where to get the app ...");
+                        say(&status, Mark::Info, "Choose local IPA files…");
                     } else {
                         say(&status, Mark::Info, "Choose an app; installation will wait for the guest tools.");
                     }

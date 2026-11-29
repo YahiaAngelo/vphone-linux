@@ -24,7 +24,7 @@ STARTING
 
 IN THE WARWIN WINDOW
   s  save a screenshot (into the screenshots folder)
-  i  install apps: choose local .ipa files or search with ipatool
+  i  install apps from local .ipa files
   h  restart without the phone window, or restart with it again
   m  start or stop the local MCP server; the terminal shows its URL
   c  register Warwin with installed Claude Code, Codex, omp and OpenCode clients
@@ -32,12 +32,7 @@ IN THE WARWIN WINDOW
   d  close this window but keep the iPhone running (open Warwin.exe again to come back)
   q  shut the iPhone down
 
-  Choose Open the App Store in Warwin from Install App. Setup, sign-in and
-  search stay in this terminal. You can remember the local ipatool keyring
-  passphrase in Windows Credential Manager.
-  Files go in downloads\apps. Warwin queues a downloaded IPA only if you
-  confirm. Apps that require App Store installation still need the App Store.
-  PowerShell also supports Warwin.exe --ipatool search or download.
+  Apps that require App Store authorization still need the native App Store.
 
 IN THE IPHONE WINDOW
   Right-side buttons: Home, App Switcher, Lock, Screenshot.

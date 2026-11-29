@@ -75,74 +75,13 @@ Start with `status`, `screenshot`, or `describe_ui`. Coordinates are in **screen
 
 Tool failures contain `isError: true` and an explanation. Tools with machine-readable results expose `structuredContent`; the screenshot still arrives as an image block. HTTP sessions negotiate through `initialize`; send the returned `Mcp-Session-Id` header on later requests. POST requests return JSON and notifications return HTTP 202. An optional `GET /mcp` event stream (with `Accept: text/event-stream`) carries progress notifications for `boot` and `install_app` when a caller supplies `_meta.progressToken`. Stdio clients receive those notifications on stdout. `DELETE /mcp` closes the session.
 
-## Optional host App Store downloads
+## Local IPA installation
 
-The host-only [ipatool](https://github.com/majd/ipatool/releases) integration is **not an MCP
-tool** and does not sign in to the App Store inside iOS.
-
-Click **Install App** on the phone's right rail (or press **`i`** in Rio), then choose **Open the
-App Store in Warwin**. First-time setup can install the verified upstream tool and walk you
-through Apple Account sign-in in the same terminal. It reuses an existing ipatool session.
-Downloads go to `downloads\apps`. Choose **Install on this phone** to queue the file, or
-press Enter to keep the IPA only. The live panel tracks installation and iOS registration
-separately. If iOS has accepted the install but hasn't listed the app yet, give it a moment
-and check App Library. Warwin does not auto-open FairPlay-protected apps installed this way:
-the IPA and the download license do not provide the guest's native App Store authorization.
-If the phone has stopped, the downloaded file is still there.
-If Apple says **license required** for a free app, Warwin can ask Apple to add the free license
-to the signed-in account before downloading. It asks first, and never buys paid apps.
-If the request fails, Warwin prints a `STORE-…` diagnosis without showing Apple account data
-or cookies. For `STORE-REVIEW`, try [Apple's web account setup](https://support.apple.com/en-us/102251)
-on this PC: sign in to `music.apple.com` or `tv.apple.com` and complete any prompts Apple shows.
-For `STORE-REGION`, ipatool's [upstream storefront fix](https://github.com/majd/ipatool/issues/666)
-can repair the client-side region without changing the account's country. Neither step can
-guarantee that Apple will grant the license. You can download an IPA without installing it.
-
-The Windows terms preview handles the specific App Store dialog that older ipatool builds
-cannot open. If Apple requires updated terms during a free download, Warwin shows the account's
-store country and links to Apple's published terms. Only typing `ACCEPT` submits acceptance
-to Apple. Press Enter to leave the terms and license unchanged. This is separate from approving
-the download or installing it on the phone.
-
-To include the preview in a Windows package, run `python tools/build-ipatool-terms.py` before
-`tools/package-app.py`. The build pins the upstream source and Go toolchain; the Store verifies
-the resulting binary against its SHA-256 pin before using it. Without the preview, Warwin
-uses the official ipatool release.
-
-For existing sessions or scripting, the CLI is also available:
-
-```powershell
-& .\tools\ipatool\ipatool.exe auth login
-.\Warwin.exe --ipatool search 'Example App'
-.\Warwin.exe --ipatool download com.example.app --output 'C:\Downloads\Example.ipa'
-```
-
-Save a CLI download to a new file in an existing directory. Search returns app names and bundle IDs
-as JSON. Downloads use your existing upstream session and do not acquire a license or change the
-downloaded bytes. To install an authorized, compatible IPA, explicitly confirm in the window
-workflow or select the saved file. Apps that require Apple's App Store installer still need it.
-
-The **local keyring passphrase** is separate from the Apple Account password. Warwin can
-remember the passphrase in Windows Credential Manager for your Windows user, only if you
-choose to save it. You can forget it in the Store. The upstream ipatool app manages its own
-encrypted sign-in data, which can include the Apple Account password for session renewal.
-Warwin does not separately store the Apple Account password or a verification code and
-does not pass credentials in command-line arguments.
-
-The integrated Store uses only hash-verified builds. The direct CLI checks for
-`ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then in
-`tools\ipatool` under the Warwin installation, then in absolute directories on `PATH`. To override
-lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`;
-the first flag selects the helper and the second selects the executable. Use the same upstream
-executable for login. From a checkout, replace `.\Warwin.exe --ipatool` with
-`python -B tools/warwin-ipatool.py`; the checkout checks beside the helper and on `PATH`,
-unless overridden.
+Click **Install App** on the phone’s right rail or press **`i`** in Rio to pick local
+`.ipa` files. The launcher tracks installation and iOS registration separately.
+FairPlay-protected apps are not auto-opened; they still need native App Store
+authorization.
 
 ## Host-only verification
 
 From a checkout, run `python -B tools/test-warwin-mcp.py` for tests or add `--benchmark` for a short loopback benchmark. Neither needs a real VM, and registration tests use isolated temporary configs.
-
-Run `python -B tools/test-warwin-ipatool.py` for the Store workflow tests. On Windows,
-`test-ipatool-terminal.py` exercises the private terminal with synthetic prompts and
-`test-ipatool-credentials.py` uses disposable Windows Credential Manager entries.
-None needs an Apple account or a phone.
