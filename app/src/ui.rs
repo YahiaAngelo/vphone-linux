@@ -15,7 +15,7 @@ pub const YELLOW: &str = "\x1b[38;2;250;204;90m";
 pub const RED: &str = "\x1b[38;2;255;115;115m";
 
 /// figlet's "standard" letters for w, a, r, w, i, n, one column apart.
-pub(crate) const LOGO: [&str; 5] = [
+const LOGO: [&str; 5] = [
     r"                                      _",
     r"__      __   __ _   _ __  __      __ (_)  _ __",
     r"\ \ /\ / /  / _` | | '__| \ \ /\ / / | | | '_ \",

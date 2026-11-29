@@ -259,9 +259,6 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if open_in_rio {
-        if !headless && env::var_os("WARWIN_SPLASH").is_none_or(|value| value != "0") {
-            splash::show();
-        }
         terminal = match find_rio() {
             Some(rio) if relaunch_in_rio(&rio, &args, false) => return ExitCode::SUCCESS,
             Some(rio) => Terminal::Console(format!("Windows console ({} did not start)", rio.display()), Mark::Warn),
@@ -298,7 +295,8 @@ fn main() -> ExitCode {
     let bannered = console.is_some();
     let console = console.unwrap_or_else(Console::open);
     window::brand(in_rio());
-    let code = App::start(&console, terminal, bannered, ipas).map_or(ExitCode::FAILURE, |app| app.run(headless));
+    let waves = !here && !headless && env::var_os("WARWIN_SPLASH").is_none_or(|value| value != "0");
+    let code = App::start(&console, terminal, bannered, ipas, waves).map_or(ExitCode::FAILURE, |app| app.run(headless));
     drop(console);
     code
 }
@@ -362,15 +360,18 @@ fn qemu_version(paths: &Paths) -> Result<String, String> {
 }
 
 impl App<'_> {
-    fn start(console: &Console, terminal: Terminal, bannered: bool, ipas: Vec<PathBuf>) -> Option<App<'_>> {
-        if !bannered {
-            ui::banner(console);
-        }
+    fn start(console: &Console, terminal: Terminal, bannered: bool, ipas: Vec<PathBuf>, waves: bool) -> Option<App<'_>> {
         let mut steps = Steps::new(console);
         if !single_instance() {
             steps.line(Mark::Warn, "Warwin is already open in another window.");
             ui::pause(console, "Press any key to close.");
             return None;
+        }
+        if !bannered {
+            if waves {
+                splash::show(console);
+            }
+            ui::banner(console);
         }
         let layout = match Layout::find() {
             Ok(l) => l,

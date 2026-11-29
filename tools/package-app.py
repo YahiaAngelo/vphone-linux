@@ -284,6 +284,7 @@ def main():
     placed = set()
     place(launcher, app / "Warwin.exe", placed)
     place(REPO / "app/README.txt", app / "README.txt", placed)
+    place(REPO / "app/res/LICENSE.ascii-splash.txt", app / "LICENSE.ascii-splash.txt", placed)
     parts = {"qemu": lambda d, p: package_qemu(options.qemu.resolve(strict=True), d, p),
              "python": package_python, "warwin": package_scripts,
              "create": lambda d, p: package_create(d, p, trim=options.trim_create)}

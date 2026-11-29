@@ -133,11 +133,17 @@ impl Console {
     }
 
     pub fn columns(&self) -> usize {
+        self.size().0
+    }
+
+    pub(crate) fn size(&self) -> (usize, usize) {
         let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
         if unsafe { GetConsoleScreenBufferInfo(self.output, &mut info) } == 0 {
-            return 100;
+            return (100, 0);
         }
-        (info.srWindow.Right - info.srWindow.Left + 1).max(20) as usize
+        let columns = (info.srWindow.Right - info.srWindow.Left + 1).max(20) as usize;
+        let rows = (info.srWindow.Bottom - info.srWindow.Top + 1).max(0) as usize;
+        (columns, rows)
     }
 
     /// The next key pressed within `timeout`, if any.

@@ -96,7 +96,8 @@ Other iOS 18 builds and iOS 17 are not offered; see [earlier iOS versions](docs/
 
 After that, `Warwin.exe` starts your iPhone in about two minutes and leaves it unlocked on the
 Home Screen. The terminal keeps a compact numeric status panel and clears boot details when iOS is ready.
-Set `WARWIN_SPLASH=0` to skip the brief startup animation.
+The startup Waves animation plays in the same Rio terminal, then clears itself. Set `WARWIN_SPLASH=0`
+to skip it. Waves is adapted from [ascii-splash](https://github.com/reowens/ascii-splash).
 
 | Key | Does |
 |---|---|
