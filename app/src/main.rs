@@ -314,7 +314,7 @@ struct App<'a> {
 }
 
 enum Boot {
-    Ready(PathBuf),
+    Ready(PathBuf, bool),
     Cancelled,
     Failed,
 }
@@ -524,8 +524,8 @@ impl App<'_> {
                     (name, extra, initial_headless)
                 }
             };
-            let run = match self.boot(&mut steps, &name, extra, headless) {
-                Boot::Ready(run) => run,
+            let (run, tools_ready) = match self.boot(&mut steps, &name, extra, headless) {
+                Boot::Ready(run, tools_ready) => (run, tools_ready),
                 Boot::Cancelled => return self.bye(&mut steps, "Cancelled.", 1500),
                 Boot::Failed => {
                     if self.ask(" Enter: try again · q: quit ") {
@@ -534,7 +534,7 @@ impl App<'_> {
                     return ExitCode::FAILURE;
                 }
             };
-            match self.monitor(&name, &run) {
+            match self.monitor(&name, &run, tools_ready) {
                 End::Quit => {
                     self.stop(&mut steps, &name, Some(&run));
                     return self.bye(&mut steps, "Bye!", 1200);
@@ -694,7 +694,7 @@ impl App<'_> {
                 return None;
             }
             match self.create(steps, name, pairing) {
-                Boot::Ready(_) => return Some(name.to_string()),
+                Boot::Ready(..) => return Some(name.to_string()),
                 Boot::Cancelled => return None,
                 Boot::Failed => {
                     if !self.ask(" Enter: try again · q: quit ") {
@@ -784,7 +784,7 @@ impl App<'_> {
                         if code == Some(0) {
                             steps.done();
                             steps.line(Mark::Done, &format!("Your iPhone is ready  ·  set up in {}", ui::elapsed(started.elapsed())));
-                            return Boot::Ready(PathBuf::new());
+                            return Boot::Ready(PathBuf::new(), true);
                         }
                         let why = error.take().unwrap_or_else(|| {
                             tail.iter().rev().take(6).rev().cloned().collect::<Vec<_>>().join("\n")
@@ -827,7 +827,7 @@ impl App<'_> {
                     Action::Info(t) => steps.line(Mark::Info, &t),
                     Action::Warn(t) => steps.line(Mark::Warn, &t),
                     Action::Error(t) => error = Some(t),
-                    Action::Run(_) | Action::Ready(_) | Action::Ignore => {}
+                    Action::Run(_) | Action::Ready(..) | Action::Ignore => {}
                 }
             }
             if stopping.is_none() {
@@ -933,11 +933,17 @@ impl App<'_> {
                     Event::Out(l) | Event::Err(l) => l,
                     Event::Exit(code) => {
                         return match (code, ready) {
-                            (Some(0), Some(r)) => {
-                                job::log_line(&self.log, &format!("ready: {name}"));
+                            (Some(0), Some((r, tools_ready))) => {
                                 steps.done();
-                                steps.line(Mark::Done, &format!("{name} is ready  ·  {}", ui::elapsed(started.elapsed())));
-                                Boot::Ready(r)
+                                let elapsed = ui::elapsed(started.elapsed());
+                                if tools_ready {
+                                    job::log_line(&self.log, &format!("ready: {name}"));
+                                    steps.line(Mark::Done, &format!("{name} is ready  ·  {elapsed}"));
+                                } else {
+                                    job::log_line(&self.log, &format!("running without guest tools: {name}"));
+                                    steps.line(Mark::Done, &format!("{name} is running  ·  guest tools unavailable"));
+                                }
+                                Boot::Ready(r, tools_ready)
                             }
                             _ => {
                                 let why = error.unwrap_or_else(|| {
@@ -971,7 +977,7 @@ impl App<'_> {
                     Action::Warn(t) => steps.line(Mark::Warn, &t),
                     Action::Error(t) => error = Some(t),
                     Action::Run(r) => run = Some(r),
-                    Action::Ready(r) => ready = Some(r),
+                    Action::Ready(r, tools_ready) => ready = Some((r, tools_ready)),
                     Action::Ignore => {}
                 }
             }
@@ -1070,7 +1076,7 @@ impl App<'_> {
         }
     }
 
-    fn monitor(&self, name: &str, run: &Path) -> End {
+    fn monitor(&self, name: &str, run: &Path, mut tools_ready: bool) -> End {
         let console = self.console;
         let display = phone::display(&self.phone_dir(name)).map(|(s, size)| format!("{s}x {size}")).unwrap_or_default();
         let ios = phone::ios_label(&self.phone_dir(name));
@@ -1094,6 +1100,16 @@ impl App<'_> {
              {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit\n\n"
         ));
         let mut watch = status::Watch::new(run);
+        let mut health = if tools_ready { None } else {
+            let dir = run.to_path_buf();
+            match Job::native("guest tools", &self.log, move |out| native::wait_for_guest_tools(&dir, out)) {
+                Ok(job) => Some(job),
+                Err(e) => {
+                    job::log_line(&self.log, &format!("Could not monitor guest tools: {e}"));
+                    None
+                }
+            }
+        };
         let mut shot: Option<(Job, PathBuf, String)> = None;
         let mut mcp = mcp::Server::new(&self.layout, &self.log, name, &self.paths.phones, headless);
         let mut mcp_install: Option<Job> = None;
@@ -1119,10 +1135,11 @@ impl App<'_> {
             mcp::Notice::Off => say(status, Mark::Done, "MCP off"),
             mcp::Notice::Failed(error) => say(status, Mark::Warn, &format!("MCP: {error}")),
         };
-        if env::var_os("WARWIN_MCP").is_some_and(|value| value == "1") {
+        let auto_mcp = env::var_os("WARWIN_MCP").is_some_and(|value| value == "1");
+        if tools_ready && auto_mcp {
             say_mcp(&status, mcp.toggle());
         }
-        loop {
+        let end = loop {
             let mut stopped = false;
             if Instant::now() >= next {
                 next = (next + Duration::from_secs(1)).max(Instant::now());
@@ -1138,6 +1155,19 @@ impl App<'_> {
                     };
                     status = panel::draw(&info, &watch.sample(), console.columns());
                     console.write(&format!("{}{status}", panel::ERASE));
+                }
+            }
+            while let Some(event) = health.as_mut().and_then(|job| job.next(Duration::ZERO)) {
+                if let Event::Exit(code) = event {
+                    health = None;
+                    if code == Some(0) && !stopped {
+                        tools_ready = true;
+                        if !headless && let Err(e) = fs::File::create(run.join(vm::PAUSE_READY)) {
+                            job::log_line(&self.log, &format!("Could not enable pause on minimize: {e}"));
+                        }
+                        say(&status, Mark::Done, "Guest tools connected. App installation and MCP are available.");
+                        if auto_mcp { say_mcp(&status, mcp.toggle()); }
+                    }
                 }
             }
             if let Some(notice) = mcp.poll() {
@@ -1233,7 +1263,7 @@ impl App<'_> {
                     }
                 }
             }
-            if !stopped && install.is_none() {
+            if !stopped && tools_ready && install.is_none() {
                 if let Some(ipa) = run_installs.pop_front().or_else(|| self.installs.lock().unwrap().pop_front()) {
                     let run = run.to_path_buf();
                     let job = if python {
@@ -1287,7 +1317,7 @@ impl App<'_> {
             }
             if stopped {
                 console.write(panel::ERASE);
-                return End::Stopped { headless };
+                break End::Stopped { headless };
             }
             // Sleep to the next status update; poll running jobs and the Open dialog more often.
             let mut wait = next.saturating_duration_since(Instant::now());
@@ -1305,7 +1335,14 @@ impl App<'_> {
                     let dir = self.paths.app.join("screenshots");
                     let file = dir.join(format!("{name}-{}.png", stamp()));
                     let _ = fs::create_dir_all(&dir);
-                    let job = if python {
+                    let job = if !tools_ready {
+                        let dest = file.clone();
+                        let run = run.to_path_buf();
+                        Job::native("display screenshot", &self.log, move |_| {
+                            vm::Run::read(&run)?.qmp()?.call("screendump",
+                                serde_json::json!({"filename": dest, "format": "png"})).map(|_| ())
+                        })
+                    } else if python {
                         let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
                         command.args(["io", "screenshot"]).arg(&file).arg("--vm").arg(run);
                         Job::spawn(command, &self.log)
@@ -1323,6 +1360,9 @@ impl App<'_> {
                         }
                         Err(e) => say(&status, Mark::Fail, &format!("Screenshot: {e}")),
                     }
+                }
+                Some(Key::Char('g' | 'm')) if !tools_ready => {
+                    say(&status, Mark::Info, "Waiting for Warwin's guest tools.");
                 }
                 Some(Key::Char('g')) if glass_job.is_none() => {
                     let job = if python {
@@ -1349,7 +1389,11 @@ impl App<'_> {
                     if owner.is_null() {
                         owner = window::dialog_owner(in_rio());
                     }
-                    say(&status, Mark::Info, "Choose where to get the app ...");
+                    if tools_ready {
+                        say(&status, Mark::Info, "Choose where to get the app ...");
+                    } else {
+                        say(&status, Mark::Info, "Choose an app; installation will wait for the guest tools.");
+                    }
                     picking = Some(dialog::choose_install(owner));
                 }
                 Some(Key::Char('m')) => say_mcp(&status, mcp.toggle()),
@@ -1367,24 +1411,26 @@ impl App<'_> {
                 }
                 Some(Key::Char('r')) => {
                     console.write(panel::ERASE);
-                    return End::Restart { headless };
+                    break End::Restart { headless };
                 }
                 Some(Key::Char('h')) if install.is_none() && picking.is_none() && glass_job.is_none() => {
                     console.write(panel::ERASE);
-                    return End::Restart { headless: !headless };
+                    break End::Restart { headless: !headless };
                 }
                 Some(Key::Char('h')) => say(&status, Mark::Info, "Finish the current phone action before restarting."),
                 Some(Key::Char('d')) => {
                     console.write(panel::ERASE);
-                    return End::Detach;
+                    break End::Detach;
                 }
                 Some(Key::Char('q') | Key::Interrupt) => {
                     console.write(panel::ERASE);
-                    return End::Quit;
+                    break End::Quit;
                 }
                 _ => {}
             }
-        }
+        };
+        if let Some(job) = health { job.cancel_native(); }
+        end
     }
 }
 

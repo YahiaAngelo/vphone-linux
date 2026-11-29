@@ -248,8 +248,11 @@ Pass a name or bundle path, or omit it to select a completed VM. `--no-window` r
 and restart. `--stop` asks the normal guest to shut down through vphoned; when vphoned does not
 answer (its vsock handshake is refused) or iOS does not finish within two minutes,
 it powers QEMU off instead and says so (`final-1: stopped (powered off: ...)`); iOS replays its
-file system journal on the next start. A boot whose vphoned never answers within 15 minutes is
-powered off the same way, with the reason. A run left behind by an unclean stop (its supervisor
+file system journal on the next start. The native Warwin launcher distinguishes a displayed phone
+from the guest tools: if iOS has unlocked its data volume and drawn a frame, it keeps the phone
+running even if vphoned never answers. Screenshots, restart and detach remain available; IPA
+installation and MCP wait for the helper to connect. CLI setup still treats its 15-minute health
+timeout as a failed boot. A run left behind by an unclean stop (its supervisor
 ended by Task Manager, a logoff or a crash) is finished on the next start, stop or `--list`: its
 QEMU is powered off if it still runs. Each supervisor keeps its QEMU in a kill-on-close job, so
 QEMU cannot outlive it. To stop a recovery VM, use `python tools/windows_vm.py stop RUN` with

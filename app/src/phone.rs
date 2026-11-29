@@ -176,8 +176,8 @@ pub enum Action {
     Error(String),
     /// The run directory (from windows_vm.py's state or warwin.py's last line).
     Run(PathBuf),
-    /// warwin.py finished: the phone is up, with this run.
-    Ready(PathBuf),
+    /// Normal boot completed, with its run directory and whether guest tools are ready.
+    Ready(PathBuf, bool),
     Ignore,
 }
 
@@ -205,6 +205,8 @@ fn note(text: &str) -> Action {
     }
     if starts("waiting for vphoned health") {
         Action::Step("Booting iOS".into())
+    } else if starts("iOS is drawing; connecting to the Warwin guest tools") {
+        Action::Step("Connecting to guest tools".into())
     } else if starts("unlocking the screen") {
         Action::Step("Unlocking the screen".into())
     } else if let Some(rest) = text.strip_prefix("screen.unlock did not unlock") {
@@ -257,8 +259,10 @@ impl Translator {
         if let Some(text) = trimmed.strip_prefix("error: ") {
             return Action::Error(text.into());
         }
-        if let Some((_, log)) = trimmed.split_once(": running; log: ") {
-            return Action::Ready(Path::new(log).parent().map(Path::to_path_buf).unwrap_or_default());
+        for (separator, tools_ready) in [(": running; log: ", true), (": running without guest tools; log: ", false)] {
+            if let Some((_, log)) = trimmed.split_once(separator) {
+                return Action::Ready(Path::new(log).parent().map(Path::to_path_buf).unwrap_or_default(), tools_ready);
+            }
         }
         if let Some((_, rest)) = trimmed.split_once(": display ") {
             if let Some((size, _)) = rest.split_once("; restarting") {
@@ -339,7 +343,7 @@ impl Creation {
         match self.inner.line(line) {
             Action::Step(_) | Action::Detail(_) if self.has_phase => Action::Ignore,
             Action::Step(s) => Action::Detail(s),
-            Action::Ready(_) => Action::Ignore,
+            Action::Ready(..) => Action::Ignore,
             other => other,
         }
     }
@@ -440,7 +444,9 @@ mod tests {
         assert!(matches!(t.line("final-1: display 448x932 at 1x; restarting"), Action::Info(_)));
         assert!(matches!(t.line("warning: the guest NIC got no IPv4 address"), Action::Warn(_)));
         assert!(matches!(t.line(r"final-1: running; log: D:\vms\final-1\.windows-runs\normal-30\qemu.log"),
-            Action::Ready(p) if p == Path::new(r"D:\vms\final-1\.windows-runs\normal-30")));
+            Action::Ready(p, true) if p == Path::new(r"D:\vms\final-1\.windows-runs\normal-30")));
+        assert!(matches!(t.line(r"final-1: running without guest tools; log: D:\vms\final-1\.windows-runs\normal-30\qemu.log"),
+            Action::Ready(p, false) if p == Path::new(r"D:\vms\final-1\.windows-runs\normal-30")));
     }
 
     #[test]

@@ -14,8 +14,9 @@ use std::{fs, io, thread};
 const SPRINGBOARD: &str = "com.apple.springboard.finishedstartup";
 const POLL: Duration = Duration::from_millis(250);
 const WATCHDOG: &str = "FBLaunchWatchdogScale";
-/// Seconds the boot waits for vphoned before it powers the guest off (healthy boots: about 1 min).
+/// Seconds before declaring a boot failed when iOS has not shown usable display progress.
 const HEALTH: u64 = 900;
+const DISPLAY_BOOT_GRACE: Duration = Duration::from_secs(90);
 const EARLIEST_VPHONED_RESTART: Duration = Duration::from_secs(300);
 const VPHONED_REFUSAL_WINDOW: Duration = Duration::from_secs(120);
 const FIRST_DATA_UNLOCK: &[u8] = b"Got first unlock unregistering for AKS events";
@@ -39,14 +40,18 @@ struct BootWatch<'a> {
     qemu_log: PathBuf,
     scan: u64,
     buf: Vec<u8>,
-    data_unlock_seen: Option<bool>,
+    data_unlock_seen: bool,
+    frame_seen: bool,
     cancel: &'a AtomicBool,
 }
 
 impl<'a> BootWatch<'a> {
     fn new(run: &'a Path, cancel: &'a AtomicBool) -> Self {
-        Self { run, qemu_log: run.join("qemu.log"), scan: 0, buf: Vec::new(), data_unlock_seen: None, cancel }
+        Self { run, qemu_log: run.join("qemu.log"), scan: 0, buf: Vec::new(),
+            data_unlock_seen: false, frame_seen: false, cancel }
     }
+
+    fn display_active(&self) -> bool { self.data_unlock_seen && self.frame_seen }
 
     fn alive(&mut self) -> io::Result<()> {
         check_cancel(self.cancel)?;
@@ -72,9 +77,11 @@ impl<'a> BootWatch<'a> {
                 return Err(io::Error::other(format!("iOS panicked: {}; the VM was stopped (see {})",
                     String::from_utf8_lossy(&self.buf).trim(), self.qemu_log.display())));
             }
-            if self.data_unlock_seen == Some(false) && self.buf.windows(FIRST_DATA_UNLOCK.len())
-                .any(|part| part == FIRST_DATA_UNLOCK) {
-                self.data_unlock_seen = Some(true);
+            self.data_unlock_seen |= !self.data_unlock_seen && self.buf.windows(FIRST_DATA_UNLOCK.len())
+                .any(|part| part == FIRST_DATA_UNLOCK);
+            if !self.frame_seen && self.buf.starts_with(b"reims-vgpu stats: port 0: guest ") {
+                self.frame_seen = std::str::from_utf8(&self.buf).ok()
+                    .and_then(crate::status::parse_frames).is_some_and(|frames| frames.fps > 0.);
             }
         }
         Ok(())
@@ -329,32 +336,45 @@ fn start_qemu(vm: &Path, paths: &Paths, icon: PathBuf, headless: bool, out: &Emi
     }
 }
 
-enum BootHealth { Ready, Restart }
+enum BootHealth { Ready, DisplayOnly, Restart }
 
-fn boot_health(run: &vm::Run, watch: &mut BootWatch<'_>, allow_restart: bool, out: &Emitter) -> io::Result<BootHealth> {
+fn boot_health(run: &vm::Run, watch: &mut BootWatch<'_>, allow_restart: bool,
+    display_grace: Duration, out: &Emitter) -> io::Result<BootHealth> {
     let g = run.guest().with_cancel(watch.cancel);
-    step(out, "waiting for vphoned health");
-    watch.data_unlock_seen = allow_restart.then_some(false);
+    if !display_grace.is_zero() {
+        step(out, "waiting for vphoned health");
+    }
     let started = Instant::now();
     let end = started + timeout(HEALTH);
     let mut refused_since = None;
     let mut last_error = None;
     let mut noted = false;
+    let mut display_noted = false;
     while let Some(remaining) = end.checked_duration_since(Instant::now()) {
         watch.alive()?;
+        let display = watch.display_active();
+        if display && !display_noted {
+            step(out, "iOS is drawing; connecting to the Warwin guest tools");
+            display_noted = true;
+        }
         if !noted && started.elapsed() >= timeout(180) {
             step(out, &format!("still waiting for vphoned health after 3 min; giving up after {} min", HEALTH / 60));
             noted = true;
         }
-        let answer = g.healthy(remaining.min(timeout(10)));
+        let probe = if display && display_grace.is_zero() { timeout(3) } else { timeout(10) };
+        let answer = g.healthy(remaining.min(probe));
         if answer.as_ref().is_ok_and(|ready| *ready) {
-            watch.data_unlock_seen = None;
             return Ok(BootHealth::Ready);
+        }
+        if display && !allow_restart && started.elapsed() >= display_grace {
+            let why = answer.err().map_or_else(|| "not ready".to_owned(), |e| e.to_string());
+            warn(out, &format!("Guest tools: {why}; app installation and MCP will wait"));
+            return Ok(BootHealth::DisplayOnly);
         }
         if allow_restart && answer.as_ref().is_err_and(guest::port_refused) {
             let now = Instant::now();
             let first = *refused_since.get_or_insert(now);
-            if watch.data_unlock_seen == Some(true) && now.duration_since(started) >= EARLIEST_VPHONED_RESTART
+            if watch.data_unlock_seen && now.duration_since(started) >= EARLIEST_VPHONED_RESTART
                 && now.duration_since(first) >= VPHONED_REFUSAL_WINDOW {
                 return Ok(BootHealth::Restart);
             }
@@ -363,6 +383,10 @@ fn boot_health(run: &vm::Run, watch: &mut BootWatch<'_>, allow_restart: bool, ou
         }
         last_error = answer.err();
         sleep_until(timeout(1), end, watch.cancel)?;
+    }
+    if watch.display_active() {
+        warn(out, "Guest tools did not respond; keeping the running phone open");
+        return Ok(BootHealth::DisplayOnly);
     }
     step(out, "vphoned never answered; powering the VM off");
     vm::power_off(&run.dir)?;
@@ -383,6 +407,7 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, headless: bool, out: &Emi
     let vm = vm_config::resolve(path)?;
     let active = vm::active(&vm)?;
     check_cancel(out.cancel())?;
+    let attaching = active.is_some();
     let mut retry_icon = (active.is_none() && std::env::var("WARWIN_VPHONED_BOOT_RETRY").as_deref() == Ok("1"))
         .then(|| icon.clone());
     let mut dir = if let Some((dir, state)) = active {
@@ -400,8 +425,16 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, headless: bool, out: &Emi
             }
             vm::remove_pause_marker(&dir)?;
             let mut watch = BootWatch::new(&dir, out.cancel());
-            if let BootHealth::Restart = boot_health(&run, &mut watch, retry_icon.is_some(), out)? {
-                return Ok(BootHealth::Restart);
+            let grace = if attaching { Duration::ZERO } else { DISPLAY_BOOT_GRACE };
+            let readiness = boot_health(&run, &mut watch, retry_icon.is_some(), grace, out)?;
+            match readiness {
+                BootHealth::Restart => return Ok(readiness),
+                BootHealth::DisplayOnly => {
+                    out.out(format!("{}: running without guest tools; log: {}",
+                        vm.file_name().unwrap_or_default().to_string_lossy(), dir.join("qemu.log").display()));
+                    return Ok(readiness);
+                }
+                BootHealth::Ready => {}
             }
             guest_up = true;
             unlock_for_boot(&run, &mut watch, unlock_loop_end, out)?;
@@ -429,6 +462,20 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, headless: bool, out: &Emi
             }
         }
     }
+}
+
+/// Wait for the control socket to come up without blocking or shutting down a displayed phone.
+pub fn wait_for_guest_tools(dir: &Path, out: &Emitter) -> io::Result<()> {
+    let run = vm::Run::read(dir)?;
+    let guest = run.guest().with_cancel(out.cancel());
+    while crate::status::alive(dir) {
+        check_cancel(out.cancel())?;
+        if guest.healthy(timeout(3)).is_ok_and(|ready| ready) {
+            return Ok(());
+        }
+        sleep_until(timeout(3), Instant::now() + timeout(3), out.cancel())?;
+    }
+    Err(io::Error::new(io::ErrorKind::NotConnected, "phone stopped"))
 }
 
 /// Whether launchd has begun shutting iOS down in this run (its serial log says so).
@@ -586,6 +633,39 @@ mod tests {
         assert!(matches!(job.next(timeout(7)), Some(Event::Out(line)) if line.contains("unlocked by a vphoned edge swipe")));
         assert!(matches!(job.next(timeout(1)), Some(Event::Exit(Some(0)))));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn an_unlocked_guest_presenting_frames_is_available_even_when_vphoned_refuses() {
+        let (_scratch, run) = scratch();
+        let mut qemu = sleeper();
+        write_run(&run, &qemu);
+        fs::write(run.join("qemu.log"), b"Got first unlock unregistering for AKS events\n\
+            reims-vgpu stats: port 0: guest 2.0/s, max gap 820.0 ms; window 2.0/s, max gap 21923.4 ms\n").unwrap();
+        let vsock = refusing_vsock(&run.join("v.sock"));
+        let dir = run.clone();
+        let log: Log = Arc::new(Mutex::new(None));
+        let mut job = Job::native("health", &log, move |out| {
+            let run = vm::Run::read(&dir)?;
+            let mut watch = BootWatch::new(&dir, out.cancel());
+            assert!(matches!(boot_health(&run, &mut watch, false, Duration::ZERO, out)?, BootHealth::DisplayOnly));
+            Ok(())
+        }).unwrap();
+        let end = Instant::now() + timeout(3);
+        let mut code = None;
+        while Instant::now() < end {
+            if let Some(Event::Exit(exit)) = job.next(Duration::from_millis(50)) {
+                code = exit;
+                break;
+            }
+        }
+        job.kill();
+        let still_running = qemu.try_wait().unwrap().is_none();
+        if still_running { qemu.kill().unwrap(); }
+        qemu.wait().unwrap();
+        vsock.join().unwrap();
+        assert_eq!(code, Some(0));
+        assert!(still_running && !run.join("stop").exists());
     }
 
     #[test]
