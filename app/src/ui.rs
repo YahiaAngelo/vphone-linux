@@ -14,9 +14,6 @@ pub const GREEN: &str = "\x1b[38;2;120;220;150m";
 pub const YELLOW: &str = "\x1b[38;2;250;204;90m";
 pub const RED: &str = "\x1b[38;2;255;115;115m";
 
-const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
-const TICK: Duration = Duration::from_millis(100);
-
 /// figlet's "standard" letters for w, a, r, w, i, n, one column apart.
 const LOGO: [&str; 5] = [
     r"                                      _",
@@ -94,25 +91,22 @@ struct Active {
 pub struct Steps<'a> {
     console: &'a Console,
     active: Option<Active>,
-    frame: usize,
-    last_draw: Instant,
+    /// Whole seconds shown on the active line when it was last drawn.
+    shown_secs: u64,
 }
 
 impl<'a> Steps<'a> {
     pub fn new(console: &'a Console) -> Self {
-        Steps { console, active: None, frame: 0, last_draw: Instant::now() }
+        Steps { console, active: None, shown_secs: 0 }
     }
 
     fn active_line(&self) -> String {
         let Some(a) = &self.active else { return String::new() };
         let columns = self.console.columns().saturating_sub(1);
-        let time = elapsed(a.started.elapsed());
+        let secs = a.started.elapsed().as_secs();
+        let time = if secs < 60 { format!("{secs} s") } else { elapsed(a.started.elapsed()) };
         let head_len = 6 + a.label.chars().count() + 2 + time.chars().count();
-        let mut line = format!(
-            "  {ACCENT}[{}]{RESET} {TEXT}{}{RESET}  {DIM}{time}",
-            SPINNER[self.frame % SPINNER.len()],
-            fit(&a.label, columns.saturating_sub(12))
-        );
+        let mut line = format!("  {ACCENT}[·]{RESET} {TEXT}{}{RESET}  {DIM}{time}", fit(&a.label, columns.saturating_sub(12)));
         if !a.detail.is_empty() && head_len + 5 < columns {
             line += &format!("  · {}", fit(&a.detail, columns - head_len - 4));
         }
@@ -120,15 +114,14 @@ impl<'a> Steps<'a> {
     }
 
     fn redraw(&mut self) {
-        self.last_draw = Instant::now();
+        self.shown_secs = self.active.as_ref().map_or(0, |a| a.started.elapsed().as_secs());
         let text = format!("\r{}\x1b[K", self.active_line());
         self.console.write(&text);
     }
 
-    /// Animates the spinner; call often (it draws at most every 100 ms).
+    /// Keeps the active step's elapsed time current; call often (it redraws only when the shown second changes).
     pub fn tick(&mut self) {
-        if self.active.is_some() && self.last_draw.elapsed() >= TICK {
-            self.frame += 1;
+        if self.active.as_ref().is_some_and(|a| a.started.elapsed().as_secs() != self.shown_secs) {
             self.redraw();
         }
     }
