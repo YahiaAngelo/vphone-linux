@@ -780,11 +780,28 @@ def ipa_app(ipa):
     return bundle_id, info.get("CFBundleDisplayName") or info.get("CFBundleName") or bundle_id
 
 
+def wait_for_installed_app(t, bundle_id, timeout=60):
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            info = t.rpc("apps.info", timeout=min(4, remaining), bundle_id=bundle_id)
+            if info.get("bundle_id") == bundle_id and info.get("bundle_path"):
+                return info.get("encrypted") is True
+        except FAILURES:
+            pass  # The install can finish before iOS publishes it to Launch Services.
+        time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+    raise TimeoutError("iOS has not listed the installed app yet")
+
+
 def cmd_install(args):
     t = resolve(args)
     bundle_id, name = ipa_app(args.ipa) if args.launch else (None, None)
     print(install(t, args.ipa))
     if args.launch:
+        if wait_for_installed_app(t, bundle_id):
+            print(f"protected {bundle_id}")
+            raise RuntimeError("Installed, but protected by App Store FairPlay; not opened.")
+        print(f"registered {bundle_id}")
         launch(t, bundle_id)
         print(f"launched {name} ({bundle_id})")
 

@@ -172,14 +172,13 @@ def find_store_ipatool(explicit):
         raise RuntimeError("Warwin can set up ipatool for App Store only on Windows x64.")
 
     while True:
-        answer = input(f"Download and verify official ipatool v{STORE_VERSION} from GitHub? "
-                       "[y/N] ").strip().casefold()
+        answer = store_prompt(f"Set up App Store (verified ipatool v{STORE_VERSION}) [y/N]").strip().casefold()
         if answer in ("", "n", "no"):
             return None
         if answer in ("y", "yes"):
             break
-        print("Enter Y or N.")
-    print(f"Setting up ipatool v{STORE_VERSION}...", flush=True)
+        store_line("!", "Enter y or n.")
+    store_line("i", "Downloading the verified Store helper…")
     install_store_ipatool(candidate)
     return candidate
 
@@ -221,6 +220,20 @@ def display_text(value):
     return "".join(char if char.isprintable() else " " for char in value)
 
 
+def store_color(text, rgb, stream=None):
+    stream = sys.stdout if stream is None else stream
+    return f"\x1b[38;2;{rgb}m{text}\x1b[0m" if stream.isatty() else text
+
+
+def store_line(mark, text, *, stream=None):
+    colors = {"i": "127;174;255", "*": "120;220;150", "!": "250;204;90"}
+    print(f"  {store_color(f'[{mark}]', colors[mark], stream)} {text}", file=stream, flush=True)
+
+
+def store_prompt(label):
+    return input(f"  {store_color(label, '127;174;255')}: ")
+
+
 def submit_install_request(request, ipa):
     # The current monitor owns this directory; never recreate it after the run ends.
     temp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=request.parent,
@@ -237,7 +250,7 @@ def submit_install_request(request, ipa):
 def wait_to_return():
     if sys.stdin.isatty():
         try:
-            input("Press Enter to return to Warwin...")
+            store_prompt("Enter to return")
         except (EOFError, KeyboardInterrupt):
             pass
 
@@ -312,20 +325,19 @@ class StoreSession:
             try:
                 self.passphrase = self.credentials.load()
             except OSError:
-                print("Could not read the saved passphrase from Windows Credential Manager; enter it manually.",
-                      file=sys.stderr)
+                store_line("!", "Could not read the saved keyring passphrase.", stream=sys.stderr)
         self.remembered = self.passphrase is not None
 
     def prompt(self, kind):
         if kind == "keyring":
             self.used_passphrase = True
             if self.passphrase is None:
-                self.passphrase = hidden_input("Local ipatool keyring passphrase (not your Apple password; Enter to cancel): ")
+                self.passphrase = hidden_input("  Local keyring passphrase (not your Apple password): ")
             return self.passphrase
         return hidden_input({
-            "account": "Apple Account email address or phone number (hidden; Enter to cancel): ",
-            "password": "Apple Account password (Enter to cancel): ",
-            "code": "Apple two-factor code (Enter to cancel): ",
+            "account": "  Apple Account email or phone: ",
+            "password": "  Apple Account password: ",
+            "code": "  Verification code: ",
         }[kind])
 
     def run(self, *args):
@@ -336,9 +348,9 @@ class StoreSession:
                 if args[0] != "purchase" or self.tool.name != STORE_TERMS_EXE:
                     raise RuntimeError("ipatool unexpectedly requested App Store terms acceptance.")
                 _, country, version = kind.split(":")
-                print(f"Apple requires updated Media Services Terms ({country}, version {version}).")
-                print(f"Review the terms for your account's country at {APPLE_TERMS_INDEX}")
-                answer = input("Type ACCEPT to submit acceptance to Apple, or Enter to cancel: ")
+                store_line("!", f"Apple’s terms changed ({country}, v{version}). Review for your region:")
+                print(f"      {APPLE_TERMS_INDEX}")
+                answer = store_prompt("Type ACCEPT to submit acceptance to Apple (Enter cancels)")
                 return "ACCEPT" if answer.strip() == "ACCEPT" else ""
             # Account credentials belong to explicit sign-in, never to search or commerce operations.
             if kind != "keyring" and args[:2] != ("auth", "login"):
@@ -352,7 +364,7 @@ class StoreSession:
                 return code, records
             if not (self.remembered and self.used_passphrase):
                 raise RuntimeError("Could not unlock the local ipatool keyring. Check the passphrase and try again.")
-            print("The remembered passphrase did not unlock the local keyring. Enter the current passphrase.")
+            store_line("!", "The remembered passphrase did not unlock the keyring.")
             # Retry without the saved value, but do not delete it (an integrity failure can also be corruption).
             self.passphrase = None
             self.remembered = False
@@ -367,11 +379,9 @@ class StoreSession:
                            "reopen App Store and enter /forget, then retry.")
 
     def ensure_account(self):
-        print("Checking for a saved App Store session...", flush=True)
         if not self.auth_info():
-            print("No App Store session is saved. Upstream ipatool keeps your session, including your Apple Account "
-                  "password, in its own encrypted local keyring.")
-            answer = input("Sign in with your Apple Account in this terminal? [y/N] ")
+            store_line("i", "ipatool saves your Apple password in its encrypted keyring.")
+            answer = store_prompt("Sign in to App Store [y/N]")
             if answer.strip().casefold() not in ("y", "yes"):
                 raise EOFError
             code, records = self.run("auth", "login", "--format", "json")
@@ -383,21 +393,21 @@ class StoreSession:
                 raise RuntimeError("ipatool did not create a usable App Store session.")
 
         if self.credentials is not None and not self.remembered and self.used_passphrase and self.passphrase is not None:
-            answer = input("Remember only the local ipatool keyring passphrase in Windows Credential Manager? [y/N] ")
+            answer = store_prompt("Save the local passphrase in Windows Credential Manager [y/N]")
             if answer.strip().casefold() in ("y", "yes"):
                 try:
                     self.credentials.save(self.passphrase)
                 except OSError:
-                    print("Could not save the passphrase in Windows Credential Manager.", file=sys.stderr)
+                    store_line("!", "Could not save the local passphrase.", stream=sys.stderr)
 
 
 def store(explicit, output_dir, install_request):
     if not install_request.is_absolute():
         raise ValueError("--install-request must be an absolute path")
 
-    print("Warwin App Store — find and download iPhone apps. Installation is optional.")
+    print(f"\n  {store_color('App Store', '127;174;255')}\n")
     session = None
-    while term := input("Search for an iPhone app (Enter to cancel; /forget clears remembered passphrase): ").strip():
+    while term := store_prompt("Search (Enter to exit; /forget clears saved passphrase)").strip():
         if term.casefold() == "/forget":
             credentials = store_credentials()
             if credentials is not None:
@@ -405,9 +415,9 @@ def store(explicit, output_dir, install_request):
                     credentials.forget()
                 except OSError:
                     raise RuntimeError("Could not forget the passphrase in Windows Credential Manager.") from None
-                print("Remembered ipatool keyring passphrase cleared. Your ipatool session was not signed out.")
+                store_line("*", "Saved passphrase cleared; not signed out.")
             else:
-                print("Remembering the ipatool keyring passphrase is available only on Windows.")
+                store_line("!", "Saving a passphrase is available only on Windows.")
             wait_to_return()
             return
         if session is None:
@@ -416,28 +426,29 @@ def store(explicit, output_dir, install_request):
                 return
             session = StoreSession(tool)
             session.ensure_account()
-        print("Searching the App Store...", flush=True)
+        store_line("i", "Searching…")
         code, records = session.run("search", "--platform", "iphone", "--format", "json", "--", term)
         if code:
             raise RuntimeError("Could not search the App Store. Check your connection and try again.")
         apps = app_list(records, include_price=True)
         if apps:
             break
-        print("No matching apps.")
+        store_line("!", "No results.")
     else:
         return
 
     for index, app in enumerate(apps, start=1):
-        print(f"  {index}. {display_text(app['name'])} ({display_text(app['bundleID'])})")
+        print(f"  {store_color(f'{index}.', '127;174;255')} "
+              f"{display_text(app['name'])} ({display_text(app['bundleID'])})")
 
-    while selection := input(f"Choose an app (1–{len(apps)}, Enter to cancel): ").strip():
+    while selection := store_prompt(f"Choose 1–{len(apps)} (Enter cancels)").strip():
         try:
             index = int(selection)
         except ValueError:
             index = 0
         if 1 <= index <= len(apps):
             break
-        print(f"Enter a number from 1 to {len(apps)}.")
+        store_line("!", f"Choose a number from 1 to {len(apps)}.")
     else:
         return
 
@@ -446,29 +457,26 @@ def store(explicit, output_dir, install_request):
     name = ipa_name(bundle_id)
     output_dir = output_dir.expanduser().absolute()
     output_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Downloading {bundle_id} using your existing license...", flush=True)
+    store_line("i", f"Downloading {display_text(app['name'])}…")
 
     def fetch(staged):
         arguments = ("--platform", "iphone", "--format", "json", f"--bundle-identifier={bundle_id}")
         code, records = session.run("download", *arguments, "--output", str(staged))
         if code and command_failure(records) == LICENSE_REQUIRED:
-            help_text = ("This app requires an App Store license. On another Apple device, open Apple's "
-                         "App Store with the same Apple Account, find the app, and tap Get if it is free. "
-                         "If Apple shows a price, review it there and proceed only if you choose to buy it. "
-                         "Then return to Warwin and retry.")
+            help_text = "This app requires an App Store license on the same Apple Account. Warwin cannot buy paid apps."
             price = app["price"]
             if type(price) not in (int, float) or price != 0:
                 raise RuntimeError(help_text)
             # A missing upstream catalog price also logs as zero. The pinned purchase command
             # looks up the bundle in this account's storefront, refuses paid apps and requests price=0.
-            answer = input("This app has no license on this account. Get a free license and download? [y/N] ")
+            answer = store_prompt("Get a free license and download? [y/N]")
             if answer.strip().casefold() not in ("y", "yes"):
-                raise RuntimeError(help_text)
-            print("Requesting a free license from Apple...", flush=True)
+                raise EOFError
+            store_line("i", "Requesting the free license…")
             code, records = session.run("purchase", *arguments)
             if code or not command_succeeded(records):
                 raise RuntimeError(f"No free license was confirmed. {license_failure(records)}")
-            print("Downloading with the App Store license...", flush=True)
+            store_line("i", "License confirmed · downloading…")
             code, records = session.run("download", *arguments, "--output", str(staged))
             if code and command_failure(records) == LICENSE_REQUIRED:
                 raise RuntimeError(help_text)
@@ -476,22 +484,22 @@ def store(explicit, output_dir, install_request):
             raise RuntimeError("Could not download the IPA from the App Store. Check your connection and try again.")
 
     ipa = staged_download(output_dir / name, fetch)
-    print(f"Saved IPA: {ipa}")
-    print("Press Enter to keep the downloaded file without installing. Use the App Store for apps that require it.")
-    answer = input("If this IPA is authorized and compatible for local installation on this phone, "
-                   "type yes to submit it for installation: ")
-    if answer.strip().casefold() == "yes":
+    store_line("*", f"Saved: {ipa.name}")
+    answer = store_prompt("Install on this phone [y/N]")
+    if answer.strip().casefold() in ("y", "yes"):
         submit_install_request(install_request, ipa)
-        print("Install request submitted for this run.")
+        return  # The launcher owns all install progress after the handoff.
+    print(f"      {ipa.parent}")
     wait_to_return()
+
 
 def run_store(explicit, output_dir, install_request):
     try:
         store(explicit, output_dir, install_request)
     except (EOFError, KeyboardInterrupt):
-        print("\nCancelled.")
+        store_line("i", "Cancelled.")
     except (OSError, RuntimeError, ValueError, tarfile.TarError) as exc:
-        print(f"Warwin App Store: {exc}", file=sys.stderr)
+        store_line("!", str(exc), stream=sys.stderr)
         wait_to_return()
         raise SystemExit(1) from None
 

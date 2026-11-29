@@ -167,5 +167,43 @@ class AppStoreSearchTest(unittest.TestCase):
         })
 
 
+class InstallTest(unittest.TestCase):
+    def test_install_does_not_launch_until_ios_lists_the_exact_app(self):
+        calls = []
+        def rpc(method, **params):
+            calls.append(method)
+            self.assertEqual(params["bundle_id"], "example.app")
+            if len(calls) == 1:
+                raise VphonedError("/v1/rpc", 400, {"message": "app not found"})
+            if len(calls) == 2:
+                return {"bundle_id": "example.other", "bundle_path": "/Other.app"}
+            if method == "apps.info":
+                return {"bundle_id": "example.app", "bundle_path": "/Example.app"}
+            return {"pid": 42}
+
+        target = SimpleNamespace(rpc=rpc)
+        output = io.StringIO()
+        with (patch.object(sim, "resolve", return_value=target),
+              patch.object(sim, "ipa_app", return_value=("example.app", "Example")),
+              patch.object(sim, "install", return_value="installed example.app"),
+              patch.object(sim.time, "sleep"), redirect_stdout(output)):
+            sim.cmd_install(SimpleNamespace(ipa="example.ipa", launch=True))
+        self.assertEqual(calls, ["apps.info", "apps.info", "apps.info", "apps.launch"])
+        self.assertIn("registered example.app", output.getvalue())
+
+    def test_local_install_does_not_try_to_launch_a_protected_app(self):
+        def rpc(method, **params):
+            self.assertEqual(method, "apps.info")
+            return {"bundle_id": params["bundle_id"], "bundle_path": "/Example.app", "encrypted": True}
+
+        output = io.StringIO()
+        with (patch.object(sim, "resolve", return_value=SimpleNamespace(rpc=rpc)),
+              patch.object(sim, "ipa_app", return_value=("example.app", "Example")),
+              patch.object(sim, "install", return_value="installed example.app"),
+              redirect_stdout(output), self.assertRaisesRegex(RuntimeError, "FairPlay; not opened")):
+            sim.cmd_install(SimpleNamespace(ipa="example.ipa", launch=True))
+        self.assertIn("protected example.app", output.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

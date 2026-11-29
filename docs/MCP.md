@@ -83,8 +83,12 @@ tool** and does not sign in to the App Store inside iOS.
 Click **Install App** on the phone's right rail (or press **`i`** in Rio), then choose **Open the
 App Store in Warwin**. First-time setup can install the verified upstream tool and walk you
 through Apple Account sign-in in the same terminal. It reuses an existing ipatool session.
-Downloads go to `downloads\apps`. Warwin asks before queuing a compatible, authorized IPA for
-local installation. If the phone has stopped, the downloaded file is still there.
+Downloads go to `downloads\apps`. Choose **Install on this phone** to queue the file, or
+press Enter to keep the IPA only. The live panel tracks installation and iOS registration
+separately. If iOS has accepted the install but hasn't listed the app yet, give it a moment
+and check App Library. Warwin does not auto-open FairPlay-protected apps installed this way:
+the IPA and the download license do not provide the guest's native App Store authorization.
+If the phone has stopped, the downloaded file is still there.
 If Apple says **license required** for a free app, Warwin can ask Apple to add the free license
 to the signed-in account before downloading. It asks first, and never buys paid apps.
 If the request fails, Warwin prints a `STORE-…` diagnosis without showing Apple account data
@@ -125,7 +129,7 @@ encrypted sign-in data, which can include the Apple Account password for session
 Warwin does not separately store the Apple Account password or a verification code and
 does not pass credentials in command-line arguments.
 
-The integrated Store uses only the verified official executable. The direct CLI checks for
+The integrated Store uses only hash-verified builds. The direct CLI checks for
 `ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then in
 `tools\ipatool` under the Warwin installation, then in absolute directories on `PATH`. To override
 lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`;

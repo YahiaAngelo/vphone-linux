@@ -268,7 +268,7 @@ class CliTest(unittest.TestCase):
 
     def test_store_downloads_the_indexed_app_and_submits_only_after_confirmation(self):
         self.store_upstream(("First", "example.first"), ("Second\nApp", "example.second"))
-        self.invoke_store("Second App", "0", "2", "yes")
+        self.invoke_store("Second App", "0", "2", "y")
 
         info, search, download = self.commands()
         self.assertEqual(info, ("auth", "info", "--format", "json"))
@@ -283,8 +283,8 @@ class CliTest(unittest.TestCase):
         self.assertEqual(ipa.read_bytes(), b"original IPA")
         self.assertEqual(json.loads(self.request.read_text(encoding="utf-8")), str(ipa))
         self.assertIn("2. Second App (example.second)", self.stdout.getvalue())
-        self.assertIn(f"Saved IPA: {ipa}", self.stdout.getvalue())
-        self.assertIn("submitted for this run", self.stdout.getvalue())
+        self.assertIn(f"Saved: {ipa.name}", self.stdout.getvalue())
+        self.pause.assert_not_called()
         self.assertEqual(set(self.root.iterdir()), {self.tool, self.root / "Downloads", self.request})
 
     def test_store_can_cancel_without_downloading(self):
@@ -299,7 +299,7 @@ class CliTest(unittest.TestCase):
     def test_store_keeps_download_without_explicit_install_confirmation(self):
         self.store_upstream(("Example", "example.app"))
         ipa = self.downloads / "example.app.ipa"
-        for answer in ("", "y", KeyboardInterrupt):
+        for answer in ("", "n", KeyboardInterrupt):
             with self.subTest(answer=answer):
                 self.invoke_store("Example", "1", answer)
                 self.assertEqual(ipa.read_bytes(), b"original IPA")
@@ -474,7 +474,6 @@ class CliTest(unittest.TestCase):
         message = self.stderr.getvalue()
         self.assertIn("requires an App Store license", message)
         self.assertIn("same Apple Account", message)
-        self.assertIn("tap Get if it is free", message)
         self.assertNotIn("sign-in", message.lower())
         self.assertNotIn("private name", self.stdout.getvalue() + message)
         self.assertFalse(self.request.exists())
@@ -482,10 +481,9 @@ class CliTest(unittest.TestCase):
 
     def test_store_declines_free_license_by_default(self):
         steps = self.set_license_response({"price": 0})
-        with self.assertRaises(SystemExit):
-            self.invoke_store("Example", "1", "")
+        self.invoke_store("Example", "1", "")
         self.assertEqual(steps, ["auth", "search", "download"])
-        self.assertIn("another Apple device", self.stderr.getvalue())
+        self.assertFalse((self.downloads / "example.app.ipa").exists())
         self.assertFalse(self.request.exists())
         self.hidden.assert_not_called()
 
@@ -616,9 +614,9 @@ class CliTest(unittest.TestCase):
         self.store_upstream(("Example", "example.app"))
 
         def input_answer(prompt):
-            if prompt.startswith("Search"):
+            if "Search (" in prompt:
                 return "Example"
-            if prompt.startswith("Choose"):
+            if "Choose " in prompt:
                 return "1"
             self.request.write_text('"/previous.ipa"', encoding="utf-8")
             return "yes"

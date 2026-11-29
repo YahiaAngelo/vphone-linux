@@ -326,6 +326,31 @@ enum End {
     Stopped { headless: bool },
 }
 
+#[derive(Clone, Copy)]
+enum InstallStage { Installing, Registering, Opening, Protected }
+
+struct InstallJob {
+    job: Job,
+    file: String,
+    started: Instant,
+    stage: InstallStage,
+    error: String,
+}
+
+impl InstallJob {
+    fn status(&self, panel: &str, width: usize) -> String {
+        let action = match self.stage {
+            InstallStage::Installing => "Installing",
+            InstallStage::Registering => "Waiting for iOS to list",
+            InstallStage::Opening => "Opening",
+            InstallStage::Protected => "Installed",
+        };
+        let elapsed = ui::elapsed(self.started.elapsed());
+        let label = ui::fit(&format!("{action} {}", self.file), width.saturating_sub(elapsed.len() + 11));
+        format!("  {ACCENT}[i]{RESET} {TEXT}{label}{RESET}  {DIM}{elapsed}{RESET}\n{panel}\x1b[1A\r")
+    }
+}
+
 /// The display menu's answer.
 enum Display {
     /// warwin.py's extra arguments (none when the scale stays).
@@ -1113,8 +1138,7 @@ impl App<'_> {
         let mut shot: Option<(Job, PathBuf, String)> = None;
         let mut mcp = mcp::Server::new(&self.layout, &self.log, name, &self.paths.phones, headless);
         let mut mcp_install: Option<Job> = None;
-        // The install and the optional launch are separate outcomes.
-        let mut install: Option<(Job, PathBuf, String, bool)> = None;
+        let mut install: Option<InstallJob> = None;
         let mut picking: Option<Receiver<Result<dialog::Install, String>>> = None;
         // Dialog choices belong to this run; explorer drop requests can survive a restart.
         let mut run_installs = VecDeque::new();
@@ -1153,7 +1177,11 @@ impl App<'_> {
                         pauses_when_minimized: !headless && pause_setting && run.join(vm::PAUSE_READY).is_file(),
                     };
                     status = panel::draw(&info, &watch.sample(), console.columns());
-                    console.write(&format!("{}{status}", panel::ERASE));
+                    if let Some(job) = &install {
+                        console.write(&format!("{}{}", panel::ERASE, job.status(&status, console.columns())));
+                    } else {
+                        console.write(&format!("{}{status}", panel::ERASE));
+                    }
                 }
             }
             while let Some(event) = health.as_mut().and_then(|job| job.next(Duration::ZERO)) {
@@ -1242,7 +1270,12 @@ impl App<'_> {
                             }
                         }
                         match store::browse(console, &self.layout, &self.paths.app, run) {
-                            Ok(Some(ipa)) if watch.alive() => run_installs.push_back(ipa),
+                            Ok(Some(ipa)) if watch.alive() => {
+                                run_installs.push_back(ipa);
+                                if !tools_ready {
+                                    say(&status, Mark::Info, "App queued · waiting for the guest tools.");
+                                }
+                            }
                             Ok(Some(ipa)) => say(&status, Mark::Info,
                                 &format!("Phone stopped. The downloaded IPA is still at {}.", ipa.display())),
                             Ok(None) => {}
@@ -1276,6 +1309,11 @@ impl App<'_> {
                             let guest = vm.guest().with_cancel(out.cancel());
                             let bundle = guest.install(&source)?;
                             out.out(format!("installed {bundle}"));
+                            if guest.wait_for_app(&bundle, Duration::from_secs(60))? {
+                                out.out(format!("protected {bundle}"));
+                                return Ok(());
+                            }
+                            out.out(format!("registered {bundle}"));
                             guest.rpc("apps.launch", serde_json::json!({"bundle_id": bundle}), Duration::from_secs(90))?;
                             out.out(format!("launched {bundle}"));
                             Ok(())
@@ -1284,29 +1322,42 @@ impl App<'_> {
                     let file = ipa.file_name().map_or_else(|| ipa.display().to_string(), |n| n.to_string_lossy().into_owned());
                     match job {
                         Ok(job) => {
-                            say(&status, Mark::Info, &format!("Installing {file} ..."));
-                            install = Some((job, ipa, String::new(), false));
+                            install = Some(InstallJob {
+                                job, file, started: Instant::now(), stage: InstallStage::Installing, error: String::new(),
+                            });
+                            next = Instant::now();
                         }
                         Err(e) => say(&status, Mark::Fail, &format!("Installing {file}: {e}")),
                     }
                 }
             }
-            if let Some((job, ipa, last, installed)) = &mut install {
-                let file = ipa.file_name().map_or_else(|| ipa.display().to_string(), |n| n.to_string_lossy().into_owned());
-                while let Some(event) = job.next(Duration::ZERO) {
+            if let Some(current) = &mut install {
+                while let Some(event) = current.job.next(Duration::ZERO) {
                     match event {
-                        Event::Out(line) | Event::Err(line) if !line.trim().is_empty() => {
-                            *installed |= line.starts_with("installed ");
-                            *last = line.trim().trim_start_matches("error: ").to_string();
+                        Event::Out(line) if line.starts_with("installed ") => {
+                            current.stage = InstallStage::Registering;
+                            next = Instant::now();
                         }
-                        Event::Exit(Some(0)) => {
-                            say(&status, Mark::Done, &format!("Installed {file} and opened it"));
-                            install = None;
-                            break;
+                        Event::Out(line) if line.starts_with("registered ") => {
+                            current.stage = InstallStage::Opening;
+                            next = Instant::now();
                         }
-                        Event::Exit(_) => {
-                            let result = if *installed { "Installed, but could not open" } else { "Could not install" };
-                            say(&status, Mark::Warn, &format!("{result} {file}: {last}"));
+                        Event::Out(line) if line.starts_with("protected ") => {
+                            current.stage = InstallStage::Protected;
+                        }
+                        Event::Err(line) if !line.trim().is_empty() => {
+                            current.error = line.trim().trim_start_matches("error: ").to_string();
+                        }
+                        Event::Exit(code) => {
+                            let file = &current.file;
+                            let (mark, result) = match (current.stage, code) {
+                                (InstallStage::Protected, _) => (Mark::Warn, format!("Installed {file} · protected by App Store FairPlay; not opened")),
+                                (InstallStage::Opening, Some(0)) => (Mark::Done, format!("Installed {file} · launch requested")),
+                                (InstallStage::Opening, _) => (Mark::Done, format!("Installed {file} · open it from App Library")),
+                                (InstallStage::Registering, _) => (Mark::Warn, format!("iOS accepted {file} · check App Library in a moment")),
+                                (InstallStage::Installing, _) => (Mark::Warn, format!("Could not confirm install of {file}: {}", current.error)),
+                            };
+                            say(&status, mark, &result);
                             install = None;
                             break;
                         }

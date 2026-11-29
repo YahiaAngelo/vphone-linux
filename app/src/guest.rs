@@ -199,6 +199,25 @@ impl<'a> Guest<'a> {
         Ok(id.to_string())
     }
 
+    /// Wait until Launch Services can resolve this app; return whether iOS reports it encrypted.
+    pub(crate) fn wait_for_app(&self, bundle: &str, timeout: Duration) -> io::Result<bool> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            cancelled(self.cancel)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "iOS has not listed the installed app yet"));
+            }
+            if let Ok(info) = self.rpc("apps.info", json!({"bundle_id": bundle}), remaining.min(Duration::from_secs(4)))
+                && info["bundle_id"].as_str() == Some(bundle)
+                && info["bundle_path"].as_str().is_some_and(|path| !path.is_empty())
+            {
+                return Ok(info["encrypted"].as_bool() == Some(true));
+            }
+            thread::sleep(deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(500)));
+        }
+    }
+
     pub fn glass_enabled(&self) -> io::Result<bool> {
         let result = self.rpc("settings.get", json!({"domain":ACCESSIBILITY,"key":GLASS_KEY}), Duration::from_secs(30))?;
         let value = &result["value"];
@@ -341,6 +360,60 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let result = Guest::new(&endpoint.0).with_cancel(&cancel).healthy(Duration::from_secs(3));
         server.join().unwrap();
+        assert!(result.unwrap());
+    }
+
+    #[test]
+    fn install_waits_for_the_exact_app_after_a_delayed_registration() {
+        let path = std::env::current_dir().unwrap().join(format!(".v-{}.sock", crate::vm_config::nonce().unwrap()));
+        let listener = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        listener.bind(&SockAddr::unix(&path).unwrap()).unwrap();
+        listener.listen(1).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = thread::spawn(move || {
+            for (status, reply) in [
+                ("400 Bad Request", json!({"error":{"message":"app not found"}})),
+                ("200 OK", json!({"result":{"bundle_id":"example.other","bundle_path":"/Other.app"}})),
+                ("200 OK", json!({"result":{"bundle_id":"example.app","bundle_path":"/Example.app","encrypted":true}})),
+            ] {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                let (socket, _) = loop {
+                    match listener.accept() {
+                        Ok(connection) => break connection,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("no app-info request: {e}"),
+                    }
+                };
+                let mut wire = BufReader::new(TcpStream::from(socket));
+                wire.get_ref().set_nonblocking(false).unwrap();
+                wire.get_ref().set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut line = String::new();
+                wire.read_line(&mut line).unwrap();
+                assert_eq!(line, "CONNECT 1339\n");
+                wire.get_mut().write_all(b"OK 7\n").unwrap();
+                let mut len = None;
+                loop {
+                    line.clear();
+                    assert_ne!(wire.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" { break; }
+                    if let Some(size) = line.strip_prefix("Content-Length: ") {
+                        len = Some(size.trim().parse::<usize>().unwrap());
+                    }
+                }
+                let mut body = vec![0; len.unwrap()];
+                wire.read_exact(&mut body).unwrap();
+                let query: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(query["method"], "apps.info");
+                assert_eq!(query["params"]["bundle_id"], "example.app");
+                let body = reply.to_string();
+                write!(wire.get_mut(), "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let result = Guest::new(&path).wait_for_app("example.app", Duration::from_secs(3));
+        server.join().unwrap();
+        let _ = fs::remove_file(path);
         assert!(result.unwrap());
     }
 
