@@ -175,6 +175,9 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
     }
     prepare_nvram(&nvram)?;
 
+    // QEMU's -display none disables its own UI, not the renderer's SDL window.
+    cmd.env("REIMS_VGPU_WINDOW", if launch.headless { "0" } else { "1" });
+
     let default = |cmd: &mut Command, key, value| { if env::var_os(key).is_none() { cmd.env(key, value); } };
     for (k, v) in [
         ("REIMS_VGPU_WINDOW_TITLE", "Warwin for Windows"), ("REIMS_VGPU_SIM_TITLE_HINT", "0"),
