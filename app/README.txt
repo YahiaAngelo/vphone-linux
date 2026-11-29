@@ -26,6 +26,8 @@ IN THE WARWIN WINDOW
   s  save a screenshot (into the screenshots folder)
   i  install apps: pick .ipa files and they're installed on the iPhone
   g  turn iOS's Liquid Glass effects off or on again
+  m  start or stop the local MCP server; the terminal shows its URL
+  c  register Warwin with installed Claude Code, Codex, omp and OpenCode clients
   r  restart the iPhone
   d  close this window but keep the iPhone running (open Warwin.exe again to come back)
   q  shut the iPhone down
