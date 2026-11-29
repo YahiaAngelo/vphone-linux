@@ -74,10 +74,12 @@ class CliTest(unittest.TestCase):
         ))
         self.invoke("search", "--", "--purchase")
         argv, = self.run.call_args.args
-        self.assertEqual(argv, [str(self.tool), "--non-interactive", "search", "--platform", "iphone",
+        self.assertEqual(argv, [str(self.tool), "search", "--platform", "iphone",
                                 "--format", "json", "--", "--purchase"])
-        self.assertEqual(self.run.call_args.kwargs["stdin"], subprocess.DEVNULL)
-        self.assertEqual(self.run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+        # Upstream must be able to use the console for its masked keyring prompt.
+        self.assertIsNone(self.run.call_args.kwargs.get("stdin"))
+        self.assertIsNone(self.run.call_args.kwargs.get("stderr"))
+        self.assertEqual(self.run.call_args.kwargs["stdout"], subprocess.PIPE)
         self.assertEqual(json.loads(self.stdout.getvalue()), [{"name": "Example App", "bundleID": "com.example.app"}])
 
     def test_search_failure_does_not_echo_upstream_output(self):
@@ -100,8 +102,10 @@ class CliTest(unittest.TestCase):
         payload = b"upstream bytes\x00\xff"
 
         def upstream(argv, **kwargs):
-            self.assertEqual(argv[:-1], [str(self.tool), "--non-interactive", "download", "--platform", "iphone",
+            self.assertEqual(argv[:-1], [str(self.tool), "download", "--platform", "iphone",
                                         "--bundle-identifier=com.example.app", "--output"])
+            self.assertIsNone(kwargs.get("stdin"))
+            self.assertIsNone(kwargs.get("stderr"))
             self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
             staged = Path(argv[-1])
             self.assertEqual(staged.parent.parent, self.root)

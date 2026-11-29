@@ -51,9 +51,10 @@ def find_ipatool(explicit):
 
 
 def run_ipatool(tool, action, *args, stdout=subprocess.DEVNULL):
-    result = subprocess.run([str(tool), "--non-interactive", action, "--platform", "iphone", *args],
-                            stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL,
-                            encoding="utf-8", errors="replace")
+    # On Windows upstream uses an encrypted file keyring. It must prompt directly on the
+    # console to unlock it; an argv flag or redirecting stdin would expose or block the prompt.
+    result = subprocess.run([str(tool), action, "--platform", "iphone", *args],
+                            stdout=stdout, encoding="utf-8", errors="replace")
     if result.returncode:
         raise RuntimeError(f"ipatool {action} failed (exit {result.returncode}); check upstream ipatool "
                            "directly in your own terminal")

@@ -85,6 +85,10 @@ The host-only ipatool helper is **not an MCP tool**. Install [upstream ipatool](
 .\Warwin.exe --ipatool download com.example.app --output 'C:\Downloads\Example.ipa'
 ```
 
+Upstream ipatool may ask for its **local keyring passphrase** on Windows during search or download.
+Type it at the masked upstream prompt in your terminal. Warwin does not read or pass that input
+and does not accept a passphrase or password flag.
+
 Save the IPA to a new file in an existing directory. Search returns app names and bundle IDs as JSON. Download uses your existing upstream session for an iPhone app you already own, without acquiring a license. On success it prints the saved IPA path. Warwin does not change the downloaded bytes or install the app. If the IPA is authorized and compatible for local installation, explicitly select it with Warwin's existing local installer; for an app that requires App Store installation, use the App Store instead.
 
 Warwin checks for `ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then beside `Warwin.exe`, then in absolute directories on `PATH`. To override lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`; the first flag selects the helper and the second selects the executable. Use the same upstream executable for login. From a checkout, replace `.\Warwin.exe --ipatool` with `python -B tools/warwin-ipatool.py`; the checkout checks beside the helper and on `PATH`, unless overridden.
