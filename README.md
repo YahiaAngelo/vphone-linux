@@ -116,10 +116,10 @@ Use `Warwin.exe --headless` to start a stopped phone without its window. The
 GPU stays attached, so MCP and screenshots still work. To search for or download
 an app you already own on the host, see the [optional ipatool workflow](docs/MCP.md#optional-host-app-store-downloads).
 
-
 ## Controls
 
-With the iPhone's window selected:
+The right edge of the iPhone window has buttons for Home, App Switcher, and Lock.
+With the iPhone's window selected, the keyboard and mouse shortcuts also work:
 
 | Do this | To get |
 |---|---|

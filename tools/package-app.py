@@ -210,6 +210,8 @@ def package_qemu(qemu, dest, placed):
     for name in ("COPYING", "COPYING.LIB"):
         if (REPO / "qemu" / name).is_file():
             place(REPO / "qemu" / name, dest / name, placed)
+    place(REPO / "reims-vgpu/crates/reims-vgpu-window/src/native/sdl_thread/phone_icons/LICENSE",
+          dest / "LICENSE.kubai-icons.txt", placed)
 
 
 def package_python(dest, placed):

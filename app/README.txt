@@ -37,6 +37,7 @@ IN THE WARWIN WINDOW
   an already-owned IPA does not install it or sign the guest into the App Store.
 
 IN THE IPHONE WINDOW
+  Right-side buttons: Home, App Switcher, Lock.
   click = tap            drag = swipe              mouse wheel = scroll
   right-click = long press                         Ctrl + wheel = pinch to zoom
   middle-click or Ctrl+Shift+H = Home              Ctrl+Shift+A = app switcher
