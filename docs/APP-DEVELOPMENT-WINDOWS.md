@@ -460,6 +460,13 @@ verify a full search request; this is not evidence of server rejection.
 for separate host clients. Its documented workflow does not activate the
 iOS guest or establish that the guest's native Store session works.
 
+A read-only inventory of the installed iOS 26.6.2 ARM64e dyld cache
+found AppleMediaServices, AuthKit, StoreServices, and the activation
+collector. All 83 subcache headers matched their listed UUIDs. The
+Android libraries used by Provision were not separate images in this
+cache. This checks packaging presence, not full cache integrity, runtime
+provisioning, or trust.
+
 ### Native activation and push
 
 On the signed-out, untrimmed iOS 26.6.2 scratch guest, `apsd`,
@@ -507,11 +514,12 @@ returned no session value. This identifies the failing step in the guest; it
 does not say why PCRT collection failed or prove that the Store's HTTP 500
 has the same cause. Local Secure Enclave signing passed separately.
 
-A bounded read of the guest's dyld shared cache found
-`/usr/lib/libInFieldCollection.dylib`, the library that the stock daemon
-loads for PCRT collection. The image links IOKit and MobileGestalt and
-contains AppleKeyStore references. Those facts do not establish that a
-specific kernel or SEP operation caused `-45000`.
+A read of the guest's dyld shared cache found
+`/usr/lib/libInFieldCollection.dylib`, with declared dependencies on
+IOKit and MobileGestalt. REA's IDA provider confirmed that the stock
+daemon's `collectPCRT:` resolves a collector from that library and
+propagates a nonzero return as the logged PCRT error. This locates the
+error boundary, not the failed kernel, hardware, or SEP operation.
 
 Restoring the installer-created `mobileactivationd.bak` on an isolated
 copy did **not** fix session generation. A cold boot verified the stock
