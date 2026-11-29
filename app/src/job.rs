@@ -4,7 +4,7 @@
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::os::windows::process::CommandExt;
+use std::os::windows::process::{CommandExt, ProcThreadAttributeList};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +18,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
-use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
+use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, PROC_THREAD_ATTRIBUTE_JOB_LIST};
 
 pub enum Event {
     Out(String),
@@ -66,6 +66,13 @@ impl KillOnClose {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    fn spawn(&self, command: &mut Command) -> io::Result<Child> {
+        // Assign at process creation, with no interval in which closing Warwin could orphan it.
+        let jobs = [self.0.as_raw_handle()];
+        let builder = ProcThreadAttributeList::build().attribute(PROC_THREAD_ATTRIBUTE_JOB_LIST as usize, &jobs);
+        command.spawn_with_attributes(&builder.finish()?)
     }
 }
 
@@ -122,12 +129,11 @@ impl Job {
 
     fn spawn_child(mut command: Command, log: &Log, lifetime: Option<KillOnClose>) -> io::Result<Job> {
         log_line(log, &format!("$ {command:?}"));
-        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-        if let Some(job) = &lifetime && let Err(error) = job.assign(&child) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(error);
-        }
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = match &lifetime {
+            Some(job) => job.spawn(&mut command)?,
+            None => command.spawn()?,
+        };
         let (tx, rx) = mpsc::channel();
         pump(child.stdout.take().unwrap(), false, tx.clone());
         pump(child.stderr.take().unwrap(), true, tx);

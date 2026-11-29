@@ -3,6 +3,8 @@
 //! and its display, boots it with friendly progress, then shows live status with [s]creenshot,
 //! [i]nstall app, [g]lass effects, [m]cp, register [c]lients, [r]estart, [d]etach and [q]uit.
 
+#![feature(windows_process_extensions_raw_attribute)]
+
 mod bootlog;
 mod dialog;
 mod guest;
