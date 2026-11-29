@@ -162,6 +162,12 @@ desktop that reports no system battery is represented as full and charging.
 The host samples every five seconds while running and interrupts iOS only when
 the state changes; there is no guest poller.
 
+A signed-out iOS 26.6.2 scratch guest played a two-second 880 Hz test tone
+through CoreAudio and QEMU `virtio-sound-pci` into a WAV file. The recording
+contained the expected tone. The DirectSound comparison used iOS's
+`Null_Device` route and captured zero PCM frames. Windows speaker playback
+is not enabled in the launcher.
+
 Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
 buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on
 Windows, `0` off) of consumer keys, which SpringBoard takes as built-in buttons. With it, usb-kbd
