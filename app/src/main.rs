@@ -1,13 +1,14 @@
 //! Warwin.exe: opens itself in the Rio terminal (installing Rio per-user when it is missing),
 //! checks the runtime and the GPU, sets up a first phone when there is none, lets you pick a phone
 //! and its display, boots it with friendly progress, then shows live status with [s]creenshot,
-//! [i]nstall app, [g]lass effects, [r]estart, [d]etach and [q]uit.
+//! [i]nstall app, [g]lass effects, [m]cp, register [c]lients, [r]estart, [d]etach and [q]uit.
 
 mod bootlog;
 mod dialog;
 mod guest;
 mod job;
 mod layout;
+mod mcp;
 mod native;
 mod panel;
 mod phone;
@@ -49,6 +50,7 @@ const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
     Existing phones boot and run through Warwin's native launcher and supervisor;\n\
     WARWIN_PYTHON=1 (or WARWIN_NATIVE=0) uses the original Python ones instead.\n\
     WARWIN_SETUP_PROGRESS=1 shows measured progress and named stages during phone creation.\n\
+    WARWIN_MCP=1 starts the loopback MCP server when the phone is ready.\n\
     .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 
 const RIO_CONFIG: &str = include_str!("../res/rio.toml");
@@ -1062,10 +1064,14 @@ impl App<'_> {
         let mut panel = panel::Panel::default();
         console.write(&format!(
             "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   {ACCENT}[g]{RESET} liquid glass   \
-             {ACCENT}[r]{RESET} restart   {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\n"
+             {ACCENT}[r]{RESET} restart   {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\
+             \x20 {ACCENT}[m]{RESET} toggle MCP server   {ACCENT}[c]{RESET} register MCP clients\n\n"
         ));
         let mut watch = status::Watch::new(run);
         let mut shot: Option<(Job, PathBuf, String)> = None;
+        let headless = vm::Run::read(run).is_ok_and(|vm| vm.launch.headless);
+        let mut mcp = mcp::Server::new(&self.layout, &self.log, name, &self.paths.phones, headless);
+        let mut mcp_install: Option<Job> = None;
         // The .ipa being installed: its job, file, last output line and the app it opened.
         let mut install: Option<(Job, PathBuf, String, Option<String>)> = None;
         let mut picking: Option<Receiver<Result<Vec<PathBuf>, u32>>> = None;
@@ -1094,6 +1100,15 @@ impl App<'_> {
             let text = ui::fit(text, console.columns().saturating_sub(8));
             console.write(&format!("{}  {color}[{sign}]{RESET} {text_color}{text}{RESET}\n{status}", panel::ERASE));
         };
+        let say_mcp = |status: &str, notice| match notice {
+            mcp::Notice::Starting => say(status, Mark::Info, "Starting MCP server ..."),
+            mcp::Notice::On(addr) => say(status, Mark::Done, &format!("MCP on: http://{addr}/mcp")),
+            mcp::Notice::Off => say(status, Mark::Done, "MCP off"),
+            mcp::Notice::Failed(error) => say(status, Mark::Warn, &format!("MCP: {error}")),
+        };
+        if env::var_os("WARWIN_MCP").is_some_and(|value| value == "1") {
+            say_mcp(&status, mcp.toggle());
+        }
         loop {
             if Instant::now() >= next {
                 next = (next + Duration::from_secs(1)).max(Instant::now());
@@ -1111,6 +1126,24 @@ impl App<'_> {
                 };
                 status = panel.draw(&info, &watch.sample(), console.columns());
                 console.write(&format!("{}{status}", panel::ERASE));
+            }
+            if let Some(notice) = mcp.poll() {
+                say_mcp(&status, notice);
+            }
+            if let Some(job) = &mut mcp_install {
+                while let Some(event) = job.next(Duration::ZERO) {
+                    match event {
+                        Event::Out(line) => say(&status, Mark::Info, &line),
+                        Event::Err(line) => say(&status, Mark::Warn, &line),
+                        Event::Exit(code) => {
+                            if code != Some(0) {
+                                say(&status, Mark::Warn, "MCP client registration failed.");
+                            }
+                            mcp_install = None;
+                            break;
+                        }
+                    }
+                }
             }
             if let Some((job, toggling, out, last)) = &mut glass_job {
                 while let Some(event) = job.next(Duration::ZERO) {
@@ -1224,7 +1257,9 @@ impl App<'_> {
             }
             // Sleep to the next status update; poll running jobs and the Open dialog more often.
             let mut wait = next.saturating_duration_since(Instant::now());
-            if shot.is_some() || install.is_some() || picking.is_some() || glass_job.is_some() {
+            if mcp.starting() {
+                wait = wait.min(Duration::from_millis(50));
+            } else if shot.is_some() || install.is_some() || picking.is_some() || glass_job.is_some() || mcp_install.is_some() {
                 wait = wait.min(Duration::from_millis(250));
             }
             match console.key(wait) {
@@ -1264,6 +1299,16 @@ impl App<'_> {
                 Some(Key::Char('i')) if picking.is_none() => {
                     say(&status, Mark::Info, "Choose .ipa files in the Open window ...");
                     picking = Some(dialog::pick_ipas(window::dialog_owner(in_rio())));
+                }
+                Some(Key::Char('m')) => say_mcp(&status, mcp.toggle()),
+                Some(Key::Char('c')) if mcp_install.is_none() => {
+                    match Job::spawn(mcp::install_command(&self.layout), &self.log) {
+                        Ok(job) => {
+                            say(&status, Mark::Info, "Registering MCP clients ...");
+                            mcp_install = Some(job);
+                        }
+                        Err(e) => say(&status, Mark::Warn, &format!("MCP registration: {e}")),
+                    }
                 }
                 Some(Key::Char('r')) => {
                     console.write(panel::ERASE);

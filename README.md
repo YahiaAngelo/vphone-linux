@@ -102,6 +102,8 @@ Home Screen. While it runs, the Warwin window shows live stats; press:
 | `s` | save a screenshot (into `screenshots\`) |
 | `i` | install an app: pick one or more `.ipa` files and they're installed on the iPhone |
 | `g` | turn iOS's Liquid Glass effects off or on again |
+| `m` | turn the local MCP HTTP server on or off; the terminal shows its URL |
+| `c` | register Warwin with installed MCP clients (Claude Code, Codex, omp, and OpenCode) |
 | `r` | restart the iPhone |
 | `d` | close this window and leave the iPhone running (open `Warwin.exe` again to come back) |
 | `q` | shut the iPhone down |
