@@ -177,6 +177,11 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
 
     // QEMU's -display none disables its own UI, not the renderer's SDL window.
     cmd.env("REIMS_VGPU_WINDOW", if launch.headless { "0" } else { "1" });
+    if let Some(token) = crate::window_actions::token(&launch.name).filter(|_| !launch.headless) {
+        cmd.env(crate::window_actions::SESSION_ENV, token);
+    } else {
+        cmd.env_remove(crate::window_actions::SESSION_ENV);
+    }
 
     let default = |cmd: &mut Command, key, value| { if env::var_os(key).is_none() { cmd.env(key, value); } };
     for (k, v) in [

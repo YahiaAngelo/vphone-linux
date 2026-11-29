@@ -157,6 +157,8 @@ def display_scale(vm):
 def qemu_env(options, base):
     """QEMU's environment: `base` plus the launcher defaults (an existing value wins)."""
     env = dict(base, REIMS_VGPU_WINDOW="0" if options.headless or options.no_gfx else "1")
+    # A supervisor can opt in with its own QEMU name; never reuse an inherited session.
+    env.pop("WARWIN_WINDOW_SESSION", None)
     # The window is just "Warwin for Windows" with Warwin's icon (title bar and taskbar);
     # the controls are listed in the README, not the title.
     env.setdefault("REIMS_VGPU_WINDOW_TITLE", "Warwin for Windows")

@@ -102,7 +102,7 @@ to skip it. Waves is adapted from [ascii-splash](https://github.com/reowens/asci
 | Key | Does |
 |---|---|
 | `s` | save a screenshot (into `screenshots\`) |
-| `i` | install an app: pick one or more `.ipa` files and they're installed on the iPhone |
+| `i` | open Install App: choose local `.ipa` files or search for an app you own with ipatool |
 | `h` | restart without the phone window, or restart with it again |
 | `m` | turn the local MCP HTTP server on or off; the terminal shows its URL |
 | `c` | register Warwin with installed MCP clients (Claude Code, Codex, omp, and OpenCode) |
@@ -112,13 +112,14 @@ to skip it. Waves is adapted from [ascii-splash](https://github.com/reowens/asci
 
 Your iPhones live in the `phones\` folder next to `Warwin.exe`. Minimizing the iPhone's window
 pauses it, so it uses almost no CPU until you bring it back.
-Use `Warwin.exe --headless` to start a stopped phone without its window. The
-GPU stays attached, so MCP and screenshots still work. To search for or download
-an app you already own on the host, see the [optional ipatool workflow](docs/MCP.md#optional-host-app-store-downloads).
+Use `Warwin.exe --headless` to start a stopped phone without its window. The GPU stays attached,
+so MCP and screenshots still work. The [ipatool workflow](docs/MCP.md#optional-host-app-store-downloads)
+uses a separate host login and asks before sending a downloaded IPA to the current phone.
 
 ## Controls
 
-The right edge of the iPhone window has buttons for Home, App Switcher, and Lock.
+The right edge of the iPhone window has Home, App Switcher, Lock, and Screenshot. Install App,
+Restart, and Quit use the Warwin terminal session, so keep it open to use those buttons.
 With the iPhone's window selected, the keyboard and mouse shortcuts also work:
 
 | Do this | To get |

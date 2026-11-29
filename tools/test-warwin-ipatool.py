@@ -60,6 +60,8 @@ class CliTest(unittest.TestCase):
         self.run = self.enterContext(patch.object(ipatool.subprocess, "run"))
         self.enterContext(redirect_stdout(self.stdout))
         self.enterContext(redirect_stderr(self.stderr))
+        self.downloads = self.root / "Downloads" / "Apps é"
+        self.request = self.root / "install-request.json"
 
     def invoke(self, *args):
         ipatool.main(["--ipatool", str(self.tool), *args])
@@ -141,6 +143,110 @@ class CliTest(unittest.TestCase):
             self.assertFalse(self.output.exists())
             self.assertEqual(set(self.root.iterdir()), {self.tool})
         self.assertEqual(self.stdout.getvalue(), "")
+
+
+    def invoke_store(self, *answers):
+        with patch("builtins.input", side_effect=answers), patch.object(ipatool.sys, "stdin", io.StringIO()):
+            self.invoke("store", "--output-dir", str(self.downloads),
+                        "--install-request", str(self.request))
+
+    def store_upstream(self, *apps):
+        def upstream(argv, **kwargs):
+            if argv[1] == "search":
+                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({
+                    "apps": [{"name": name, "bundleID": bundle_id} for name, bundle_id in apps],
+                }))
+            self.assertEqual(argv[1], "download")
+            self.assertFalse(self.request.exists())
+            Path(argv[-1]).write_bytes(b"original IPA")
+            return subprocess.CompletedProcess(argv, 0)
+
+        self.run.side_effect = upstream
+
+    def test_store_downloads_the_indexed_app_and_submits_only_after_confirmation(self):
+        self.store_upstream(("First", "example.first"), ("Second\nApp", "example.second"))
+        self.invoke_store("Second App", "0", "2", "yes")
+
+        search_call, download_call = self.run.call_args_list
+        self.assertEqual(search_call.args[0], [str(self.tool), "search", "--platform", "iphone",
+                                               "--format", "json", "--", "Second App"])
+        argv, = download_call.args
+        self.assertEqual(argv[:-1], [str(self.tool), "download", "--platform", "iphone",
+                                     "--bundle-identifier=example.second", "--output"])
+        for call in (search_call, download_call):
+            self.assertIsNone(call.kwargs.get("stdin"))
+            self.assertIsNone(call.kwargs.get("stderr"))
+        ipa = self.downloads / "example.second.ipa"
+        self.assertEqual(ipa.read_bytes(), b"original IPA")
+        self.assertEqual(json.loads(self.request.read_text(encoding="utf-8")), str(ipa))
+        self.assertIn("2. Second App (example.second)", self.stdout.getvalue())
+        self.assertIn(f"Saved IPA: {ipa}", self.stdout.getvalue())
+        self.assertIn("submitted for this run", self.stdout.getvalue())
+        self.assertEqual(set(self.root.iterdir()), {self.tool, self.root / "Downloads", self.request})
+
+    def test_store_can_cancel_without_downloading(self):
+        self.invoke_store("")
+        self.run.assert_not_called()
+        self.store_upstream(("Example", "example.app"))
+        self.invoke_store("Example", EOFError)
+        self.assertEqual(self.run.call_count, 1)
+        self.assertFalse(self.downloads.exists())
+        self.assertFalse(self.request.exists())
+
+    def test_store_keeps_download_without_explicit_install_confirmation(self):
+        self.store_upstream(("Example", "example.app"))
+        ipa = self.downloads / "example.app.ipa"
+        for answer in ("", "y", KeyboardInterrupt):
+            with self.subTest(answer=answer):
+                self.invoke_store("Example", "1", answer)
+                self.assertEqual(ipa.read_bytes(), b"original IPA")
+                self.assertFalse(self.request.exists())
+                ipa.unlink()
+
+    def test_store_rejects_bundle_ids_that_are_unsafe_as_windows_filenames(self):
+        for bundle_id in ("../escape", "con.example"):
+            with self.subTest(bundle_id=bundle_id):
+                self.store_upstream(("Example", bundle_id))
+                self.run.reset_mock()
+                with self.assertRaises(SystemExit) as error:
+                    self.invoke_store("Example", "1")
+                self.assertEqual(error.exception.code, 1)
+                self.assertEqual(self.run.call_count, 1)
+                self.assertFalse(self.downloads.exists())
+                self.assertFalse(self.request.exists())
+
+    def test_store_session_failure_points_to_direct_upstream_login(self):
+        self.run.return_value = subprocess.CompletedProcess([], 1, stdout=(
+            '{"error":"failed to get account: failed to get item: The specified item could not be found",'
+            '"success":false,"private":"do not echo"}'
+        ))
+        with self.assertRaises(SystemExit) as error:
+            self.invoke_store("Example")
+        self.assertEqual(error.exception.code, 1)
+        self.assertIn(f"& '{self.tool}' auth login", self.stderr.getvalue())
+        self.assertNotIn("do not echo", self.stderr.getvalue())
+        self.assertEqual(self.run.call_count, 1)
+        self.assertFalse(self.request.exists())
+
+    def test_store_does_not_replace_a_concurrent_install_request(self):
+        self.store_upstream(("Example", "example.app"))
+
+        def input_answer(prompt):
+            if prompt.startswith("Search"):
+                return "Example"
+            if prompt.startswith("Choose"):
+                return "1"
+            self.request.write_text('"/previous.ipa"', encoding="utf-8")
+            return "yes"
+
+        with patch("builtins.input", side_effect=input_answer), patch.object(ipatool.sys, "stdin", io.StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                self.invoke("store", "--output-dir", str(self.downloads),
+                            "--install-request", str(self.request))
+        self.assertEqual(error.exception.code, 1)
+        self.assertEqual(self.request.read_text(encoding="utf-8"), '"/previous.ipa"')
+        self.assertEqual((self.downloads / "example.app.ipa").read_bytes(), b"original IPA")
+        self.assertEqual(set(self.root.iterdir()), {self.tool, self.root / "Downloads", self.request})
 
 
 if __name__ == "__main__":

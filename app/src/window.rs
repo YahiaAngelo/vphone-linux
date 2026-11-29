@@ -56,6 +56,26 @@ fn windows_of(pid: u32) -> Vec<HWND> {
     data.1
 }
 
+pub(crate) fn phone_window(pid: u32) -> HWND {
+    // The QEMU process can also own auxiliary windows. Prefer the named phone window.
+    let mut title = [0; TITLE.len() + 1];
+    for (slot, unit) in title.iter_mut().zip(TITLE.encode_utf16()) {
+        *slot = unit;
+    }
+    let mut window = std::ptr::null_mut();
+    loop {
+        window = unsafe { FindWindowExW(std::ptr::null_mut(), window, std::ptr::null(), title.as_ptr()) };
+        if window.is_null() {
+            return window;
+        }
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner == pid && unsafe { IsWindowVisible(window) } != 0 {
+            return window;
+        }
+    }
+}
+
 fn set_icon(hwnd: HWND) {
     let module = unsafe { GetModuleHandleW(std::ptr::null()) };
     // Resource 1 of res/warwin.rc; the big icon is what the taskbar and Alt+Tab show.

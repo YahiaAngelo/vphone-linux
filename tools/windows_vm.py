@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import plistlib
+import re
 import socket
 import struct
 import subprocess
@@ -589,6 +590,10 @@ def _start_worker(run):
                                                "false" if mode == "recovery" else "true"), check=True)
                 ecid = int((vm / "ecid").read_text(encoding="ascii").strip(), 16)
                 env = launcher.qemu_env(opts, os.environ)
+                if mode == "normal" and not (opts.headless or opts.no_gfx):
+                    session = re.fullmatch(r"warwin-([0-9a-fA-F]{32})", name.split(",", 1)[0])
+                    if session:
+                        env["WARWIN_WINDOW_SESSION"] = session[1]
                 env["PATH"] = os.pathsep.join((str(CLANG64), env.get("PATH", "")))
                 if env.get("VPHONE_USB_TRACE") == "1":
                     env.setdefault("VPHONE_USB_TRACE_FILE", str(run / "usb-trace.jsonl"))

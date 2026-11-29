@@ -17,11 +17,13 @@ mod phone;
 mod setup;
 mod splash;
 mod status;
+mod store;
 mod term;
 mod ui;
 mod vm;
 mod vm_config;
 mod window;
+mod window_actions;
 
 use std::collections::VecDeque;
 use std::env;
@@ -1073,7 +1075,17 @@ impl App<'_> {
         let display = phone::display(&self.phone_dir(name)).map(|(s, size)| format!("{s}x {size}")).unwrap_or_default();
         let ios = phone::ios_label(&self.phone_dir(name));
         let pause_setting = env::var("WARWIN_PAUSE_ON_MINIMIZE").as_deref() != Ok("0");
-        let headless = vm::Run::read(run).is_ok_and(|vm| vm.launch.headless);
+        let launch = vm::Run::read(run).ok().map(|vm| vm.launch);
+        let headless = launch.as_ref().is_some_and(|vm| vm.headless);
+        let window_actions = launch.as_ref().filter(|_| !headless)
+            .and_then(|vm| window_actions::token(&vm.name))
+            .and_then(|token| match window_actions::WindowActions::listen(token) {
+                Ok(actions) => Some(actions),
+                Err(e) => {
+                    job::log_line(&self.log, &format!("Phone window actions unavailable: {e}"));
+                    None
+                }
+            });
         let window_mode = if headless { "restart with window" } else { "restart headless" };
         console.write(&format!(
             "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   \
@@ -1087,7 +1099,10 @@ impl App<'_> {
         let mut mcp_install: Option<Job> = None;
         // The install and the optional launch are separate outcomes.
         let mut install: Option<(Job, PathBuf, String, bool)> = None;
-        let mut picking: Option<Receiver<Result<Vec<PathBuf>, u32>>> = None;
+        let mut picking: Option<Receiver<Result<dialog::Install, String>>> = None;
+        let mut store: Option<store::Store> = None;
+        // Dialog choices belong to this run; explorer drop requests can survive a restart.
+        let mut run_installs = VecDeque::new();
         let python = layout::python_fallback();
         let mut glass_job: Option<(Job, String, String)> = None;
         let mut status = String::new();
@@ -1187,17 +1202,39 @@ impl App<'_> {
             if let Some(result) = picking.as_ref().and_then(|rx| rx.try_recv().ok()) {
                 picking = None;
                 match result {
-                    Ok(files) if files.is_empty() => say(&status, Mark::Quiet, "No app chosen."),
-                    Ok(files) => self.installs.lock().unwrap().extend(files),
-                    Err(code) => {
-                        let error = format!("Open dialog failed (CommDlgExtendedError: 0x{code:04X})");
+                    Ok(dialog::Install::Cancel) => say(&status, Mark::Quiet, "No app chosen."),
+                    Ok(dialog::Install::Local(files)) => run_installs.extend(files),
+                    Ok(dialog::Install::Store) if !stopped => {
+                        match store::Store::open(&self.layout, &self.paths.app, run) {
+                            Ok(wizard) => {
+                                say(&status, Mark::Info, "Search for an owned app in the ipatool window.");
+                                store = Some(wizard);
+                            }
+                            Err(e) => say(&status, Mark::Warn, &format!("Could not open ipatool: {e}")),
+                        }
+                    }
+                    Ok(dialog::Install::Store) => {}
+                    Err(error) => {
                         job::log_line(&self.log, &error);
                         say(&status, Mark::Warn, &error);
                     }
                 }
             }
+            if !stopped && let Some(wizard) = &mut store {
+                match wizard.poll() {
+                    Ok(Some(store::Event::Install(ipa))) if watch.alive() => {
+                        run_installs.push_back(ipa);
+                    }
+                    Ok(Some(store::Event::Closed)) => store = None,
+                    Ok(_) => {}
+                    Err(e) => {
+                        say(&status, Mark::Warn, &format!("ipatool install handoff: {e}"));
+                        store = None;
+                    }
+                }
+            }
             if !stopped && install.is_none() {
-                if let Some(ipa) = self.installs.lock().unwrap().pop_front() {
+                if let Some(ipa) = run_installs.pop_front().or_else(|| self.installs.lock().unwrap().pop_front()) {
                     let run = run.to_path_buf();
                     let job = if python {
                         let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
@@ -1256,10 +1293,14 @@ impl App<'_> {
             let mut wait = next.saturating_duration_since(Instant::now());
             if mcp.starting() {
                 wait = wait.min(Duration::from_millis(50));
-            } else if shot.is_some() || install.is_some() || picking.is_some() || glass_job.is_some() || mcp_install.is_some() {
+            } else if window_actions.is_some() {
+                wait = wait.min(Duration::from_millis(80));
+            } else if shot.is_some() || install.is_some() || picking.is_some() || store.is_some() || glass_job.is_some() || mcp_install.is_some() {
                 wait = wait.min(Duration::from_millis(250));
             }
-            match console.key(wait) {
+            let terminal_key = console.key(wait);
+            let phone_key = if terminal_key.is_none() { window_actions.as_ref().and_then(|actions| actions.take()) } else { None };
+            match terminal_key.or(phone_key.map(Key::Char)) {
                 Some(Key::Char('s')) if shot.is_none() => {
                     let dir = self.paths.app.join("screenshots");
                     let file = dir.join(format!("{name}-{}.png", stamp()));
@@ -1297,9 +1338,19 @@ impl App<'_> {
                         Err(e) => say(&status, Mark::Fail, &format!("Liquid Glass: {e}")),
                     }
                 }
+                Some(Key::Char('i')) if store.is_some() => {
+                    say(&status, Mark::Info, "Finish in the open ipatool window first.");
+                }
                 Some(Key::Char('i')) if picking.is_none() => {
-                    say(&status, Mark::Info, "Choose .ipa files in the Open window ...");
-                    picking = Some(dialog::pick_ipas(window::dialog_owner(in_rio())));
+                    let mut owner = std::ptr::null_mut();
+                    if phone_key.is_some() && let Some(pid) = status::qemu_pid(run) {
+                        owner = window::phone_window(pid);
+                    }
+                    if owner.is_null() {
+                        owner = window::dialog_owner(in_rio());
+                    }
+                    say(&status, Mark::Info, "Choose where to get the app ...");
+                    picking = Some(dialog::choose_install(owner));
                 }
                 Some(Key::Char('m')) => say_mcp(&status, mcp.toggle()),
                 Some(Key::Char('c')) if mcp_install.is_none() => {
@@ -1310,6 +1361,9 @@ impl App<'_> {
                         }
                         Err(e) => say(&status, Mark::Warn, &format!("MCP registration: {e}")),
                     }
+                }
+                Some(Key::Char('q' | 'r')) if phone_key.is_some() && (install.is_some() || picking.is_some()) => {
+                    say(&status, Mark::Info, "Finish the current install action first.");
                 }
                 Some(Key::Char('r')) => {
                     console.write(panel::ERASE);

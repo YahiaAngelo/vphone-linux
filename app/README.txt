@@ -24,7 +24,7 @@ STARTING
 
 IN THE WARWIN WINDOW
   s  save a screenshot (into the screenshots folder)
-  i  install apps: pick .ipa files and they're installed on the iPhone
+  i  install apps: choose local .ipa files or search with ipatool
   h  restart without the phone window, or restart with it again
   m  start or stop the local MCP server; the terminal shows its URL
   c  register Warwin with installed Claude Code, Codex, omp and OpenCode clients
@@ -32,12 +32,15 @@ IN THE WARWIN WINDOW
   d  close this window but keep the iPhone running (open Warwin.exe again to come back)
   q  shut the iPhone down
 
-  With upstream ipatool installed, use Warwin.exe --ipatool search or download
-  from PowerShell. Log in only in upstream ipatool, not in Warwin. Downloading
-  an already-owned IPA does not install it or sign the guest into the App Store.
+  Install upstream ipatool and sign in there, not in Warwin. Then choose
+  Search the App Store in Install App. Files go in downloads\apps. Warwin
+  only queues a downloaded IPA if you explicitly confirm; apps that require
+  App Store installation still need the App Store.
+  PowerShell also supports Warwin.exe --ipatool search or download.
 
 IN THE IPHONE WINDOW
-  Right-side buttons: Home, App Switcher, Lock.
+  Right-side buttons: Home, App Switcher, Lock, Screenshot.
+  Keep the Warwin terminal open to use Install App, Restart, and Quit.
   click = tap            drag = swipe              mouse wheel = scroll
   right-click = long press                         Ctrl + wheel = pinch to zoom
   middle-click or Ctrl+Shift+H = Home              Ctrl+Shift+A = app switcher
