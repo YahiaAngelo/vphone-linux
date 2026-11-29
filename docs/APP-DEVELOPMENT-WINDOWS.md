@@ -483,11 +483,16 @@ returned no session value. This identifies the failing step in the guest; it
 does not say why PCRT collection failed or prove that the Store's HTTP 500
 has the same cause. Local Secure Enclave signing passed separately.
 
-The guest has both the running daemon and the installer-created
-`/usr/libexec/mobileactivationd.bak`. The installer restores this backup
-when the local-activation patch is deselected. An isolated comparison must
-verify that the restored daemon actually runs and answers the same request;
-the backup's presence alone is not an A/B result.
+Restoring the installer-created `mobileactivationd.bak` on an isolated
+copy did **not** fix session generation. A cold boot verified the stock
+daemon's SHA-256 on the guest root. Setup Assistant displayed **Unable to
+Activate**, even though the guest could resolve `albert.apple.com` and
+connect to TCP/443. After normal USB trust, the same local session request
+returned `Failed to collect PCRT: -45000`, with no session value. This
+rules out restoring that one daemon as a fix on the tested build; it
+doesn't establish that Apple rejected the guest or that TCP reachability
+is enough for activation. The test pairing was removed and the clone shut
+down cleanly.
 
 ### Browse the public App Store without an account
 
