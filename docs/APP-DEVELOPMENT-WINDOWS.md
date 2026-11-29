@@ -170,8 +170,19 @@ the state changes; there is no guest poller.
 A signed-out iOS 26.6.2 scratch guest played a two-second 880 Hz test tone
 through CoreAudio and QEMU `virtio-sound-pci` into a WAV file. The recording
 contained the expected tone. The DirectSound comparison used iOS's
-`Null_Device` route and captured zero PCM frames. Windows speaker playback
-is not enabled in the launcher.
+`Null_Device` route and captured zero PCM frames. That was one boot per backend;
+the guest log kept only the last 18 s, so whether the plugin failed to publish
+`PuffinOutput` because of DirectSound or because of boot timing is not known.
+
+`WARWIN_HOST_AUDIO` (off unless set) adds `virtio-sound-pci` with one output
+stream on normal boots: `1` or `wasapi` plays through QEMU's WASAPI backend
+(`-audiodev wasapi`, QEMU branch `agent-Sound`), `dsound` through DirectSound.
+No input stream is offered, so the host microphone is never opened. The WASAPI
+backend plays to the default output device in shared mode, keeps at most
+`out.buffer-length` queued (50 ms by default; DirectSound keeps 93 ms), follows
+default-device changes, and lets the queued tail play when the guest stops.
+A QEMU build without it refuses `WARWIN_HOST_AUDIO=1`. Speaker playback from a
+guest through it has not been verified yet, so it stays off by default.
 
 Fingers reach the guest as QEMU multi-touch events on usb-touchscreen's four-finger report. The
 buttons are a second HID interface on `usb-kbd` (`VPHONE_KBD_CONSUMER`, on by default on

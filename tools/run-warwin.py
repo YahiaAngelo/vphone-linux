@@ -45,6 +45,19 @@ def save_mac(vm, config):
     return mac
 
 
+def host_audio(value):
+    """WARWIN_HOST_AUDIO, the guest speaker on Windows: unset or 0 adds no sound device; 1 or
+    wasapi plays through WASAPI to the default output device (following it when it changes);
+    dsound uses QEMU's DirectSound backend instead. The guest gets one output stream only, so
+    the host microphone is never opened. Returns the -audiodev value, or None."""
+    if value in (None, "", "0"):
+        return None
+    backend = {"1": "wasapi", "wasapi": "wasapi", "dsound": "dsound"}.get(value)
+    if backend is None:
+        raise ValueError(f"WARWIN_HOST_AUDIO must be 0, 1, wasapi or dsound, not {value!r}")
+    return f"{backend},id=warwin-audio"
+
+
 def qemu_command(options):
     vm = options.vm
     config = plistlib.loads((vm / "config.plist").read_bytes())
@@ -93,15 +106,19 @@ def qemu_command(options):
                "-drive", f"file={nvram},if=none,id=aux-pci,format=raw,offset=16384,discard=unmap",
                "-drive", f"file={sep},if=none,id=sep-storage,format=raw"]
     network = config.get("networkConfig", {})
-    if (options.vsock_uds or options.vsock_tcp_port) and network.get("mode", "nat") != "off":
-        # Normal boots only (the ones with vphoned's vsock); DFU, restore and the SSH ramdisk
-        # stay as verified. NAT through QEMU's user-mode network on the standard virtio NIC
-        # (1af4:1041) that Virtualization.framework presents and AppleVirtIONetwork binds. The
-        # MAC is kept in config.plist, as vphone-cli does, so the guest sees one interface.
-        mac = network.get("macAddress") or save_mac(vm, config)
+    normal = bool(options.vsock_uds or options.vsock_tcp_port)
+    nat = normal and network.get("mode", "nat") != "off"
+    # Normal boots only (the ones with vphoned's vsock); DFU, restore and the SSH ramdisk stay as verified.
+    audio = host_audio(os.environ.get("WARWIN_HOST_AUDIO")) if normal else None
+    if nat or audio:
         # vresearch101's MSI frame starts at SPI 32, on the PCIe INTx lines (SPIs 0x20-0x2f);
         # the NIC only comes up with the MSI vectors moved clear of them (INTIDs 80-143).
         command[2] += ",msi-base-spi=48"
+    if nat:
+        # NAT through QEMU's user-mode network on the standard virtio NIC
+        # (1af4:1041) that Virtualization.framework presents and AppleVirtIONetwork binds. The
+        # MAC is kept in config.plist, as vphone-cli does, so the guest sees one interface.
+        mac = network.get("macAddress") or save_mac(vm, config)
         command += ["-netdev", "user,id=net0",
                     "-device", f"vresearch-virtio-net-pci,netdev=net0,mac={mac}"]
     if options.qmp_port:
@@ -109,7 +126,7 @@ def qemu_command(options):
     if options.vusb_port:
         command += ["-chardev", f"socket,id=vusb,host=127.0.0.1,port={options.vusb_port},server=on,wait=off",
                     "-global", "vresearch-vusb.chardev=vusb"]
-    if options.vsock_uds or options.vsock_tcp_port:
+    if normal:
         # Userspace virtio-vsock (vphoned on port 1339). Host side: Firecracker's
         # "CONNECT <port>\n" -> "OK <n>\n" on the Unix socket and/or loopback TCP port;
         # tools/vsock-uds-connect.py speaks it.
@@ -121,6 +138,9 @@ def qemu_command(options):
         command += ["-device", vsock]
         if os.environ.get("WARWIN_HOST_BATTERY") == "1":
             command += ["-device", "vresearch-battery-pci"]
+        if audio:
+            # The guest's VPhoneVirtIOSound HAL plugin publishes it as the iPhone speaker.
+            command += ["-audiodev", audio, "-device", "virtio-sound-pci,audiodev=warwin-audio,streams=1"]
     return command
 
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check pause ownership transitions without starting a VM or Windows window."""
 from contextlib import contextmanager, redirect_stdout
+import importlib
 from io import StringIO
 from pathlib import Path
 import sys
@@ -12,6 +13,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import windows_vm
 import vphoned_client
+launcher = importlib.import_module("run-warwin")
 
 
 class ImmediateThread:
@@ -98,6 +100,17 @@ class IdlePauseTest(unittest.TestCase):
             self.set_minimized(False)
         self.assertEqual(self.commands, ["query-status", "stop", "query-status", "cont"])
         self.assertEqual(self.status, "running")
+
+class HostAudioTest(unittest.TestCase):
+    def test_off_unless_asked_and_named_backends(self):
+        for off in (None, "", "0"):
+            self.assertIsNone(launcher.host_audio(off))
+        self.assertEqual(launcher.host_audio("1"), "wasapi,id=warwin-audio")
+        self.assertEqual(launcher.host_audio("wasapi"), "wasapi,id=warwin-audio")
+        self.assertEqual(launcher.host_audio("dsound"), "dsound,id=warwin-audio")
+        with self.assertRaises(ValueError):
+            launcher.host_audio("on")
+
 
 class HostClockTest(unittest.TestCase):
     def setUp(self):

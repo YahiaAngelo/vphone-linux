@@ -60,6 +60,18 @@ pub fn network_enabled(config: &plist::Value) -> bool {
         .and_then(|c| c.get("mode")).and_then(plist::Value::as_string) != Some("off")
 }
 
+/// WARWIN_HOST_AUDIO, the guest speaker on Windows (as tools/run-warwin.py's host_audio): unset or
+/// 0 adds no sound device; 1 or wasapi plays through WASAPI to the default output device; dsound
+/// uses QEMU's DirectSound backend. One output stream only, so the host microphone stays closed.
+pub fn host_audio(value: Option<&str>) -> io::Result<Option<&'static str>> {
+    match value {
+        None | Some("") | Some("0") => Ok(None),
+        Some("1") | Some("wasapi") => Ok(Some("wasapi,id=warwin-audio")),
+        Some("dsound") => Ok(Some("dsound,id=warwin-audio")),
+        Some(other) => Err(io::Error::other(format!("WARWIN_HOST_AUDIO must be 0, 1, wasapi or dsound, not {other:?}"))),
+    }
+}
+
 fn bundle_file<'a>(vm: &Path, value: Option<&'a plist::Value>, key: &str) -> io::Result<&'a str> {
     let name = value.and_then(plist::Value::as_string).filter(|s| !s.is_empty() &&
         s.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)))
@@ -125,8 +137,9 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
     let memory = format!("{}M", memory >> 20);
     let (w, h) = dimensions(&vm.join("gfx-res"))?;
     let network = network_enabled(&config);
+    let audio = host_audio(env::var("WARWIN_HOST_AUDIO").ok().as_deref())?;
     let mut machine = format!("vresearch101,ecid=0x{ecid:x},sep-rom={sep_rom},gfx-device=apple-gfx-mmio,gfx-modes={w}x{h}@60,memory-backend=shared");
-    if network { machine.push_str(",msi-base-spi=48"); }
+    if network || audio.is_some() { machine.push_str(",msi-base-spi=48"); }
     let tb_size = env::var("TB_SIZE").unwrap_or_else(|_| "2048".into());
     let mut cmd = Command::new(&launch.qemu);
     cmd.current_dir(vm).args([
@@ -155,6 +168,10 @@ pub fn qemu(launch: &crate::vm::Launch, run: &Path, qmp: u16) -> io::Result<(Com
         "-name", &launch.name]);
     if env::var("WARWIN_HOST_BATTERY").as_deref() == Ok("1") {
         cmd.args(["-device", "vresearch-battery-pci"]);
+    }
+    if let Some(audio) = audio {
+        // The guest's VPhoneVirtIOSound HAL plugin publishes it as the iPhone speaker (tools/run-warwin.py host_audio).
+        cmd.args(["-audiodev", audio, "-device", "virtio-sound-pci,audiodev=warwin-audio,streams=1"]);
     }
     prepare_nvram(&nvram)?;
 
