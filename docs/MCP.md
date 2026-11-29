@@ -86,9 +86,13 @@ through Apple Account sign-in in the same terminal. It reuses an existing ipatoo
 Downloads go to `downloads\apps`. Warwin asks before queuing a compatible, authorized IPA for
 local installation. If the phone has stopped, the downloaded file is still there.
 If Apple says **license required** for a free app, Warwin can ask Apple to add the free license
-to the signed-in account before downloading. It asks first, and never buys paid apps. If Apple
-declines, get the app through Apple's App Store with the same account and retry. Signing in
-again will not add a license. You can download an IPA without installing it.
+to the signed-in account before downloading. It asks first, and never buys paid apps.
+If the request fails, Warwin prints a `STORE-…` diagnosis without showing Apple account data
+or cookies. For `STORE-REVIEW`, try [Apple's web account setup](https://support.apple.com/en-us/102251)
+on this PC: sign in to `music.apple.com` or `tv.apple.com` and complete any prompts Apple shows.
+For `STORE-REGION`, ipatool's [upstream storefront fix](https://github.com/majd/ipatool/issues/666)
+can repair the client-side region without changing the account's country. Neither step can
+guarantee that Apple will grant the license. You can download an IPA without installing it.
 
 For existing sessions or scripting, the CLI is also available:
 

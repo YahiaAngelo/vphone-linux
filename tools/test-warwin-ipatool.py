@@ -443,7 +443,7 @@ class CliTest(unittest.TestCase):
         self.private_run.assert_not_called()
         self.assertIn("not signed out", self.stdout.getvalue())
 
-    def set_license_response(self, pricing, *, refuse=False):
+    def set_license_response(self, pricing, *, refusal=None):
         steps = []
 
         def upstream(tool, args, prompt):
@@ -453,8 +453,9 @@ class CliTest(unittest.TestCase):
             if args[0] == "search":
                 return 0, [{"apps": [{"name": "Example", "bundleID": "example.app", **pricing}]}]
             if args[0] == "purchase":
-                if refuse:
-                    return 1, [{"success": False, "error": "purchasing paid apps is not supported"}]
+                if refusal is not None:
+                    return 1, [{"success": False, "error": refusal,
+                                "metadata": {"Headers": {"Set-Cookie": "private_cookie"}}}]
                 return 0, [{"success": True, "alreadyOwned": False}]
             if steps.count("download") == 1:
                 return 1, [{"success": False, "error": "license is required", "metadata": "private name"}]
@@ -504,14 +505,27 @@ class CliTest(unittest.TestCase):
         self.credentials.save.assert_not_called()
 
     def test_store_refused_free_license_does_not_redownload_or_suggest_signin(self):
-        steps = self.set_license_response({"price": 0}, refuse=True)
-        with self.assertRaises(SystemExit):
-            self.invoke_store("Example", "1", "yes")
-        self.assertEqual(steps, ["auth", "search", "download", "purchase"])
-        self.assertIn("did not grant a free license", self.stderr.getvalue())
-        self.assertIn("another Apple device", self.stderr.getvalue())
-        self.assertNotIn("sign-in", self.stderr.getvalue())
-        self.assertFalse(self.request.exists())
+        cases = [
+            ("purchasing paid apps is not supported", "STORE-PAID:"),
+            ("failed to purchase item with param 'STDQ': Account Not In This Store", "STORE-REGION:"),
+            ("store request: unsupported import dyld_lazy_load; recent=[AMSOpenURL]", "STORE-REVIEW:"),
+            ("failed to purchase item with param 'GAME': subscription required", "STORE-SUBSCRIPTION:"),
+            ("https://example.invalid/private_token", "STORE-UNKNOWN:"),
+        ]
+        for error, code in cases:
+            with self.subTest(code=code):
+                self.stderr.truncate(0)
+                self.stderr.seek(0)
+                steps = self.set_license_response({"price": 0}, refusal=error)
+                with self.assertRaises(SystemExit):
+                    self.invoke_store("Example", "1", "yes")
+                self.assertEqual(steps, ["auth", "search", "download", "purchase"])
+                message = self.stderr.getvalue()
+                self.assertIn(code, message)
+                self.assertIn("No free license was confirmed", message)
+                self.assertNotIn("private_", message)
+                self.assertNotIn("sign-in", message)
+                self.assertFalse(self.request.exists())
         self.hidden.assert_not_called()
 
     def test_store_never_prompts_for_an_apple_password_outside_login(self):

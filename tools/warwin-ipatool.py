@@ -244,6 +244,32 @@ def command_failure(records):
                  if record.get("success") is False), None)
 
 
+def license_failure(records):
+    # Match known ipatool errors but never print server text, verbose metadata, or URLs
+    # from the response. Some failures contain cookies or account details.
+    error = command_failure(records)
+    detail = error.casefold() if isinstance(error, str) else ""
+    if detail.endswith("account not in this store"):
+        return ("STORE-REGION: The account's saved App Store region was rejected. "
+                "Use a build of ipatool with the upstream storefront fix (issue #666); "
+                "do not change the account's country just to work around this error.")
+    if ("unsupported import dyld_lazy_load" in detail and "amsopenurl" in detail):
+        return ("STORE-REVIEW: ipatool could not open an App Store dialog. Pending terms are a known "
+                "cause (issue #665). On this PC, sign in at music.apple.com or tv.apple.com with the "
+                "same account, complete any prompts Apple presents, then retry in Warwin.")
+    if detail.endswith("purchasing paid apps is not supported"):
+        return "STORE-PAID: The App Store lookup did not confirm a free app. Warwin will not buy it."
+    if detail.endswith("subscription required"):
+        return "STORE-SUBSCRIPTION: Apple requires a subscription. Warwin will not start one."
+    if detail.endswith("your account is disabled."):
+        return "STORE-ACCOUNT: Apple reports that this account is disabled. Contact Apple Support."
+    if detail.endswith("password token is expired"):
+        return "STORE-SESSION: ipatool could not refresh the App Store session. Sign in again with ipatool."
+    return ("STORE-UNKNOWN: ipatool did not provide a recognized reason. "
+            "Check for incomplete Apple Account setup at music.apple.com or tv.apple.com. "
+            "The iPhone is not required to check account setup.")
+
+
 def command_succeeded(records):
     return any(record.get("success") is True for record in records)
 
@@ -417,7 +443,7 @@ def store(explicit, output_dir, install_request):
             print("Requesting a free license from Apple...", flush=True)
             code, records = session.run("purchase", *arguments)
             if code or not command_succeeded(records):
-                raise RuntimeError(f"Apple did not grant a free license through Warwin. {help_text}")
+                raise RuntimeError(f"No free license was confirmed. {license_failure(records)}")
             print("Downloading with the App Store license...", flush=True)
             code, records = session.run("download", *arguments, "--output", str(staged))
             if code and command_failure(records) == LICENSE_REQUIRED:
