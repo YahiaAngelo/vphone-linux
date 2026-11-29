@@ -237,3 +237,20 @@ impl Drop for Job {
         self.kill();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::test_support::{ping, wait_exit};
+
+    #[test]
+    fn job_close_ends_the_service() {
+        let owner = KillOnClose::new(true).unwrap();
+        let mut command = Command::new(ping());
+        command.args(["-n", "6", "127.0.0.1"]).stdout(Stdio::null());
+        let mut service = owner.spawn(&mut command).unwrap();
+        assert!(service.try_wait().unwrap().is_none());
+        drop(owner);
+        assert!(wait_exit(&mut service, Duration::from_secs(2)), "service outlived its job");
+    }
+}
