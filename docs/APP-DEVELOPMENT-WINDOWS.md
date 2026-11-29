@@ -448,9 +448,12 @@ A follow-up started AppleMediaServices capture before the product request.
 during the `fpinit.itunes.apple.com` `signSapSetup` exchange. The extension
 then logged a Mescal context failure and media-token encoding error before
 the sheet displayed **Cannot Connect**. Other requests returned HTTP 200.
-The capture identifies the session-setup failure, not the server's reason
-or the HTTP status of the catalog request itself. Device activation's
-local PCRT `-45000` is a separate observed failure.
+This was a completed HTTPS exchange, not a TLS or TCP timeout. The signed-out
+reply carried `sign-sap-setup-buffer = Error` without a more specific reason.
+AppleMediaServices has separate failure paths for its local hardware-info
+lookup and SAP initialization. The HTTP 500 does not identify either of those
+paths as the cause, report the status of the catalog request itself, or tie
+the failure to device activation's local PCRT `-45000`.
 
 In a separate run, the native App Store's Search tab showed the typed
 Signal query but no results after Return. The bounded capture did not
@@ -514,12 +517,14 @@ returned no session value. This identifies the failing step in the guest; it
 does not say why PCRT collection failed or prove that the Store's HTTP 500
 has the same cause. Local Secure Enclave signing passed separately.
 
-A read of the guest's dyld shared cache found
-`/usr/lib/libInFieldCollection.dylib`, with declared dependencies on
-IOKit and MobileGestalt. REA's IDA provider confirmed that the stock
-daemon's `collectPCRT:` resolves a collector from that library and
-propagates a nonzero return as the logged PCRT error. This locates the
-error boundary, not the failed kernel, hardware, or SEP operation.
+Read-only extraction from the scratch disk's dyld cache put the failure at
+`/usr/lib/libInFieldCollection.dylib` → `vsPHbdGf`. The stock daemon resolves
+that entry point, passes pointer and length out-parameters, and reports its
+nonzero status before returning a session value. The library uses indirect
+dispatch and contains multiple sites that materialize `-45000`; its IOKit and
+MobileGestalt imports do not identify which operation failed during the
+observed request. There is no evidence yet for changing a device-tree property
+or emulated service.
 
 Restoring the installer-created `mobileactivationd.bak` on an isolated
 copy did **not** fix session generation. A cold boot verified the stock
