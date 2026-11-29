@@ -1,8 +1,8 @@
 # Contributing
 
-Thanks for helping. Warwin spans four repositories, so first find where a change belongs:
+Find where your change belongs before you start. See the [documentation index](docs/README.md).
 
-| Change | Repository |
+| Change | Where |
 |---|---|
 | Launcher, tools, docs | this repository |
 | Machine model, SEP, USB, vsock, TCG performance | `qemu/` (fork of [qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone)) |
@@ -28,6 +28,8 @@ reims-vgpu, metal2vulkan). The forks then pick them up.
 - **Diagnostics** stay off unless an environment variable turns them on, and must not write
   unbounded files to `/tmp`.
 - Shell scripts pass `bash -n`; Python scripts run on the system `python3`.
+- Keep regression tests with their component. Run the affected check from the [validation workflow](.github/workflows/validate.yml); setup smoke tests live in `setup/test/`.
+- Keep ad captures, VM screenshots, logs, and release ZIPs outside the source tree. A screenshot used to explain a feature belongs in `docs/screenshots/`, linked from its guide.
 - Contributions to this repository are accepted under its MIT license ([LICENSE](LICENSE)); changes to
   a fork fall under that fork's license ([docs/LICENSING.md](docs/LICENSING.md)).
 
@@ -35,7 +37,7 @@ reims-vgpu, metal2vulkan). The forks then pick them up.
 
 Include:
 
-- the commits of the superproject and of each submodule (`git submodule status`);
+- the Warwin commit and, if your checkout has submodules, `git submodule status`;
 - host OS, CPU, GPU and driver;
 - iOS version and vphone-cli version;
 - the launcher's environment;

@@ -55,3 +55,18 @@ advice; each project's own license files are authoritative.
 - `patches/vphone-cli-cfw-freespace.patch` modifies vphone-cli, which is MIT. Keeping the same
   license makes upstreaming it simple.
 - MIT matches vphone-cli, the project users already know.
+
+## Credits
+
+Warwin is a native Windows port of [vphone-linux](https://github.com/YahiaAngelo/vphone-linux) by Yahia, built on [vphone-cli](https://github.com/Lakr233/vphone-cli) by Lakr233.
+
+| Project | Use in Warwin |
+|---|---|
+| [QEMU](https://www.qemu.org/), [QEMUAppleSilicon](https://github.com/ChefKissInc/QEMUAppleSilicon), [qemu-vphone](https://github.com/YahiaAngelo/qemu-vphone) | Hardware emulation |
+| [Inferno](https://github.com/MakrSas/Inferno-iOS) | Native A64 FP/NEON work and `inferno-muxd` |
+| [reims-vgpu](https://github.com/steelbrain/reims-vgpu), [metal2vulkan](https://github.com/steelbrain/metal2vulkan) and [Yahia's forks](https://github.com/YahiaAngelo/reims-vgpu) | GPU protocol and Metal to Vulkan translation |
+| [libimobiledevice](https://github.com/libimobiledevice/libimobiledevice), [idevicerestore](https://github.com/libimobiledevice/idevicerestore), [libtatsu](https://github.com/libimobiledevice/libtatsu), [usbmuxd](https://github.com/libimobiledevice/usbmuxd) | iOS restore |
+| [winapfs](https://github.com/christofilojohn/winapfs), [MachOKit](https://github.com/Lakr233/MachOKit), [lzfse](https://github.com/lzfse/lzfse), [7-Zip](https://www.7-zip.org/), [rcodesign](https://github.com/indygreg/apple-platform-rs) | Disk, firmware, and signing tools |
+| [SDL](https://www.libsdl.org/), [Kubai Icons](https://icons.kubai.design/), [resvg](https://github.com/linebender/resvg) | Phone window, toolbar, and app icon |
+| [Rio](https://rioterm.com/), [ascii-splash](https://github.com/reowens/ascii-splash) | Launcher terminal and Waves animation |
+| [MSYS2](https://www.msys2.org/), [LLVM](https://llvm.org/), [Rust](https://www.rust-lang.org/), [Swift](https://www.swift.org/), [Python](https://www.python.org/) | Windows build and runtime tools |

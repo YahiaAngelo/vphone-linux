@@ -39,5 +39,17 @@ vphone-setup-work/
 opensshrd/
 sshramdisk/
 linux-create/Shims/libarchive/lib/
-/cpu-tree/
+
+# Local Windows runtime, builds, and captured output (not documented images in docs/screenshots).
+/app/target/
+/build/
+/cache/
+/downloads/
+/logs/
+/phones/
+/runtime/
+/screenshots/
+/Warwin-Advertising-Screenshots/
+/Warwin-Advertising-Screenshots.zip
+
 __pycache__/
