@@ -95,13 +95,14 @@ end of the Display menu; each phone keeps its own iOS, shown in the phone list.
 Other iOS 18 builds and iOS 17 are not offered; see [earlier iOS versions](docs/CREATE-ON-WINDOWS.md#earlier-ios-versions).
 
 After that, `Warwin.exe` starts your iPhone in about two minutes and leaves it unlocked on the
-Home Screen. While it runs, the Warwin window shows live stats; press:
+Home Screen. The terminal keeps a compact numeric status panel and clears boot details when iOS is ready.
+Set `WARWIN_SPLASH=0` to skip the brief startup animation.
 
 | Key | Does |
 |---|---|
 | `s` | save a screenshot (into `screenshots\`) |
 | `i` | install an app: pick one or more `.ipa` files and they're installed on the iPhone |
-| `g` | turn iOS's Liquid Glass effects off or on again |
+| `h` | restart without the phone window, or restart with it again |
 | `m` | turn the local MCP HTTP server on or off; the terminal shows its URL |
 | `c` | register Warwin with installed MCP clients (Claude Code, Codex, omp, and OpenCode) |
 | `r` | restart the iPhone |
@@ -110,6 +111,10 @@ Home Screen. While it runs, the Warwin window shows live stats; press:
 
 Your iPhones live in the `phones\` folder next to `Warwin.exe`. Minimizing the iPhone's window
 pauses it, so it uses almost no CPU until you bring it back.
+Use `Warwin.exe --headless` to start a stopped phone without its window. The
+GPU stays attached, so MCP and screenshots still work. To search for or download
+an app you already own on the host, see the [optional ipatool workflow](docs/MCP.md#optional-host-app-store-downloads).
+
 
 ## Controls
 

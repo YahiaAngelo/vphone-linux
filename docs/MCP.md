@@ -75,6 +75,22 @@ Start with `status`, `screenshot`, or `describe_ui`. Coordinates are in **screen
 
 Tool failures contain `isError: true` and an explanation. Tools with machine-readable results expose `structuredContent`; the screenshot still arrives as an image block. HTTP sessions negotiate through `initialize`; send the returned `Mcp-Session-Id` header on later requests. POST requests return JSON and notifications return HTTP 202. An optional `GET /mcp` event stream (with `Accept: text/event-stream`) carries progress notifications for `boot` and `install_app` when a caller supplies `_meta.progressToken`. Stdio clients receive those notifications on stdout. `DELETE /mcp` closes the session.
 
+## Optional host App Store downloads
+
+The host-only ipatool helper is **not an MCP tool**. Install [upstream ipatool](https://github.com/majd/ipatool/releases) yourself and run its documented `auth login` command directly in your own terminal. Warwin never asks for credentials or handles login. For example, place `ipatool.exe` next to `Warwin.exe` and run:
+
+```powershell
+& .\ipatool.exe auth login
+.\Warwin.exe --ipatool search 'Example App'
+.\Warwin.exe --ipatool download com.example.app --output 'C:\Downloads\Example.ipa'
+```
+
+Save the IPA to a new file in an existing directory. Search returns app names and bundle IDs as JSON. Download uses your existing upstream session for an iPhone app you already own, without acquiring a license. On success it prints the saved IPA path. Warwin does not change the downloaded bytes or install the app. If the IPA is authorized and compatible for local installation, explicitly select it with Warwin's existing local installer; for an app that requires App Store installation, use the App Store instead.
+
+Warwin checks for `ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then beside `Warwin.exe`, then in absolute directories on `PATH`. To override lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`; the first flag selects the helper and the second selects the executable. Use the same upstream executable for login. From a checkout, replace `.\Warwin.exe --ipatool` with `python -B tools/warwin-ipatool.py`; the checkout checks beside the helper and on `PATH`, unless overridden.
+
 ## Host-only verification
 
 From a checkout, run `python -B tools/test-warwin-mcp.py` for tests or add `--benchmark` for a short loopback benchmark. Neither needs a real VM, and registration tests use isolated temporary configs.
+
+Run `python -B tools/test-warwin-ipatool.py` for the host download handoff tests. They need neither upstream ipatool nor an account.

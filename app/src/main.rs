@@ -1,7 +1,7 @@
 //! Warwin.exe: opens itself in the Rio terminal (installing Rio per-user when it is missing),
 //! checks the runtime and the GPU, sets up a first phone when there is none, lets you pick a phone
 //! and its display, boots it with friendly progress, then shows live status with [s]creenshot,
-//! [i]nstall app, [g]lass effects, [m]cp, register [c]lients, [r]estart, [d]etach and [q]uit.
+//! [i]nstall app, [h]eadless mode, [m]cp, register [c]lients, [r]estart, [d]etach and [q]uit.
 
 #![feature(windows_process_extensions_raw_attribute)]
 
@@ -15,6 +15,7 @@ mod native;
 mod panel;
 mod phone;
 mod setup;
+mod splash;
 mod status;
 mod term;
 mod ui;
@@ -43,7 +44,8 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
 
-const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
+const USAGE: &str = "Warwin.exe [--here] [--headless] [APP.ipa ...]\n\
+    Warwin.exe --ipatool [options] {search,download} ...\n\n\
     Opens Warwin in the Rio terminal, or in this console with --here. Rio is looked for in\n\
     C:\\Program Files\\Rio, %LOCALAPPDATA%\\Programs\\Rio, PATH and Warwin's runtime\\rio; when it is\n\
     missing, Warwin installs Rio's official portable build there (per-user, no administrator).\n\
@@ -52,6 +54,7 @@ const USAGE: &str = "Warwin.exe [--here] [APP.ipa ...]\n\n\
     Existing phones boot and run through Warwin's native launcher and supervisor;\n\
     WARWIN_PYTHON=1 (or WARWIN_NATIVE=0) uses the original Python ones instead.\n\
     WARWIN_SETUP_PROGRESS=1 shows measured progress and named stages during phone creation.\n\
+    --headless starts a stopped phone without opening its window (setup still uses a window).\n\
     WARWIN_MCP=1 starts the loopback MCP server when the phone is ready.\n\
     .ipa files given (or dropped on Warwin.exe) are installed into the running phone.";
 
@@ -223,6 +226,15 @@ fn main() -> ExitCode {
             Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
         };
     }
+    if args.first().is_some_and(|arg| arg == "--ipatool") {
+        return match Layout::find().and_then(|layout| {
+            layout.python(&layout.tool("warwin-ipatool.py"))
+                .args(&args[1..]).stdin(Stdio::inherit()).status().map_err(|e| e.to_string())
+        }) {
+            Ok(status) => ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)),
+            Err(e) => { eprintln!("error: {e}"); ExitCode::FAILURE }
+        };
+    }
     if args.iter().any(|a| a == "-h" || a == "--help" || a == "/?") {
         if term::attached() {
             println!("{USAGE}");
@@ -237,6 +249,7 @@ fn main() -> ExitCode {
     }
     let ipas: Vec<PathBuf> = args.iter().filter(|a| is_ipa(a)).map(PathBuf::from).collect();
     let here = args.iter().any(|a| a == "--here");
+    let headless = args.iter().any(|a| a == "--headless");
     let mut console = None;
     let mut terminal = if here { Terminal::Here } else { Terminal::Rio };
     let open_in_rio = !here && !in_rio();
@@ -246,6 +259,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if open_in_rio {
+        if !headless && env::var_os("WARWIN_SPLASH").is_none_or(|value| value != "0") {
+            splash::show();
+        }
         terminal = match find_rio() {
             Some(rio) if relaunch_in_rio(&rio, &args, false) => return ExitCode::SUCCESS,
             Some(rio) => Terminal::Console(format!("Windows console ({} did not start)", rio.display()), Mark::Warn),
@@ -282,7 +298,7 @@ fn main() -> ExitCode {
     let bannered = console.is_some();
     let console = console.unwrap_or_else(Console::open);
     window::brand(in_rio());
-    let code = App::start(&console, terminal, bannered, ipas).map_or(ExitCode::FAILURE, |app| app.run());
+    let code = App::start(&console, terminal, bannered, ipas).map_or(ExitCode::FAILURE, |app| app.run(headless));
     drop(console);
     code
 }
@@ -306,8 +322,8 @@ enum Boot {
 enum End {
     Quit,
     Detach,
-    Restart,
-    Stopped,
+    Restart { headless: bool },
+    Stopped { headless: bool },
 }
 
 /// The display menu's answer.
@@ -480,14 +496,14 @@ impl App<'_> {
         Ok(phones)
     }
 
-    fn run(self) -> ExitCode {
+    fn run(self, initial_headless: bool) -> ExitCode {
         let console = self.console;
         let mut steps = Steps::new(console);
-        let mut again: Option<String> = None;
+        let mut again: Option<(String, bool)> = None;
         loop {
-            // A restart or a start-again keeps the phone and its display; no menus.
-            let (name, extra): (String, &[&str]) = match again.take() {
-                Some(name) => (name, &[]),
+            // A restart keeps the phone and scale and carries the selected window mode.
+            let (name, extra, headless): (String, &[&str], bool) = match again.take() {
+                Some((name, headless)) => (name, &[], headless),
                 None => {
                     let Some((name, created)) = self.pick_phone(&mut steps) else { return ExitCode::SUCCESS };
                     // A phone just set up is running already, at the display it was made with.
@@ -497,15 +513,15 @@ impl App<'_> {
                             Some(Display::Args(extra)) => extra,
                             Some(Display::NewPhone) => {
                                 let Some(name) = self.new_phone(&mut steps) else { return ExitCode::SUCCESS };
-                                again = Some(name);
+                                again = Some((name, initial_headless));
                                 continue;
                             }
                         }
                     };
-                    (name, extra)
+                    (name, extra, initial_headless)
                 }
             };
-            let run = match self.boot(&mut steps, &name, extra) {
+            let run = match self.boot(&mut steps, &name, extra, headless) {
                 Boot::Ready(run) => run,
                 Boot::Cancelled => return self.bye(&mut steps, "Cancelled.", 1500),
                 Boot::Failed => {
@@ -524,16 +540,21 @@ impl App<'_> {
                     steps.line(Mark::Info, &format!("{name} keeps running. Open Warwin again to reconnect."));
                     return self.bye(&mut steps, "", 2500);
                 }
-                End::Restart => {
+                End::Restart { headless } => {
                     self.stop(&mut steps, &name, Some(&run));
-                    again = Some(name);
+                    again = Some((name, headless));
                 }
-                End::Stopped => {
-                    steps.line(Mark::Warn, &format!("{name} stopped (its window was closed or QEMU exited)."));
+                End::Stopped { headless } => {
+                    if let Some(reason) = status::exit_diagnostic(&run) {
+                        steps.line(Mark::Warn, &format!("{name} stopped: {reason}"));
+                        steps.line(Mark::Info, &format!("Full log: {}", run.join("qemu.log").display()));
+                    } else {
+                        steps.line(Mark::Warn, &format!("{name} stopped (its window was closed or QEMU exited)."));
+                    }
                     if !self.ask(" Enter: start it again · q: quit ") {
                         return ExitCode::SUCCESS;
                     }
-                    again = Some(name);
+                    again = Some((name, headless));
                 }
             }
         }
@@ -784,7 +805,7 @@ impl App<'_> {
                     continue;
                 }
                 if progress && line.starts_with("setup-progress: ") {
-                    // Keep the named task visible while Follow still prints the boot milestones.
+                    // Keep the named setup task in the active line.
                     first_boot.live = false;
                 }
                 match creation.line(&line) {
@@ -866,7 +887,7 @@ impl App<'_> {
         }
     }
 
-    fn boot(&self, steps: &mut Steps, name: &str, extra: &[&str]) -> Boot {
+    fn boot(&self, steps: &mut Steps, name: &str, extra: &[&str], headless: bool) -> Boot {
         let console = self.console;
         let python = layout::python_fallback() || !extra.is_empty();
         let path = self.phone_dir(name);
@@ -877,6 +898,9 @@ impl App<'_> {
         let spawn = if python {
             let mut command = self.setup(Some(name));
             command.args(extra);
+            if headless {
+                command.arg("--no-window");
+            }
             if env::var_os("REIMS_VGPU_STATS").is_none() {
                 command.env("REIMS_VGPU_STATS", "1");
             }
@@ -884,7 +908,7 @@ impl App<'_> {
         } else {
             let paths = self.paths.clone();
             let icon = self.layout.scripts.join("app/assets/warwin.png");
-            Job::native("boot", &self.log, move |out| native::boot(&path, &paths, icon, out))
+            Job::native("boot", &self.log, move |out| native::boot(&path, &paths, icon, headless, out))
         };
         let mut job = match spawn {
             Ok(j) => j,
@@ -1048,37 +1072,23 @@ impl App<'_> {
         let display = phone::display(&self.phone_dir(name)).map(|(s, size)| format!("{s}x {size}")).unwrap_or_default();
         let ios = phone::ios_label(&self.phone_dir(name));
         let pause_setting = env::var("WARWIN_PAUSE_ON_MINIMIZE").as_deref() != Ok("0");
-        let mut panel = panel::Panel::default();
+        let headless = vm::Run::read(run).is_ok_and(|vm| vm.launch.headless);
+        let window_mode = if headless { "restart with window" } else { "restart headless" };
         console.write(&format!(
-            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   {ACCENT}[g]{RESET} liquid glass   \
-             {ACCENT}[r]{RESET} restart   {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit {DIM}(stops the phone){RESET}\n\
-             \x20 {ACCENT}[m]{RESET} toggle MCP server   {ACCENT}[c]{RESET} register MCP clients\n\n"
+            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   \
+             {ACCENT}[m]{RESET} MCP server   {ACCENT}[c]{RESET} register MCP clients\n\
+             \x20 {ACCENT}[h]{RESET} {window_mode}   {ACCENT}[r]{RESET} restart   \
+             {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit\n\n"
         ));
         let mut watch = status::Watch::new(run);
         let mut shot: Option<(Job, PathBuf, String)> = None;
-        let headless = vm::Run::read(run).is_ok_and(|vm| vm.launch.headless);
         let mut mcp = mcp::Server::new(&self.layout, &self.log, name, &self.paths.phones, headless);
         let mut mcp_install: Option<Job> = None;
-        // The .ipa being installed: its job, file, last output line and the app it opened.
-        let mut install: Option<(Job, PathBuf, String, Option<String>)> = None;
+        // The install and the optional launch are separate outcomes.
+        let mut install: Option<(Job, PathBuf, String, bool)> = None;
         let mut picking: Option<Receiver<Result<Vec<PathBuf>, u32>>> = None;
-        // iOS's Liquid Glass (warwin-sim ui liquid-glass): its state, and the status or toggle
-        // job asking for it (job, toggling, stdout, last stderr line).
-        let mut glass: Option<bool> = None;
         let python = layout::python_fallback();
-        let glass_task = |toggle: bool| {
-            if python {
-                let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
-                let action = if toggle { "toggle" } else { "status" };
-                command.arg("--vm").arg(self.phone_dir(name)).args(["--json", "ui", "liquid-glass", action]);
-                Job::spawn(command, &self.log)
-            } else {
-                let dir = run.to_path_buf();
-                Job::native("liquid glass", &self.log, move |out| native::glass(&dir, toggle, out))
-            }
-        };
-        let mut glass_job: Option<(Job, bool, String, String)> =
-            glass_task(false).ok().map(|job| (job, false, String::new(), String::new()));
+        let mut glass_job: Option<(Job, String, String)> = None;
         let mut status = String::new();
         let mut next = Instant::now();
         // Messages go above the live panel; the cursor waits at the panel's top-left corner.
@@ -1097,22 +1107,22 @@ impl App<'_> {
             say_mcp(&status, mcp.toggle());
         }
         loop {
+            let mut stopped = false;
             if Instant::now() >= next {
                 next = (next + Duration::from_secs(1)).max(Instant::now());
-                self.installs.lock().unwrap().extend(take_queued_installs());
-                if !watch.alive() {
-                    console.write(panel::ERASE);
-                    return End::Stopped;
+                stopped = !watch.alive();
+                if !stopped {
+                    self.installs.lock().unwrap().extend(take_queued_installs());
+                    let info = panel::Info {
+                        name,
+                        ios: ios.as_deref(),
+                        display: &display,
+                        headless,
+                        pauses_when_minimized: !headless && pause_setting && run.join(vm::PAUSE_READY).is_file(),
+                    };
+                    status = panel::draw(&info, &watch.sample(), console.columns());
+                    console.write(&format!("{}{status}", panel::ERASE));
                 }
-                let info = panel::Info {
-                    name,
-                    ios: ios.as_deref(),
-                    display: &display,
-                    glass,
-                    pauses_when_minimized: pause_setting && run.join(vm::PAUSE_READY).is_file(),
-                };
-                status = panel.draw(&info, &watch.sample(), console.columns());
-                console.write(&format!("{}{status}", panel::ERASE));
             }
             if let Some(notice) = mcp.poll() {
                 say_mcp(&status, notice);
@@ -1132,7 +1142,7 @@ impl App<'_> {
                     }
                 }
             }
-            if let Some((job, toggling, out, last)) = &mut glass_job {
+            if let Some((job, out, last)) = &mut glass_job {
                 while let Some(event) = job.next(Duration::ZERO) {
                     match event {
                         Event::Out(line) => out.push_str(&line),
@@ -1141,14 +1151,11 @@ impl App<'_> {
                         }
                         Event::Exit(code) => {
                             let state = glass_state(out).filter(|_| code == Some(0));
-                            match (state, *toggling) {
-                                (Some(on), true) => {
-                                    say(&status, Mark::Done, &format!("Liquid Glass is {}", if on { "on" } else { "off" }))
-                                }
-                                (None, true) => say(&status, Mark::Warn, &format!("Liquid Glass: {last}")),
-                                _ => {}
+                            if let Some(on) = state {
+                                say(&status, Mark::Done, if on { "Liquid Glass is on" } else { "Liquid Glass is off" });
+                            } else {
+                                say(&status, Mark::Warn, &format!("Liquid Glass: {last}"));
                             }
-                            glass = state.or(glass);
                             glass_job = None;
                             break;
                         }
@@ -1188,7 +1195,7 @@ impl App<'_> {
                     }
                 }
             }
-            if install.is_none() {
+            if !stopped && install.is_none() {
                 if let Some(ipa) = self.installs.lock().unwrap().pop_front() {
                     let run = run.to_path_buf();
                     let job = if python {
@@ -1199,7 +1206,10 @@ impl App<'_> {
                         let source = ipa.clone();
                         Job::native("install IPA", &self.log, move |out| {
                             let vm = vm::Run::read(&run)?;
-                            let bundle = vm.guest().with_cancel(out.cancel()).install(&source)?;
+                            let guest = vm.guest().with_cancel(out.cancel());
+                            let bundle = guest.install(&source)?;
+                            out.out(format!("installed {bundle}"));
+                            guest.rpc("apps.launch", serde_json::json!({"bundle_id": bundle}), Duration::from_secs(90))?;
                             out.out(format!("launched {bundle}"));
                             Ok(())
                         })
@@ -1208,39 +1218,38 @@ impl App<'_> {
                     match job {
                         Ok(job) => {
                             say(&status, Mark::Info, &format!("Installing {file} ..."));
-                            install = Some((job, ipa, String::new(), None));
+                            install = Some((job, ipa, String::new(), false));
                         }
                         Err(e) => say(&status, Mark::Fail, &format!("Installing {file}: {e}")),
                     }
                 }
             }
-            if let Some((job, ipa, last, opened)) = &mut install {
+            if let Some((job, ipa, last, installed)) = &mut install {
                 let file = ipa.file_name().map_or_else(|| ipa.display().to_string(), |n| n.to_string_lossy().into_owned());
                 while let Some(event) = job.next(Duration::ZERO) {
                     match event {
                         Event::Out(line) | Event::Err(line) if !line.trim().is_empty() => {
-                            if let Some(app) = line.trim().strip_prefix("launched ") {
-                                *opened = Some(app.to_string());
-                            }
+                            *installed |= line.starts_with("installed ");
                             *last = line.trim().trim_start_matches("error: ").to_string();
                         }
                         Event::Exit(Some(0)) => {
-                            let text = match opened {
-                                Some(app) => format!("Installed {file} and opened {app}"),
-                                None => format!("Installed {file}"),
-                            };
-                            say(&status, Mark::Done, &text);
+                            say(&status, Mark::Done, &format!("Installed {file} and opened it"));
                             install = None;
                             break;
                         }
                         Event::Exit(_) => {
-                            say(&status, Mark::Warn, &format!("Could not install {file}: {last}"));
+                            let result = if *installed { "Installed, but could not open" } else { "Could not install" };
+                            say(&status, Mark::Warn, &format!("{result} {file}: {last}"));
                             install = None;
                             break;
                         }
                         _ => {}
                     }
                 }
+            }
+            if stopped {
+                console.write(panel::ERASE);
+                return End::Stopped { headless };
             }
             // Sleep to the next status update; poll running jobs and the Open dialog more often.
             let mut wait = next.saturating_duration_since(Instant::now());
@@ -1274,12 +1283,16 @@ impl App<'_> {
                     }
                 }
                 Some(Key::Char('g')) if glass_job.is_none() => {
-                    let to = if glass == Some(false) { "on" } else { "off" };
-                    match glass_task(true) {
-                        Ok(job) => {
-                            say(&status, Mark::Info, &format!("Turning Liquid Glass {to}: the Home Screen restarts (about a minute) ..."));
-                            glass_job = Some((job, true, String::new(), String::new()));
-                        }
+                    let job = if python {
+                        let mut command = self.layout.python(&self.layout.tool("warwin-sim.py"));
+                        command.arg("--vm").arg(run).args(["--json", "ui", "liquid-glass", "toggle"]);
+                        Job::spawn(command, &self.log)
+                    } else {
+                        let dir = run.to_path_buf();
+                        Job::native("liquid glass", &self.log, move |out| native::glass(&dir, out))
+                    };
+                    match job {
+                        Ok(job) => glass_job = Some((job, String::new(), String::new())),
                         Err(e) => say(&status, Mark::Fail, &format!("Liquid Glass: {e}")),
                     }
                 }
@@ -1299,8 +1312,13 @@ impl App<'_> {
                 }
                 Some(Key::Char('r')) => {
                     console.write(panel::ERASE);
-                    return End::Restart;
+                    return End::Restart { headless };
                 }
+                Some(Key::Char('h')) if install.is_none() && picking.is_none() && glass_job.is_none() => {
+                    console.write(panel::ERASE);
+                    return End::Restart { headless: !headless };
+                }
+                Some(Key::Char('h')) => say(&status, Mark::Info, "Finish the current phone action before restarting."),
                 Some(Key::Char('d')) => {
                     console.write(panel::ERASE);
                     return End::Detach;

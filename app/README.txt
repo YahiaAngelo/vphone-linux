@@ -18,19 +18,23 @@ STARTING
   Tip: if you already have Apple's two .ipsw files, put them in the downloads folder first.
 
   After that, your iPhone starts in about two minutes, unlocked on the Home Screen.
-  Set WARWIN_NATIVE=1 before opening Warwin.exe to try starting an existing phone and using
-  the keys below without Python. First-time setup and changes to the saved display scale still
-  use Python. Unset WARWIN_NATIVE or set WARWIN_PYTHON=1 to use the original launcher.
+  Existing phones use the native launcher by default. Set WARWIN_PYTHON=1 to
+  use the Python launcher. Use WARWIN_SPLASH=0 to skip the startup splash.
+  Warwin.exe --headless starts a stopped phone without a phone window.
 
 IN THE WARWIN WINDOW
   s  save a screenshot (into the screenshots folder)
   i  install apps: pick .ipa files and they're installed on the iPhone
-  g  turn iOS's Liquid Glass effects off or on again
+  h  restart without the phone window, or restart with it again
   m  start or stop the local MCP server; the terminal shows its URL
   c  register Warwin with installed Claude Code, Codex, omp and OpenCode clients
   r  restart the iPhone
   d  close this window but keep the iPhone running (open Warwin.exe again to come back)
   q  shut the iPhone down
+
+  With upstream ipatool installed, use Warwin.exe --ipatool search or download
+  from PowerShell. Log in only in upstream ipatool, not in Warwin. Downloading
+  an already-owned IPA does not install it or sign the guest into the App Store.
 
 IN THE IPHONE WINDOW
   click = tap            drag = swipe              mouse wheel = scroll

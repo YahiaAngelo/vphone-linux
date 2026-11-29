@@ -196,8 +196,6 @@ impl<'a> Guest<'a> {
             }
         };
         let id = installed["bundle_id"].as_str().ok_or_else(|| io::Error::other("apps.install returned no bundle ID"))?;
-        self.rpc("apps.launch", json!({"bundle_id": id}), Duration::from_secs(90))
-            .map_err(|e| io::Error::other(format!("installed {id}, but could not open it: {e}")))?;
         Ok(id.to_string())
     }
 

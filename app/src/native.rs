@@ -310,9 +310,9 @@ fn network(run: &vm::Run, watch: &mut BootWatch<'_>, out: &Emitter) -> io::Resul
     Ok(())
 }
 
-fn start_qemu(vm: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Result<PathBuf> {
-    step(out, "starting QEMU and the GPU window");
-    let (dir, mut worker) = vm::launch(vm, paths, icon, false)?;
+fn start_qemu(vm: &Path, paths: &Paths, icon: PathBuf, headless: bool, out: &Emitter) -> io::Result<PathBuf> {
+    step(out, if headless { "starting QEMU without a window" } else { "starting QEMU and the GPU window" });
+    let (dir, mut worker) = vm::launch(vm, paths, icon, headless)?;
     loop {
         if check_cancel(out.cancel()).is_err() {
             vm::power_off(&dir)?;
@@ -378,7 +378,7 @@ fn boot_health(run: &vm::Run, watch: &mut BootWatch<'_>, allow_restart: bool, ou
         If this repeats, see {}", HEALTH / 60, watch.qemu_log.display())))
 }
 
-pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Result<()> {
+pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, headless: bool, out: &Emitter) -> io::Result<()> {
     let mut unlock_loop_end = Instant::now() + timeout(150);
     let vm = vm_config::resolve(path)?;
     let active = vm::active(&vm)?;
@@ -389,7 +389,7 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Res
         if state.mode != "normal" { return Err(io::Error::other(format!("VM is still in {} mode: {}", state.mode, dir.display()))); }
         dir
     } else {
-        start_qemu(&vm, paths, icon, out)?
+        start_qemu(&vm, paths, icon, headless, out)?
     };
     loop {
         let mut guest_up = false;
@@ -419,7 +419,7 @@ pub fn boot(path: &Path, paths: &Paths, icon: PathBuf, out: &Emitter) -> io::Res
                 vm::power_off(&dir)?;
                 check_cancel(out.cancel())?;
                 unlock_loop_end = Instant::now() + timeout(150);
-                dir = start_qemu(&vm, paths, retry_icon.take().expect("restart was enabled"), out)?;
+                dir = start_qemu(&vm, paths, retry_icon.take().expect("restart was enabled"), headless, out)?;
             }
             outcome => {
                 if check_cancel(out.cancel()).is_err() && crate::status::alive(&dir) {
@@ -459,31 +459,29 @@ pub fn shutdown(dir: &Path, out: &Emitter) -> io::Result<()> {
     Ok(())
 }
 
-pub fn glass(dir: &Path, toggle: bool, out: &Emitter) -> io::Result<()> {
+pub fn glass(dir: &Path, out: &Emitter) -> io::Result<()> {
     let run = vm::Run::read(dir)?;
     let g = run.guest().with_cancel(out.cancel());
-    let enabled = if toggle {
-        let restore_pause = dir.join(vm::PAUSE_READY).is_file();
-        vm::remove_pause_marker(dir)?;
-        let result = (|| {
-            let enabled = g.toggle_glass()?;
-            let mut watch = BootWatch::new(dir, out.cancel());
-            let deadline = Instant::now() + timeout(90);
-            sleep_until(timeout(3), deadline, out.cancel())?;
-            let wait = watch.wait(deadline.saturating_duration_since(Instant::now()), timeout(3), "SpringBoard's Lock Screen", |remaining| {
-                Ok(locked(&g.lock(remaining.min(timeout(30)))?).then_some(()))
-            });
-            if let Err(e) = wait {
-                if e.kind() != io::ErrorKind::TimedOut { return Err(e); }
-            }
-            unlock(&run, &mut watch, timeout(300), None, out)?;
-            Ok(enabled)
-        })();
-        if restore_pause && crate::status::alive(dir) {
-            fs::File::create(dir.join(vm::PAUSE_READY))?;
+    let restore_pause = dir.join(vm::PAUSE_READY).is_file();
+    vm::remove_pause_marker(dir)?;
+    let result = (|| {
+        let enabled = g.toggle_glass()?;
+        let mut watch = BootWatch::new(dir, out.cancel());
+        let deadline = Instant::now() + timeout(90);
+        sleep_until(timeout(3), deadline, out.cancel())?;
+        let wait = watch.wait(deadline.saturating_duration_since(Instant::now()), timeout(3), "SpringBoard's Lock Screen", |remaining| {
+            Ok(locked(&g.lock(remaining.min(timeout(30)))?).then_some(()))
+        });
+        if let Err(e) = wait {
+            if e.kind() != io::ErrorKind::TimedOut { return Err(e); }
         }
-        result?
-    } else { g.glass_enabled()? };
+        unlock(&run, &mut watch, timeout(300), None, out)?;
+        Ok::<_, io::Error>(enabled)
+    })();
+    if restore_pause && crate::status::alive(dir) {
+        fs::File::create(dir.join(vm::PAUSE_READY))?;
+    }
+    let enabled = result?;
     out.out(format!("{{\"liquid_glass\":\"{}\"}}", if enabled { "on" } else { "off" }));
     Ok(())
 }

@@ -89,10 +89,22 @@ pub fn qemu_pid(run: &Path) -> Option<u32> {
     let digits: String = rest.trim_start_matches([':', ' ']).chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
 }
-
 /// Whether the run's supervisor is still up (it writes `stopped` and removes state.json on exit).
 pub fn alive(run: &Path) -> bool {
     run.join("state.json").is_file() && !run.join("stopped").exists()
+}
+
+/// Surface the last explicit fatal from the serial log without loading the whole file.
+pub fn exit_diagnostic(run: &Path) -> Option<String> {
+    let mut file = File::open(run.join("qemu.log")).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(16384);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    String::from_utf8_lossy(&tail).lines().rev()
+        .find(|line| line.starts_with("reims-vgpu: fatal:") || line.starts_with("qemu: fatal:")
+            || line.starts_with("panic(cpu "))
+        .map(str::to_owned)
 }
 
 fn host_times() -> Option<(u64, u64)> {
