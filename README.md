@@ -1,10 +1,14 @@
-# Warwin
+<h1 align="center">
+  <img src="assets/warwin-hero.webp" width="920" alt="Warwin — real iOS on Windows. No Mac, WSL, or administrator access required.">
+</h1>
 
-Warwin runs real iOS in a native Windows 11 window. No Mac, WSL, or administrator access required.
+<p align="center">
+  <strong><a href="../../releases/latest">Download for Windows</a></strong>
+  &nbsp;·&nbsp; <a href="docs/README.md">Documentation</a>
+  &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-**[Download for Windows](../../releases/latest)** · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md)
-
-<img src="docs/screenshots/windows-home.png" width="280" alt="iOS Home Screen running in Warwin on Windows">
+<p align="center"><sub>Warwin on Windows 11 · Development preview</sub></p>
 
 ## Getting started
 
