@@ -452,6 +452,15 @@ request. This verifies a local transport path. The stock launcher does not
 expose it by default, and the experiment did not pair, send an activation
 request to Apple, or obtain an identity.
 
+A follow-up reached native USB pairing through iOS's **Trust This Computer?**
+prompt on the disposable guest. The upstream activation client, built with TLS
+verification enabled for the experiment, then called the guest's
+`CreateTunnel1SessionInfoRequest`. `mobileactivationd` replied with an error
+(`MOBILEACTIVATION_E_REQUEST_FAILED`, `-5`); the client did not obtain session
+information or send an HTTP request to Apple. This narrows the failure to local
+session generation, not an observed Apple rejection. The test pairing was
+removed and the scratch phone shut down without entering an Apple Account.
+
 ### Browse the public App Store without an account
 
 Run `python tools/warwin-sim.py app-store-search "Signal" --country US` on the
