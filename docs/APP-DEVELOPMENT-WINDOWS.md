@@ -477,6 +477,18 @@ information or send an HTTP request to Apple. This narrows the failure to local
 session generation, not an observed Apple rejection. The test pairing was
 removed and the scratch phone shut down without entering an Apple Account.
 
+A local-only diagnostic repeated that request and captured the nested error:
+`Failed to copy ingest data` → `Failed to collect PCRT: -45000`. The daemon
+returned no session value. This identifies the failing step in the guest; it
+does not say why PCRT collection failed or prove that the Store's HTTP 500
+has the same cause. Local Secure Enclave signing passed separately.
+
+The guest has both the running daemon and the installer-created
+`/usr/libexec/mobileactivationd.bak`. The installer restores this backup
+when the local-activation patch is deselected. An isolated comparison must
+verify that the restored daemon actually runs and answers the same request;
+the backup's presence alone is not an A/B result.
+
 ### Browse the public App Store without an account
 
 Run `python tools/warwin-sim.py app-store-search "Signal" --country US` on the
