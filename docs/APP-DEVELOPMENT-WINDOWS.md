@@ -137,6 +137,11 @@ editing keys are Ctrl's and the shell keeps the Windows key's chords, so iOS's C
 were out of reach. The Simulator's shortcuts above still take the host's Ctrl. The window keeps
 the screen's aspect ratio when resized and shows the host arrow over the image.
 
+The Windows phone window's right sidebar groups the iOS buttons, screenshot, local IPA
+installation, MCP controls, and session actions. The launcher must be open for the apps,
+MCP, and session actions. Starting MCP reports its loopback URL in the launcher. Restart
+headless reboots iOS without a window; Detach closes the launcher and keeps iOS running.
+
 On Windows, minimizing the iPhone window after startup pauses iOS; restoring the window
 resumes it. Minimizing the Warwin terminal or putting another window in front of the iPhone
 doesn't pause it. While paused, guest downloads, timers and simulator commands cannot advance.

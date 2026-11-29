@@ -19,7 +19,7 @@ For a development checkout, point `$py` at the workspace Python and `$mcp` at `t
 & $py -B $mcp --vm final-1
 ```
 
-**HTTP:** In the Warwin terminal, press **`m`** to turn the MCP server on or off. Use the URL shown in the terminal. If running without the terminal, start Streamable HTTP yourself:
+**HTTP:** In the phone sidebar, click **Toggle MCP Server**, or press **`m`** in the Warwin terminal. Use the URL shown in the terminal. If running without the terminal, start Streamable HTTP yourself:
 
 ```powershell
 & $py -B $mcp --http --host 127.0.0.1 --port 8765 --vm final-1
@@ -33,7 +33,7 @@ The default endpoint is `http://127.0.0.1:8765/mcp`. The process prints one read
 
 ## Register a client
 
-The installer writes a user-level server named `warwin`. By default clients launch stdio with the current Python executable and the resolved script path:
+Click **Register MCP Clients** in the phone sidebar or press **`c`** in the Warwin terminal to register all detected clients. The installer writes a user-level server named `warwin`. By default clients launch stdio with the current Python executable and the resolved script path:
 
 ```powershell
 & $py -B $mcp install claude codex omp opencode --vm final-1 --headless

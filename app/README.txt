@@ -35,8 +35,11 @@ IN THE WARWIN WINDOW
   Apps that require App Store authorization still need the native App Store.
 
 IN THE IPHONE WINDOW
-  Right-side buttons: Home, App Switcher, Lock, Screenshot.
-  Keep the Warwin terminal open to use Install App, Restart, and Quit.
+  The right sidebar groups Home, Lock, App Switcher, volume and screenshots.
+  Keep the Warwin terminal open for Install App, MCP, Restart, Restart headless,
+  Detach, and Quit. MCP status and the loopback address appear in the terminal.
+  A blue mark confirms a sidebar click immediately; some actions take time.
+  Rio hides the shortcut hints when the sidebar is available.
   click = tap            drag = swipe              mouse wheel = scroll
   right-click = long press                         Ctrl + wheel = pinch to zoom
   middle-click or Ctrl+Shift+H = Home              Ctrl+Shift+A = app switcher

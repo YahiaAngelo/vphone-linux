@@ -1110,13 +1110,17 @@ impl App<'_> {
                     None
                 }
             });
-        let window_mode = if headless { "restart with window" } else { "restart headless" };
-        console.write(&format!(
-            "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   \
-             {ACCENT}[m]{RESET} MCP server   {ACCENT}[c]{RESET} register MCP clients\n\
-             \x20 {ACCENT}[h]{RESET} {window_mode}   {ACCENT}[r]{RESET} restart   \
-             {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit\n\n"
-        ));
+        if !in_rio() || window_actions.is_none() {
+            let window_mode = if headless { "restart with window" } else { "restart headless" };
+            console.write(&format!(
+                "\n  {ACCENT}[s]{RESET} screenshot   {ACCENT}[i]{RESET} install app   \
+                 {ACCENT}[m]{RESET} MCP server   {ACCENT}[c]{RESET} register MCP clients\n\
+                 \x20 {ACCENT}[h]{RESET} {window_mode}   {ACCENT}[r]{RESET} restart   \
+                 {ACCENT}[d]{RESET} detach   {ACCENT}[q]{RESET} quit\n\n"
+            ));
+        } else {
+            console.write("\n");
+        }
         let mut watch = status::Watch::new(run);
         let mut health = if tools_ready { None } else {
             let dir = run.to_path_buf();

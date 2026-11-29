@@ -14,7 +14,15 @@ pub fn token(name: &str) -> Option<&str> {
     (token.len() == 32 && token.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(token)
 }
 
-const COMMANDS: [(char, &str); 3] = [('q', "quit"), ('r', "restart"), ('i', "install")];
+const COMMANDS: [(char, &str); 7] = [
+    ('q', "quit"),
+    ('r', "restart"),
+    ('i', "install"),
+    ('m', "mcp"),
+    ('c', "mcp-clients"),
+    ('h', "headless"),
+    ('d', "detach"),
+];
 
 pub struct WindowActions([OwnedHandle; COMMANDS.len()]);
 
@@ -34,8 +42,16 @@ impl WindowActions {
             }
             Ok(handle)
         }
-        let [quit, restart, install] = COMMANDS;
-        Ok(Self([event(token, quit.1)?, event(token, restart.1)?, event(token, install.1)?]))
+        let [quit, restart, install, mcp, mcp_clients, headless, detach] = COMMANDS;
+        Ok(Self([
+            event(token, quit.1)?,
+            event(token, restart.1)?,
+            event(token, install.1)?,
+            event(token, mcp.1)?,
+            event(token, mcp_clients.1)?,
+            event(token, headless.1)?,
+            event(token, detach.1)?,
+        ]))
     }
 
     pub fn take(&self) -> Option<char> {
@@ -57,7 +73,15 @@ mod tests {
         let other = crate::vm_config::nonce().unwrap();
         let receiver = WindowActions::listen(&run).unwrap();
         let other_receiver = WindowActions::listen(&other).unwrap();
-        for (command, key) in [("install", 'i'), ("restart", 'r'), ("quit", 'q')] {
+        for (command, key) in [
+            ("install", 'i'),
+            ("restart", 'r'),
+            ("quit", 'q'),
+            ("mcp", 'm'),
+            ("mcp-clients", 'c'),
+            ("headless", 'h'),
+            ("detach", 'd'),
+        ] {
             let name = CString::new(format!("Local\\Warwin.Window.{run}.{command}")).unwrap();
             let sender = unsafe { OpenEventA(EVENT_MODIFY_STATE, 0, name.as_ptr().cast()) };
             assert!(!sender.is_null());
