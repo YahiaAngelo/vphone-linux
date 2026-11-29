@@ -77,15 +77,20 @@ Tool failures contain `isError: true` and an explanation. Tools with machine-rea
 
 ## Optional host App Store downloads
 
-The host-only ipatool helper is **not an MCP tool**. Place [upstream ipatool](https://github.com/majd/ipatool/releases)
-in Warwin's `tools\ipatool` folder and run its documented `auth login` command directly in your own terminal.
-Warwin never asks for Apple credentials or handles login.
+The host-only [ipatool](https://github.com/majd/ipatool/releases) integration is **not an MCP
+tool** and does not sign in to the App Store inside iOS.
 
-For the window workflow, click **Install App** on the phone's right rail (or press **`i`** in
-the terminal) and select **Search the App Store with ipatool**. The search opens in a separate
-Windows console. Select a result to download it to `downloads\apps`; confirm installation only
-for an IPA authorized and compatible for local install. If that run has ended, select the saved
-file manually instead. The CLI is also available:
+Click **Install App** on the phone's right rail (or press **`i`** in Rio), then choose **Open the
+App Store in Warwin**. First-time setup can install the verified upstream tool and walk you
+through Apple Account sign-in in the same terminal. It reuses an existing ipatool session.
+Downloads go to `downloads\apps`. Warwin asks before queuing a compatible, authorized IPA for
+local installation. If the phone has stopped, the downloaded file is still there.
+If Apple says **license required** for a free app, Warwin can ask Apple to add the free license
+to the signed-in account before downloading. It asks first, and never buys paid apps. If Apple
+declines, get the app through Apple's App Store with the same account and retry. Signing in
+again will not add a license. You can download an IPA without installing it.
+
+For existing sessions or scripting, the CLI is also available:
 
 ```powershell
 & .\tools\ipatool\ipatool.exe auth login
@@ -98,11 +103,15 @@ as JSON. Downloads use your existing upstream session and do not acquire a licen
 downloaded bytes. To install an authorized, compatible IPA, explicitly confirm in the window
 workflow or select the saved file. Apps that require Apple's App Store installer still need it.
 
-Upstream ipatool may ask for its **local keyring passphrase** on Windows during search or download.
-Type it at the masked upstream prompt in your terminal. Warwin does not read or pass that input
-and does not accept a passphrase or password flag.
+The **local keyring passphrase** is separate from the Apple Account password. Warwin can
+remember the passphrase in Windows Credential Manager for your Windows user, only if you
+choose to save it. You can forget it in the Store. The upstream ipatool app manages its own
+encrypted sign-in data, which can include the Apple Account password for session renewal.
+Warwin does not separately store the Apple Account password or a verification code and
+does not pass credentials in command-line arguments.
 
-Warwin checks for `ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then in
+The integrated Store uses only the verified official executable. The direct CLI checks for
+`ipatool.exe` beside `runtime\warwin\tools\warwin-ipatool.py`, then in
 `tools\ipatool` under the Warwin installation, then in absolute directories on `PATH`. To override
 lookup, use `.\Warwin.exe --ipatool --ipatool 'C:\Tools\ipatool.exe' search 'Example App'`;
 the first flag selects the helper and the second selects the executable. Use the same upstream
@@ -114,4 +123,7 @@ unless overridden.
 
 From a checkout, run `python -B tools/test-warwin-mcp.py` for tests or add `--benchmark` for a short loopback benchmark. Neither needs a real VM, and registration tests use isolated temporary configs.
 
-Run `python -B tools/test-warwin-ipatool.py` for the host download handoff tests. They need neither upstream ipatool nor an account.
+Run `python -B tools/test-warwin-ipatool.py` for the Store workflow tests. On Windows,
+`test-ipatool-terminal.py` exercises the private terminal with synthetic prompts and
+`test-ipatool-credentials.py` uses disposable Windows Credential Manager entries.
+None needs an Apple account or a phone.

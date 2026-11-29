@@ -1116,7 +1116,6 @@ impl App<'_> {
         // The install and the optional launch are separate outcomes.
         let mut install: Option<(Job, PathBuf, String, bool)> = None;
         let mut picking: Option<Receiver<Result<dialog::Install, String>>> = None;
-        let mut store: Option<store::Store> = None;
         // Dialog choices belong to this run; explorer drop requests can survive a restart.
         let mut run_installs = VecDeque::new();
         let python = layout::python_fallback();
@@ -1235,31 +1234,31 @@ impl App<'_> {
                     Ok(dialog::Install::Cancel) => say(&status, Mark::Quiet, "No app chosen."),
                     Ok(dialog::Install::Local(files)) => run_installs.extend(files),
                     Ok(dialog::Install::Store) if !stopped => {
-                        match store::Store::open(&self.layout, &self.paths.app, run) {
-                            Ok(wizard) => {
-                                say(&status, Mark::Info, "Search for an owned app in the ipatool window.");
-                                store = Some(wizard);
+                        let terminal = window::dialog_owner(in_rio());
+                        if !terminal.is_null() {
+                            unsafe {
+                                if IsIconic(terminal) != 0 { ShowWindow(terminal, SW_RESTORE); }
+                                SetForegroundWindow(terminal);
                             }
-                            Err(e) => say(&status, Mark::Warn, &format!("Could not open ipatool: {e}")),
                         }
+                        match store::browse(console, &self.layout, &self.paths.app, run) {
+                            Ok(Some(ipa)) if watch.alive() => run_installs.push_back(ipa),
+                            Ok(Some(ipa)) => say(&status, Mark::Info,
+                                &format!("Phone stopped. The downloaded IPA is still at {}.", ipa.display())),
+                            Ok(None) => {}
+                            Err(e) => say(&status, Mark::Warn, &format!("App Store: {e}")),
+                        }
+                        // The Store is modal. Do not execute a restart or quit queued behind it.
+                        if let Some(actions) = &window_actions {
+                            while actions.take().is_some() {}
+                        }
+                        next = Instant::now();
+                        continue;
                     }
                     Ok(dialog::Install::Store) => {}
                     Err(error) => {
                         job::log_line(&self.log, &error);
                         say(&status, Mark::Warn, &error);
-                    }
-                }
-            }
-            if !stopped && let Some(wizard) = &mut store {
-                match wizard.poll() {
-                    Ok(Some(store::Event::Install(ipa))) if watch.alive() => {
-                        run_installs.push_back(ipa);
-                    }
-                    Ok(Some(store::Event::Closed)) => store = None,
-                    Ok(_) => {}
-                    Err(e) => {
-                        say(&status, Mark::Warn, &format!("ipatool install handoff: {e}"));
-                        store = None;
                     }
                 }
             }
@@ -1325,7 +1324,7 @@ impl App<'_> {
                 wait = wait.min(Duration::from_millis(50));
             } else if window_actions.is_some() {
                 wait = wait.min(Duration::from_millis(80));
-            } else if shot.is_some() || install.is_some() || picking.is_some() || store.is_some() || glass_job.is_some() || mcp_install.is_some() {
+            } else if shot.is_some() || install.is_some() || picking.is_some() || glass_job.is_some() || mcp_install.is_some() {
                 wait = wait.min(Duration::from_millis(250));
             }
             let terminal_key = console.key(wait);
@@ -1377,9 +1376,6 @@ impl App<'_> {
                         Ok(job) => glass_job = Some((job, String::new(), String::new())),
                         Err(e) => say(&status, Mark::Fail, &format!("Liquid Glass: {e}")),
                     }
-                }
-                Some(Key::Char('i')) if store.is_some() => {
-                    say(&status, Mark::Info, "Finish in the open ipatool window first.");
                 }
                 Some(Key::Char('i')) if picking.is_none() => {
                     let mut owner = std::ptr::null_mut();

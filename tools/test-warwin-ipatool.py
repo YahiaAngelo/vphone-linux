@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test the host IPA handoff without upstream ipatool, an account, or a VM."""
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import importlib
 import io
 import json
@@ -8,9 +9,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+import warnings
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -47,6 +51,88 @@ class LookupTest(unittest.TestCase):
                 ipatool.find_ipatool(path)
 
 
+class StoreSetupTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory(prefix="warwin tool test ")
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.destination = self.root / "tools/ipatool" / ipatool.EXE_NAME
+        self.payload = b"official executable stand-in"
+        self.fetch = self.enterContext(patch.object(ipatool, "urlopen"))
+        self.enterContext(patch.multiple(
+            ipatool, APP=self.root, STORE_EXE_SHA256=hashlib.sha256(self.payload).hexdigest()))
+        self.enterContext(patch.object(ipatool, "can_install_store_ipatool", return_value=True))
+        self.enterContext(redirect_stdout(io.StringIO()))
+
+    def serve_archive(self, member_name=ipatool.STORE_ARCHIVE_MEMBER, member_type=tarfile.REGTYPE):
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as release:
+            member = tarfile.TarInfo(member_name)
+            member.type = member_type
+            if member.isreg():
+                member.size = len(self.payload)
+                release.addfile(member, io.BytesIO(self.payload))
+            else:
+                member.linkname = str(self.root / "escaped")
+                release.addfile(member)
+        data = archive.getvalue()
+        self.fetch.return_value = io.BytesIO(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def test_store_setup_requires_consent_and_reuses_verified_canonical_tool(self):
+        digest = self.serve_archive()
+        with patch.object(ipatool, "STORE_ARCHIVE_SHA256", digest), \
+                patch("builtins.input", side_effect=["n", "y"]) as answer:
+            self.assertIsNone(ipatool.find_store_ipatool(None))
+            self.fetch.assert_not_called()
+            self.assertEqual(ipatool.find_store_ipatool(None), self.destination)
+            self.destination.chmod(0o700)
+            self.assertEqual(ipatool.find_store_ipatool(None), self.destination)
+            self.assertEqual(answer.call_count, 2)
+        self.fetch.assert_called_once_with(ipatool.STORE_URL, timeout=30)
+        self.assertEqual(self.destination.read_bytes(), self.payload)
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+    def test_store_does_not_use_path_or_overwrite_a_different_existing_tool(self):
+        self.destination.parent.mkdir(parents=True)
+        self.destination.write_bytes(b"keep existing executable")
+        with patch.object(ipatool.os, "get_exec_path") as path, \
+                patch("builtins.input") as answer, \
+                self.assertRaisesRegex(RuntimeError, "Move the unverified file"):
+            ipatool.find_store_ipatool(None)
+        path.assert_not_called()
+        answer.assert_not_called()
+        self.fetch.assert_not_called()
+        self.assertEqual(self.destination.read_bytes(), b"keep existing executable")
+
+    def test_archive_hash_must_match_before_parsing(self):
+        self.serve_archive()
+        with patch.object(ipatool.tarfile, "open") as parse, \
+                self.assertRaisesRegex(RuntimeError, "archive did not pass its SHA-256 check"):
+            ipatool.install_store_ipatool(self.destination)
+        parse.assert_not_called()
+        self.assertFalse(self.destination.exists())
+
+    def test_archive_must_contain_only_the_expected_regular_file(self):
+        for name, kind in (("../escaped", tarfile.REGTYPE), (ipatool.STORE_ARCHIVE_MEMBER, tarfile.SYMTYPE)):
+            with self.subTest(name=name, kind=kind):
+                digest = self.serve_archive(name, kind)
+                with patch.object(ipatool, "STORE_ARCHIVE_SHA256", digest), \
+                        self.assertRaisesRegex(RuntimeError, "unexpected layout"):
+                    ipatool.install_store_ipatool(self.destination)
+                self.assertFalse(self.destination.exists())
+                self.assertEqual(list(self.destination.parent.iterdir()), [])
+
+    def test_verified_setup_does_not_overwrite_a_concurrent_file(self):
+        digest = self.serve_archive()
+        self.destination.parent.mkdir(parents=True)
+        self.destination.write_bytes(b"concurrent installation")
+        with patch.object(ipatool, "STORE_ARCHIVE_SHA256", digest), self.assertRaises(FileExistsError):
+            ipatool.install_store_ipatool(self.destination)
+        self.assertEqual(self.destination.read_bytes(), b"concurrent installation")
+        self.assertEqual(list(self.destination.parent.iterdir()), [self.destination])
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory(prefix="warwin host test ")
@@ -62,6 +148,14 @@ class CliTest(unittest.TestCase):
         self.enterContext(redirect_stderr(self.stderr))
         self.downloads = self.root / "Downloads" / "Apps é"
         self.request = self.root / "install-request.json"
+        self.private_run = Mock()
+        self.credentials = Mock()
+        self.credentials.load.return_value = None
+        self.hidden = self.enterContext(patch.object(ipatool.getpass, "getpass"))
+        self.pause = self.enterContext(patch.object(ipatool, "wait_to_return"))
+        self.enterContext(patch.object(ipatool, "store_credentials", return_value=self.credentials))
+        self.enterContext(patch.object(ipatool, "STORE_EXE_SHA256", hashlib.sha256(b"").hexdigest()))
+        self.enterContext(patch.dict(sys.modules, {"ipatool_terminal": SimpleNamespace(run=self.private_run)}))
 
     def invoke(self, *args):
         ipatool.main(["--ipatool", str(self.tool), *args])
@@ -146,36 +240,45 @@ class CliTest(unittest.TestCase):
 
 
     def invoke_store(self, *answers):
-        with patch("builtins.input", side_effect=answers), patch.object(ipatool.sys, "stdin", io.StringIO()):
+        side_effect = answers[0] if len(answers) == 1 and callable(answers[0]) else answers
+        with patch("builtins.input", side_effect=side_effect) as answer, \
+                patch.object(ipatool.sys, "stdin", Mock(**{"isatty.return_value": True})):
             self.invoke("store", "--output-dir", str(self.downloads),
                         "--install-request", str(self.request))
+        return answer
+
+    def write_upstream_ipa(self, args):
+        self.assertFalse(self.request.exists())
+        Path(args[-1]).write_bytes(b"original IPA")
+        return 0, [{"success": True, "purchased": False, "output": args[-1]}]
 
     def store_upstream(self, *apps):
-        def upstream(argv, **kwargs):
-            if argv[1] == "search":
-                return subprocess.CompletedProcess(argv, 0, stdout=json.dumps({
-                    "apps": [{"name": name, "bundleID": bundle_id} for name, bundle_id in apps],
-                }))
-            self.assertEqual(argv[1], "download")
-            self.assertFalse(self.request.exists())
-            Path(argv[-1]).write_bytes(b"original IPA")
-            return subprocess.CompletedProcess(argv, 0)
+        def upstream(tool, args, prompt):
+            if args[:2] == ("auth", "info"):
+                return 0, [{"success": True, "email": "private@example.test"}]
+            if args[0] == "search":
+                return 0, [{"apps": [{"name": name, "bundleID": bundle_id} for name, bundle_id in apps]}]
+            self.assertEqual(args[0], "download")
+            return self.write_upstream_ipa(args)
 
-        self.run.side_effect = upstream
+        self.private_run.side_effect = upstream
+
+    def commands(self):
+        return [call.args[1] for call in self.private_run.call_args_list]
 
     def test_store_downloads_the_indexed_app_and_submits_only_after_confirmation(self):
         self.store_upstream(("First", "example.first"), ("Second\nApp", "example.second"))
         self.invoke_store("Second App", "0", "2", "yes")
 
-        search_call, download_call = self.run.call_args_list
-        self.assertEqual(search_call.args[0], [str(self.tool), "search", "--platform", "iphone",
-                                               "--format", "json", "--", "Second App"])
-        argv, = download_call.args
-        self.assertEqual(argv[:-1], [str(self.tool), "download", "--platform", "iphone",
-                                     "--bundle-identifier=example.second", "--output"])
-        for call in (search_call, download_call):
-            self.assertIsNone(call.kwargs.get("stdin"))
-            self.assertIsNone(call.kwargs.get("stderr"))
+        info, search, download = self.commands()
+        self.assertEqual(info, ("auth", "info", "--format", "json"))
+        self.assertEqual(search, ("search", "--platform", "iphone", "--format", "json", "--", "Second App"))
+        self.assertEqual(download[:-1], ("download", "--platform", "iphone", "--format", "json",
+                                         "--bundle-identifier=example.second", "--output"))
+        self.assertTrue(all(call.args[0] == self.tool for call in self.private_run.call_args_list))
+        self.run.assert_not_called()
+        self.hidden.assert_not_called()
+        self.assertNotIn("private@example.test", self.stdout.getvalue() + self.stderr.getvalue())
         ipa = self.downloads / "example.second.ipa"
         self.assertEqual(ipa.read_bytes(), b"original IPA")
         self.assertEqual(json.loads(self.request.read_text(encoding="utf-8")), str(ipa))
@@ -186,10 +289,10 @@ class CliTest(unittest.TestCase):
 
     def test_store_can_cancel_without_downloading(self):
         self.invoke_store("")
-        self.run.assert_not_called()
+        self.private_run.assert_not_called()
         self.store_upstream(("Example", "example.app"))
         self.invoke_store("Example", EOFError)
-        self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(self.private_run.call_count, 2)
         self.assertFalse(self.downloads.exists())
         self.assertFalse(self.request.exists())
 
@@ -207,26 +310,236 @@ class CliTest(unittest.TestCase):
         for bundle_id in ("../escape", "con.example"):
             with self.subTest(bundle_id=bundle_id):
                 self.store_upstream(("Example", bundle_id))
-                self.run.reset_mock()
+                self.private_run.reset_mock()
                 with self.assertRaises(SystemExit) as error:
                     self.invoke_store("Example", "1")
                 self.assertEqual(error.exception.code, 1)
-                self.assertEqual(self.run.call_count, 1)
+                self.assertEqual(self.private_run.call_count, 2)
                 self.assertFalse(self.downloads.exists())
                 self.assertFalse(self.request.exists())
 
-    def test_store_session_failure_points_to_direct_upstream_login(self):
-        self.run.return_value = subprocess.CompletedProcess([], 1, stdout=(
-            '{"error":"failed to get account: failed to get item: The specified item could not be found",'
-            '"success":false,"private":"do not echo"}'
-        ))
+    def test_store_log_in_when_no_saved_session_and_remember_only_the_local_passphrase(self):
+        replies = ("private@example.test", "private-password", "123456", "local-only-passphrase")
+        self.hidden.side_effect = replies
+        account_missing = ("failed to get account: failed to get item: "
+                           "The specified item could not be found in the keyring")
+        info_checks = 0
+
+        def upstream(tool, args, prompt):
+            nonlocal info_checks
+            if args[:2] == ("auth", "info"):
+                info_checks += 1
+                if info_checks == 1:
+                    return 1, [{"success": False, "error": account_missing}]
+                self.credentials.save.assert_not_called()
+                self.assertEqual(prompt("keyring"), replies[-1])
+                return 0, [{"success": True, "email": replies[0]}]
+            if args[:2] == ("auth", "login"):
+                self.assertEqual(tuple(prompt(kind) for kind in ("account", "password", "code", "keyring")), replies)
+                return 0, [{"success": True, "email": replies[0]}]
+            self.assertEqual(prompt("keyring"), replies[-1])
+            if args[0] == "search":
+                return 0, [{"apps": [{"name": "Example", "bundleID": "example.app"}]}]
+            return self.write_upstream_ipa(args)
+
+        self.private_run.side_effect = upstream
+        self.invoke_store("Example", "yes", "yes", "1", "")
+        self.assertEqual([args[:2] for args in self.commands()[:3]],
+                         [("auth", "info"), ("auth", "login"), ("auth", "info")])
+        self.credentials.save.assert_called_once_with(replies[-1])
+        for secret in replies:
+            self.assertNotIn(secret, self.stdout.getvalue() + self.stderr.getvalue() + repr(self.commands()))
+        self.assertEqual(self.hidden.call_count, 4)
+        self.assertFalse(self.request.exists())
+
+    def test_store_reuses_local_passphrase_without_saving_if_not_opted_in(self):
+        self.hidden.return_value = "local-only-passphrase"
+
+        def upstream(tool, args, prompt):
+            self.assertEqual(prompt("keyring"), "local-only-passphrase")
+            if args[:2] == ("auth", "info"):
+                return 0, [{"success": True}]
+            if args[0] == "search":
+                return 0, [{"apps": [{"name": "Example", "bundleID": "example.app"}]}]
+            return self.write_upstream_ipa(args)
+
+        self.private_run.side_effect = upstream
+        self.invoke_store("Example", "", "1", "")
+        self.hidden.assert_called_once()
+        self.credentials.save.assert_not_called()
+        self.assertFalse(self.request.exists())
+
+    def test_store_retries_verified_keyring_error_manually_without_deleting_saved_value(self):
+        self.credentials.load.return_value = "stale-passphrase"
+        self.hidden.return_value = "local-only-passphrase"
+        unlock_error = "failed to get account: failed to get item: aes.KeyUnwrap(): integrity check failed."
+
+        def upstream(tool, args, prompt):
+            if args[:2] == ("auth", "info"):
+                if prompt("keyring") == "stale-passphrase":
+                    return 1, [{"success": False, "error": unlock_error}]
+                return 0, [{"success": True}]
+            return 0, [{"apps": []}]
+
+        self.private_run.side_effect = upstream
+        self.invoke_store("Example", "n", "")
+        self.assertEqual(self.commands()[:2], [("auth", "info", "--format", "json")] * 2)
+        self.hidden.assert_called_once()
+        self.credentials.forget.assert_not_called()
+        self.credentials.save.assert_not_called()
+        self.assertIn("remembered passphrase did not unlock", self.stdout.getvalue())
+
+    def test_store_uses_a_valid_remembered_passphrase_without_resaving_it(self):
+        self.credentials.load.return_value = "remembered-passphrase"
+
+        def upstream(tool, args, prompt):
+            self.assertEqual(prompt("keyring"), "remembered-passphrase")
+            if args[:2] == ("auth", "info"):
+                return 0, [{"success": True}]
+            return 0, [{"apps": []}]
+
+        self.private_run.side_effect = upstream
+        self.invoke_store("Example", "")
+        self.assertEqual(len(self.commands()), 2)
+        self.hidden.assert_not_called()
+        self.credentials.save.assert_not_called()
+        self.credentials.forget.assert_not_called()
+
+    def test_store_unknown_session_error_does_not_sign_in_or_remove_credentials(self):
+        self.credentials.load.return_value = "remembered-passphrase"
+        self.private_run.return_value = (1, [{"success": False, "error": "unable to read file: private diagnostic"}])
         with self.assertRaises(SystemExit) as error:
             self.invoke_store("Example")
         self.assertEqual(error.exception.code, 1)
-        self.assertIn(f"& '{self.tool}' auth login", self.stderr.getvalue())
-        self.assertNotIn("do not echo", self.stderr.getvalue())
-        self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(self.commands(), [("auth", "info", "--format", "json")])
+        self.assertIn("/forget", self.stderr.getvalue())
+        self.assertNotIn("private diagnostic", self.stderr.getvalue())
+        self.hidden.assert_not_called()
+        self.credentials.forget.assert_not_called()
+        self.credentials.save.assert_not_called()
+        self.pause.assert_called_once()
+
+    def test_store_failed_login_cannot_save_a_new_passphrase(self):
+        self.hidden.return_value = "unverified-passphrase"
+
+        def upstream(tool, args, prompt):
+            if args[:2] == ("auth", "info"):
+                return 1, [{"success": False, "error": ipatool.ACCOUNT_MISSING}]
+            self.assertEqual(prompt("keyring"), "unverified-passphrase")
+            return 1, [{"success": False, "error": "network failure: private diagnostic"}]
+
+        self.private_run.side_effect = upstream
+        with self.assertRaises(SystemExit):
+            self.invoke_store("Example", "yes")
+        self.assertIn("sign-in did not complete", self.stderr.getvalue())
+        self.credentials.save.assert_not_called()
+        self.credentials.forget.assert_not_called()
+        self.assertNotIn("private diagnostic", self.stderr.getvalue())
+
+    def test_store_can_forget_without_starting_ipatool(self):
+        self.invoke_store("/forget")
+        self.credentials.forget.assert_called_once_with()
+        self.credentials.load.assert_not_called()
+        self.private_run.assert_not_called()
+        self.assertIn("not signed out", self.stdout.getvalue())
+
+    def set_license_response(self, pricing, *, refuse=False):
+        steps = []
+
+        def upstream(tool, args, prompt):
+            steps.append(args[0])
+            if args[:2] == ("auth", "info"):
+                return 0, [{"success": True, "name": "private name"}]
+            if args[0] == "search":
+                return 0, [{"apps": [{"name": "Example", "bundleID": "example.app", **pricing}]}]
+            if args[0] == "purchase":
+                if refuse:
+                    return 1, [{"success": False, "error": "purchasing paid apps is not supported"}]
+                return 0, [{"success": True, "alreadyOwned": False}]
+            if steps.count("download") == 1:
+                return 1, [{"success": False, "error": "license is required", "metadata": "private name"}]
+            return self.write_upstream_ipa(args)
+
+        self.private_run.side_effect = upstream
+        return steps
+
+    def test_store_license_required_for_paid_or_unknown_apps_points_to_apples_store_not_signin(self):
+        for pricing in ({"price": 1.99}, {}, {"price": False}, {"price": "0"}):
+            with self.subTest(pricing=pricing):
+                steps = self.set_license_response(pricing)
+                with self.assertRaises(SystemExit):
+                    self.invoke_store("Example", "1")
+                self.assertEqual(steps, ["auth", "search", "download"])
+        message = self.stderr.getvalue()
+        self.assertIn("requires an App Store license", message)
+        self.assertIn("same Apple Account", message)
+        self.assertIn("tap Get if it is free", message)
+        self.assertNotIn("sign-in", message.lower())
+        self.assertNotIn("private name", self.stdout.getvalue() + message)
         self.assertFalse(self.request.exists())
+        self.hidden.assert_not_called()
+
+    def test_store_declines_free_license_by_default(self):
+        steps = self.set_license_response({"price": 0})
+        with self.assertRaises(SystemExit):
+            self.invoke_store("Example", "1", "")
+        self.assertEqual(steps, ["auth", "search", "download"])
+        self.assertIn("another Apple device", self.stderr.getvalue())
+        self.assertFalse(self.request.exists())
+        self.hidden.assert_not_called()
+
+    def test_store_gets_free_license_by_exact_bundle_only_with_consent_then_downloads(self):
+        steps = self.set_license_response({"price": 0.0})
+        answer = self.invoke_store("Example", "1", "yes", "")
+        self.assertIn("Get a free license and download?", answer.call_args_list[2].args[0])
+        self.assertEqual(steps, ["auth", "search", "download", "purchase", "download"])
+        purchase = self.commands()[3]
+        self.assertEqual(purchase, ("purchase", "--platform", "iphone", "--format", "json",
+                                    "--bundle-identifier=example.app"))
+        self.assertNotIn("--purchase", self.commands()[4])
+        self.assertEqual((self.downloads / "example.app.ipa").read_bytes(), b"original IPA")
+        self.assertFalse(self.request.exists())
+        self.pause.assert_called_once_with()
+        self.hidden.assert_not_called()
+        self.credentials.save.assert_not_called()
+
+    def test_store_refused_free_license_does_not_redownload_or_suggest_signin(self):
+        steps = self.set_license_response({"price": 0}, refuse=True)
+        with self.assertRaises(SystemExit):
+            self.invoke_store("Example", "1", "yes")
+        self.assertEqual(steps, ["auth", "search", "download", "purchase"])
+        self.assertIn("did not grant a free license", self.stderr.getvalue())
+        self.assertIn("another Apple device", self.stderr.getvalue())
+        self.assertNotIn("sign-in", self.stderr.getvalue())
+        self.assertFalse(self.request.exists())
+        self.hidden.assert_not_called()
+
+    def test_store_never_prompts_for_an_apple_password_outside_login(self):
+        def upstream(tool, args, prompt):
+            self.assertEqual(args[:2], ("auth", "info"))
+            prompt("password")
+
+        self.private_run.side_effect = upstream
+        with self.assertRaises(SystemExit):
+            self.invoke_store("Example")
+        self.assertIn("unexpectedly requested Apple Account credentials", self.stderr.getvalue())
+        self.hidden.assert_not_called()
+
+    def test_hidden_input_refuses_noninteractive_stdin(self):
+        with patch.object(ipatool.sys, "stdin", io.StringIO()), \
+                self.assertRaisesRegex(RuntimeError, "requires an interactive terminal"):
+            ipatool.hidden_input("Password: ")
+        self.hidden.assert_not_called()
+
+    def test_hidden_input_refuses_getpass_echo_fallback(self):
+        def warn(label):
+            warnings.warn("could not hide input", ipatool.getpass.GetPassWarning)
+            self.fail("getpass echo fallback was not stopped")
+
+        self.hidden.side_effect = warn
+        with patch.object(ipatool.sys, "stdin", Mock(**{"isatty.return_value": True})), \
+                self.assertRaisesRegex(RuntimeError, "Hidden input is unavailable"):
+            ipatool.hidden_input("Password: ")
 
     def test_store_does_not_replace_a_concurrent_install_request(self):
         self.store_upstream(("Example", "example.app"))
@@ -239,10 +552,8 @@ class CliTest(unittest.TestCase):
             self.request.write_text('"/previous.ipa"', encoding="utf-8")
             return "yes"
 
-        with patch("builtins.input", side_effect=input_answer), patch.object(ipatool.sys, "stdin", io.StringIO()):
-            with self.assertRaises(SystemExit) as error:
-                self.invoke("store", "--output-dir", str(self.downloads),
-                            "--install-request", str(self.request))
+        with self.assertRaises(SystemExit) as error:
+            self.invoke_store(input_answer)
         self.assertEqual(error.exception.code, 1)
         self.assertEqual(self.request.read_text(encoding="utf-8"), '"/previous.ipa"')
         self.assertEqual((self.downloads / "example.app.ipa").read_bytes(), b"original IPA")

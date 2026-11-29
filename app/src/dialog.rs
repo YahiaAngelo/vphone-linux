@@ -45,7 +45,7 @@ pub fn choose_install(owner: HWND) -> Receiver<Result<Install, String>> {
 fn install_source(owner: HWND) -> Result<Install, String> {
     let title = wide(TITLE);
     let local = wide("Choose local IPA files\nInstall apps from files on this PC.");
-    let store = wide("Search the App Store with ipatool\nDownload apps you already own using your existing ipatool session.");
+    let store = wide("Open the App Store in Warwin\nSet up, find and download iPhone apps in the Warwin terminal.");
     let buttons = [
         TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: local.as_ptr() },
         TASKDIALOG_BUTTON { nButtonID: 101, pszButtonText: store.as_ptr() },
