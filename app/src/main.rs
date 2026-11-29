@@ -356,43 +356,28 @@ impl App<'_> {
             ui::pause(console, "Press any key to close.");
             return None;
         }
-        // "loading up" while the checks run side by side.
         let layout = match Layout::find() {
-            Ok(l) => Arc::new(l),
+            Ok(l) => l,
             Err(e) => {
                 fail_and_wait(console, &mut steps, &e);
                 return None;
             }
         };
-        let found = Arc::new(Mutex::new(None));
-        let (layout2, found2) = (layout.clone(), found.clone());
-        let checks = thread::spawn(move || {
-            let paths = layout2.paths();
-            let qemu = paths.as_ref().ok().map(qemu_version);
-            *found2.lock().unwrap() = Some((paths, qemu));
-        });
-        let gpu_check = thread::spawn(setup::vulkan);
+        console.write(&format!("\r  {ACCENT}[*]{RESET} {TEXT}loading up{RESET}\x1b[K"));
         let started = Instant::now();
-        let mut dots = 0;
-        while !checks.is_finished() || !gpu_check.is_finished() || dots < 4 {
-            console.write(&format!(
-                "\r  {ACCENT}[*]{RESET} {TEXT}loading up {}{RESET}\x1b[K",
-                ".".repeat(dots % 8 + 1)
-            ));
-            dots += 1;
-            thread::sleep(Duration::from_millis(120));
-        }
-        let _ = checks.join();
-        let gpu = gpu_check.join().unwrap_or_else(|_| Err("check failed".into()));
+        let (paths, qemu, gpu) = thread::scope(|scope| {
+            let gpu = scope.spawn(setup::vulkan);
+            let paths = layout.paths();
+            let qemu = paths.as_ref().ok().map(qemu_version);
+            (paths, qemu, gpu.join().unwrap_or_else(|_| Err("check failed".into())))
+        });
         console.write(&format!(
-            "\r  {GREEN}[*]{RESET} {TEXT}loading up ....{RESET}  {DIM}{}{RESET}\x1b[K\n",
+            "\r  {GREEN}[*]{RESET} {TEXT}loading up{RESET}  {DIM}{}{RESET}\x1b[K\n",
             ui::elapsed(started.elapsed())
         ));
-        let (paths, qemu) = found.lock().unwrap().take().unwrap();
         let row = |steps: &mut Steps, mark, label: &str, text: &str| {
             steps.line(mark, &format!("{label:<8} {text}"));
         };
-        let layout = Arc::try_unwrap(layout).ok().unwrap();
         match &layout.runtime {
             Some(r) => row(&mut steps, Mark::Done, "Runtime", &format!("packaged · {}", r.display())),
             None => row(&mut steps, Mark::Done, "Runtime", &format!("developer checkout · {}", layout.scripts.display())),
