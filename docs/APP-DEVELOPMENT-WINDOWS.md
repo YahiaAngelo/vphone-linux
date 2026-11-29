@@ -349,6 +349,22 @@ The runner uploaded 6,822 bytes, installed in 14.2 s, and reported
 1290×2796 screenshots showed **Taps: 0** and **Taps: 1**, respectively. The captured guest log
 contained `20:17:49 notice : VPhoneObjC: tapped 1`.
 
+### Local Secure Enclave keys
+
+On the signed-out Windows scratch guest, a native test app generated a
+persistent P-256 key with `kSecAttrTokenIDSecureEnclave`. It signed and
+verified a local message and rejected verification with a different message.
+After a clean VM shutdown and cold boot, it retrieved the key from Keychain,
+matched the SHA-256 fingerprint of the public key, and signed again.
+`SecItemDelete` succeeded; the probe app was then uninstalled.
+
+The test used only an app-specific Keychain access group. For Windows
+`rcodesign sign --entitlements-xml-file`, run from the signing directory and
+pass a relative plist path; a drive-letter colon is parsed as a scope
+separator. A build without the Keychain entitlement failed with
+`errSecMissingEntitlement` before testing SEP. Successful local signing
+does not establish Apple-issued device identity or App Store access.
+
 ### Third-party IPAs
 
 On the same iOS build, with no Apple Account signed in:
