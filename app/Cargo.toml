@@ -1,6 +1,6 @@
 [package]
 name = "warwin"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 publish = false
 description = "Warwin.exe: the launcher that starts a virtual iPhone from a terminal window (Rio)"

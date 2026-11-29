@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/warwin-hero.webp" width="920" alt="Warwin — real iOS on Windows. No Mac, WSL, or administrator access required.">
+  <img src="assets/warwin-hero.webp" width="920" alt="Warwin — real iOS 26 on Windows. iPhone 16 with Vulkan graphics.">
 </h1>
 
 <p align="center">
@@ -8,7 +8,7 @@
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-<p align="center"><sub>Warwin on Windows 11 · Development preview</sub></p>
+<p align="center"><sub>iOS 26.6.2 running in Warwin on Windows 11</sub></p>
 
 ## Getting started
 
