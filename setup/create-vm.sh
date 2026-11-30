@@ -280,17 +280,21 @@ remote_size() {
 fetch() {
   local url=$1 out=$2 want=${3:-} have
   [ -n "$want" ] || want=$(remote_size "$url")
-  if [ -s "$out" ]; then
-    have=$(stat -c %s "$out")
+  if [ -f "$out" ] && [ -s "$out" ]; then
+    have=$(stat -Lc %s -- "$out")
     if [ -z "$want" ] || [ "$have" = "$want" ]; then return 0; fi
-    if [ "$have" -lt "$want" ]; then
+    if [ -L "$out" ]; then
+      warn "  $(basename "$out") links to a file of $have bytes ($want expected): fetching a replacement"
+    elif [ "$have" -lt "$want" ]; then
       warn "  $(basename "$out") is incomplete ($have of $want bytes): resuming it"
-      mv -f "$out" "$out.part"
+      mv -fT -- "$out" "$out.part"
     else
       warn "  $(basename "$out") is larger than the server's ($have > $want bytes): downloading it again"
       rm -f "$out"
     fi
   fi
+  # Older runs could leave a symlink here. Never let curl resume into its target.
+  if [ -L "$out.part" ]; then rm -- "$out.part"; fi
   log "  downloading $(basename "$out")${want:+ ($((want / 1048576)) MiB)}"
   until curl -L --fail --retry 5 --retry-all-errors -C - -o "$out.part" "$url"; do
     # 416: the part is already whole (or larger than the file); anything else: try again.
@@ -302,7 +306,7 @@ fetch() {
   if [ -n "$want" ] && [ "$have" != "$want" ]; then
     die "$(basename "$out"): $have bytes downloaded, $want expected; delete $out.part and re-run"
   fi
-  mv -f "$out.part" "$out"
+  mv -fT -- "$out.part" "$out"
 }
 do_firmware() {
   [ "$DRY" = 1 ] || mkdir -p "$CACHE"
