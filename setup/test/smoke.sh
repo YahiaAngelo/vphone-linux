@@ -33,6 +33,7 @@ VSETUP_SRC=/tmp/vs-src VSETUP_RELEASE=/tmp/vs-rel VSETUP_DEVICES=/tmp/vs-dev \
   > /tmp/vs-smoke.log 2>&1 || status=1
 grep -q 'dry-run' /tmp/vs-smoke.log || { echo 'FAIL: no dry-run output'; status=1; }
 bash "$VSETUP_ROOT/test/cache-path.sh" || status=1
+bash "$VSETUP_ROOT/test/firmware-cache.sh" || status=1
 grep -Fq "VC=/tmp/vs-src/linux-create/.build/out/out/Products/Release-linux-$(uname -m)/vphone-cli" /tmp/vs-smoke.log || {
   echo 'FAIL: dry-run did not resolve the Release vphone-cli'; status=1;
 }
