@@ -358,10 +358,29 @@ struct VPhoneCustomFirmwareInstallCommand: ParsableCommand {
     @Option(name: .customLong("work-parent"), help: "Root-owned private CFW temporary directory")
     var workParent = VPhoneCustomFirmwareInstaller.defaultWorkParent
 
+    #if os(Windows)
+    @Option(name: .customLong("resources"), help: "Release resource directory containing guest-resources")
+    var resourceBase: String?
+    #endif
+
     func run() throws {
+        let resources: VPhoneResources
+        #if os(Windows)
+        if let resourceBase {
+            resources = VPhoneResources(base: URL(fileURLWithPath: resourceBase, isDirectory: true))
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: resources.guestResources.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue else {
+                throw ValidationError("Missing guest-resources directory under \(resourceBase).")
+            }
+        } else {
+            resources = VPhoneResources.resolve()
+        }
+        #else
+        resources = VPhoneResources.resolve()
+        #endif
         let name = try VPhoneVirtualMachineSelection.resolveExisting(name, in: lib.library)
         let bundle = try lib.library.bundle(named: name)
-        let resources = VPhoneResources.resolve()
 
         let code = try VPhoneCustomFirmwareInstaller.elevate(
             bundle: bundle.url,

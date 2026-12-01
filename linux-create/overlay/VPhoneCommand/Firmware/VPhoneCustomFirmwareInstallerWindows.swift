@@ -40,6 +40,7 @@ import ArgumentParser
 import CryptoKit
 import Foundation
 import VPhoneCoreKit
+import WinSDK
 
 // MARK: - Run state
 
@@ -727,6 +728,7 @@ final class VPhoneDyldCacheMirror: @unchecked Sendable {
         }
         let output = try FileHandle(forWritingTo: url)
         defer { try? output.close() }
+        let hasher = try BlockHasher()
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: Self.transferSize, alignment: 16)
         defer { buffer.deallocate() }
         var digests: [UInt8] = []
@@ -738,7 +740,7 @@ final class VPhoneDyldCacheMirror: @unchecked Sendable {
             if count == 0 { break }
             let chunk = UnsafeRawBufferPointer(rebasing: buffer[0 ..< count])
             try output.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: chunk.baseAddress!), count: count, deallocator: .none))
-            Self.appendDigests(of: chunk, to: &digests)
+            try hasher.appendDigests(of: chunk, to: &digests)
             offset += Int64(count)
         }
         return Baseline(
@@ -840,22 +842,63 @@ final class VPhoneDyldCacheMirror: @unchecked Sendable {
 
     // MARK: Digests
 
-    private static func appendDigests(of bytes: UnsafeRawBufferPointer, to digests: inout [UInt8]) {
-        var start = 0
-        while start < bytes.count {
-            let end = min(start + blockSize, bytes.count)
-            let digest = SHA256.hash(data: UnsafeRawBufferPointer(rebasing: bytes[start ..< end]))
-            digest.withUnsafeBytes { digests.append(contentsOf: $0.prefix(16)) }
-            start = end
+    /// One reusable CNG context per file, including when initial pulls run on
+    /// several lanes. Keep the same SHA-256 prefixes as the old Swift hash path.
+    private final class BlockHasher {
+        private let algorithm: BCRYPT_ALG_HANDLE
+        private let hash: BCRYPT_HASH_HANDLE
+
+        init() throws {
+            var algorithm: BCRYPT_ALG_HANDLE?
+            let opened = "SHA256".withCString(encodedAs: UTF16.self) {
+                BCryptOpenAlgorithmProvider(&algorithm, $0, nil, 0)
+            }
+            guard opened == 0, let algorithm else { throw Self.failure("open", opened) }
+            var hash: BCRYPT_HASH_HANDLE?
+            let created = BCryptCreateHash(algorithm, &hash, nil, 0, nil, 0, ULONG(BCRYPT_HASH_REUSABLE_FLAG))
+            guard created == 0, let hash else {
+                _ = BCryptCloseAlgorithmProvider(algorithm, 0)
+                throw Self.failure("create", created)
+            }
+            self.algorithm = algorithm
+            self.hash = hash
+        }
+
+        deinit {
+            _ = BCryptDestroyHash(hash)
+            _ = BCryptCloseAlgorithmProvider(algorithm, 0)
+        }
+
+        private static func failure(_ operation: String, _ status: NTSTATUS) -> ValidationError {
+            ValidationError("Cannot \(operation) the dyld mirror SHA-256 digest (CNG status \(status)).")
+        }
+
+        func appendDigests(of bytes: UnsafeRawBufferPointer, to digests: inout [UInt8]) throws {
+            guard let base = bytes.baseAddress else { return }
+            try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 32) { output in
+                var start = 0
+                while start < bytes.count {
+                    let end = min(start + blockSize, bytes.count)
+                    let input = UnsafeMutableRawPointer(mutating: base.advanced(by: start)).assumingMemoryBound(to: UInt8.self)
+                    let updated = BCryptHashData(hash, input, ULONG(end - start), 0)
+                    guard updated == 0 else { throw Self.failure("update", updated) }
+                    // Finishing a reusable hash resets it for the next independent block.
+                    let finished = BCryptFinishHash(hash, output.baseAddress!, 32, 0)
+                    guard finished == 0 else { throw Self.failure("finish", finished) }
+                    digests.append(contentsOf: output.prefix(16))
+                    start = end
+                }
+            }
         }
     }
 
     private static func digests(of url: URL) throws -> [UInt8] {
         let input = try FileHandle(forReadingFrom: url)
         defer { try? input.close() }
+        let hasher = try BlockHasher()
         var digests: [UInt8] = []
         while let data = try input.read(upToCount: transferSize), !data.isEmpty {
-            data.withUnsafeBytes { appendDigests(of: $0, to: &digests) }
+            try data.withUnsafeBytes { try hasher.appendDigests(of: $0, to: &digests) }
         }
         return digests
     }

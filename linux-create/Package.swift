@@ -152,7 +152,8 @@ let package = Package(
                 path: "Sources/VPhoneCoreKit", sources: coreKitSources, swiftSettings: coreKitSettings),
         .target(name: "VPhoneSign", dependencies: signDependencies, path: "Sources/VPhoneSign", swiftSettings: signSettings),
         .target(name: "VPhoneArchiveKit", dependencies: archiveKitDependencies, path: "Sources/VPhoneArchiveKit", swiftSettings: archiveKitSettings),
-        .executableTarget(name: "vphone-cli", dependencies: vphoneCLIDependencies, path: "Sources/VPhoneCommand", swiftSettings: vphoneCLISettings),
+        .executableTarget(name: "vphone-cli", dependencies: vphoneCLIDependencies, path: "Sources/VPhoneCommand",
+                          swiftSettings: vphoneCLISettings, linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
         // vphone-cli's restore engine: libirecovery and idevicerestore (upstream C, vphone-cli's
         // configuration) over the system libimobiledevice, libplist, libtatsu and libusb.
         .target(name: "MobileRecoveryCore", path: "Sources/MobileRecoveryCore", publicHeadersPath: "Include",

@@ -1,5 +1,5 @@
 {
-  "originHash" : "e6eea0c3cc83cc41e46512a84afeb747b5ced969feaf3a40738f52f625bbdafe",
+  "originHash" : "568b64acd30f99510a36d4901109fee9e8aebf4a275c98acdc93bbaa86eda623",
   "pins" : [
     {
       "identity" : "libcapstone-spm",
@@ -8,15 +8,6 @@
       "state" : {
         "revision" : "5d3f53a59fada26884ffc9ab32129288ce1ee48f",
         "version" : "0.1.3"
-      }
-    },
-    {
-      "identity" : "machokit",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/p-x9/MachOKit.git",
-      "state" : {
-        "revision" : "f0c6565435659aeb23369810874578d5344d13b7",
-        "version" : "0.55.0"
       }
     },
     {
@@ -69,8 +60,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/p-x9/swift-fileio.git",
       "state" : {
-        "revision" : "13a83389fb4844f279b43012c4b8d7a3f95773bf",
-        "version" : "0.15.1"
+        "revision" : "02198978c92aad9339ae2258e5d419fe366c157b",
+        "version" : "0.16.1"
       }
     },
     {

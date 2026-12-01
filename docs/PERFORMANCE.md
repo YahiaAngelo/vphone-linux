@@ -547,6 +547,15 @@ guest decode cost or SSH timings. Host probe logs: `dev/logs/perf/cfwfast-probe/
 (`sealed-and-transfer.log`, `sparse-readback.log`, `compression.log`,
 `systemos-compression.log`).
 
+**Windows dyld mirror hashing.** The Windows mirror uses a reusable SHA-256 context from
+Windows CNG instead of the staged Swift Crypto backend. A warm-cache scan of four saved dyld
+cache slices (16 MiB total, on the same `D:` drive) took **0.716 s** with the old Debug loop
+and **0.714 s** with that loop compiled using `-O` against the same crypto library. The
+reusable CNG probe took **0.022 s**. Every scan produced the same ordered 16-byte SHA-256
+prefixes per 64 KiB block. The mirror still reads every byte and writes back only changed
+runs; guest transfer, patch order, and checks are unchanged. This was a host scan benchmark,
+not a measured reduction in time to finish setup.
+
 **SSH compression was slower on the scratch phone.** The 5,253,365,760-byte SystemOS
 image expands to 6,372,213,920 bytes of regular-file contents, 6,277,206,907 bytes of
 which are dyld cache files (`dev/logs/perf/cfwfast-probe/systemos-inventory.log`). On

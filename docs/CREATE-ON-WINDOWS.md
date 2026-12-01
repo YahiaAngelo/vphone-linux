@@ -167,6 +167,8 @@ readable `BuildManifest.plist` before being promoted. On a cold release cache th
 verifies the official [VPhone 2.17.1 release ZIP](https://github.com/Lakr233/vphone-cli/releases/tag/2.17.1)
 against its published SHA-256 and extracts the guest resources, patch presets and recipes
 under `VPhone.bundle/Contents/Resources`. The Mac executables in the ZIP are not run.
+Windows setup passes that directory explicitly to `cfw install --resources`, so the
+developer CLI and the bundled CLI both install guest helpers from the same verified release.
 
 `--through STEP` stops after the named step. The creator writes each successful step to
 `VM/.create-state`; repeat the original command (without `--through` to finish, and with the

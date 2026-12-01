@@ -1026,7 +1026,7 @@ class Creator:
         if not self.dry:
             self.work.mkdir(exist_ok=True)
         self.cmd.run(*self.cli, "cfw", "install", "-l", self.path.parent, self.path.name, "--keep-artifacts",
-                     "--work-parent", self.work, env=env, cwd=self.resources)
+                     "--resources", self.resources, "--work-parent", self.work, env=env, cwd=self.resources)
         setup_progress("Flushing and unmounting the system volumes")
         self.ssh(run, 'status=0; sync || status=1; for m in /mnt2 /mnt6 /mnt1; do '
                       '/sbin/umount "$m" || status=1; done; sync || status=1; exit "$status"', timeout=120)
@@ -1049,6 +1049,7 @@ class Creator:
         if self.dry or not installed.is_file():
             if not self.dry:
                 self.check_cfw_tools()
+                self.ensure_resources()
             ramdisk = "RestoreRamDisk.dmg"
             if not self.dry:
                 with (restore_tree(self.path) / "BuildManifest.plist").open("rb") as f:
