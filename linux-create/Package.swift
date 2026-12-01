@@ -175,5 +175,7 @@ let package = Package(
                 path: "Sources/VPhoneRestore", swiftSettings: swift6),
         .target(name: "FirmwarePatcher", dependencies: firmwarePatcherDependencies,
                 path: "Sources/FirmwarePatcher", sources: firmwarePatcherSources, swiftSettings: coreKitSettings),
+        .testTarget(name: "RestoreTXMTests", dependencies: ["FirmwarePatcher", "Img4tool", "VPhonePatchKit", "VLCryptoKit"], path: "Tests/RestoreTXMTests", resources: [.copy("Fixtures")]),
     ] + windowsHostTargets
+
 )
