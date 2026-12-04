@@ -169,6 +169,14 @@ and the guest's last serial line. Read them in that order:
 harmless: `restore-tree-mode.sh` sets those digests itself. A re-run stops the QEMU an earlier
 attempt left behind.
 
+**`the APFS driver is not loaded` and `.build/linux-apfs-rw/apfs.ko is missing`** (the cfw step).
+Build the kernel module for the running kernel with `./setup/setup.sh build` from the repository
+root, then rerun VM creation; it resumes at the failed step. Rebuild the module after changing or
+updating the kernel, since out-of-tree modules must match the running kernel. If the build reports
+GCC rejecting Clang-only flags (for example `-fms-anonymous-structs`) or GNU ld reporting
+`unrecognised emulation mode: llvm`, the kernel was built with Clang/LLD; the setup script selects
+the matching versioned Clang compiler and LLVM linker for the module.
+
 **The first boot's window disappears and setup keeps waiting for vphoned.** QEMU stopped. The guest's
 RAM is a file in `/dev/shm`, a tmpfs that holds half the host's RAM by default: when it fills, QEMU
 dies with no message once the guest touches enough memory.

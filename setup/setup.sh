@@ -257,7 +257,16 @@ build_apfs() {
     # WSL: no headers package for Microsoft's kernel; build against its source tree
     make -C "$dir" CC="${WSL_KERNEL_CC:-gcc-13}" KERNEL_DIR="$("$VSETUP_SRC/tools/wsl-kernel-tree.sh")"
   else
-    make -C "$dir"
+    local kdir="/lib/modules/$(uname -r)/build" compiler
+    compiler=$(sed -nE 's/.*clang version ([0-9]+)\..*/\1/p' "$kdir/include/generated/compile.h" 2>/dev/null | head -1)
+    if [ -n "$compiler" ]; then
+      local cc="clang-$compiler"
+      command -v "$cc" >/dev/null && command -v ld.lld >/dev/null ||
+        die "kernel $(uname -r) was built with Clang, but $cc and ld.lld are required"
+      make -C "$dir" LLVM=1 CC="$cc"
+    else
+      make -C "$dir"
+    fi
   fi
 }
 
