@@ -111,10 +111,14 @@ PY
     args+=(-global "apple-gfx-mmio.pixels-per-inch=$gfx_ppi")
   fi
   # RADV (AMD) imports shared memory only as dma-bufs (no VK_EXT_external_memory_host), and
-  # udmabuf's UDMABUF_CREATE_LIST accepts only a memfd sealed with F_SEAL_SHRINK and not against
-  # writing: exactly what QEMU's seal=on does. A /dev/shm file fails it with EINVAL. memfd also
-  # imports on NVIDIA (host pointer) and Apple Silicon (dma-buf), so use it everywhere.
-  ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on"
+  # udmabuf's UDMABUF_CREATE_LIST accepts only a memfd sealed with F_SEAL_SHRINK: QEMU's seal=on. A
+  # /dev/shm file fails with EINVAL, and memfd also imports on NVIDIA and Apple Silicon, so use it
+  # everywhere. reims-vgpu needs the mapping on whole guest pages (iOS's 16 KiB), so align to 2 MiB:
+  # a multiple of the guest page, and what the kernel needs for transparent huge pages.
+  guest_page=$(( 1 << ${VPHONE_TARGET_PAGE_BITS:-14} ))
+  ram_align=$(( 1 << 21 ))
+  [ "$guest_page" -gt "$ram_align" ] && ram_align=$guest_page
+  ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on,align=$ram_align"
   args+=(-object "$ram_backend"
          -global "apple-gfx-mmio.resolution=$GFX_RES"
          -global "apple-gfx-mmio.process-isolation=${GFX_ISOLATION:-on}")
