@@ -197,6 +197,7 @@ args+=(-display none)
 # Default: vhost (63 MB/s uploads vs 26 for uds, and plain AF_VSOCK/socat work). VSOCK=auto
 # picks uds when this QEMU has the device (qemu branch vsock-uds).
 CID=${CID:-3}
+export SO_VM_SOCKETS_BUFFER_SIZE=${SO_VM_SOCKETS_BUFFER_SIZE:-524288}
 VSOCK=${VSOCK:-vhost}
 VSOCK_DIR=${VSOCK_DIR:-/tmp/vphone-vsock}
 if [ "$VSOCK" = auto ]; then
