@@ -126,6 +126,10 @@ vphone-cli's libirecovery, running as your user, cannot open it and skips it. Th
 version's plain `MODE=` was undone that way: `ls -l /dev/bus/usb/*/*` showed the Apple device
 `crw-rw-r--` root). Restart an attach loop started from an older checkout
 (`sudo pkill -f usbip-autoattach.sh`, then `sudo tools/usbip-autoattach.sh`).
+If `usbip-autoattach.sh` reports that `vhci-hcd` is unavailable, the running kernel lacks that
+module: install its matching modules or boot a kernel with `CONFIG_USBIP_VHCI_HCD` enabled, then
+restart the attach loop. If the exporter log says `USB device discovered: 05ac:1227` but no device
+is attached, the guest did reach DFU; the host's VHCI module is the blocker.
 
 **`Error: Unsupported Linux platform` while setup installs Swift.** swiftly recognises only the
 exact releases it lists (Fedora 39/41, Ubuntu 22.04/24.04/26.04, Debian 12/13, UBI 9...), so its

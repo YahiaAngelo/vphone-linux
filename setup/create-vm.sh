@@ -182,8 +182,14 @@ do_sanity() {
     log "   (dry-run: binaries appear when ./setup.sh has run — skipping checks)"; return 0
   fi
   local one missing=0
-  for one in "$VC" "$QEMU_RUN" "$VSETUP_SRC/OpenAVB/OpenAVB.bin" "$VSETUP_SRC/OpenSEP/OpenSEP.bin"; do
+  for one in "$VC" "$QEMU_RUN"; do
     [ -e "$one" ] || { warn "missing: $one — run ./setup.sh first"; missing=1; }
+  done
+  for one in "$VSETUP_SRC/OpenAVB/OpenAVB.bin" "$VSETUP_SRC/OpenSEP/OpenSEP.bin"; do
+    [ -e "$one" ] || {
+      warn "missing: $one — run ./setup.sh release to download the VPhone ROM bundle"
+      missing=1
+    }
   done
   [ "$missing" = 0 ] || return 1
   # Check before downloading firmware or restoring a VM, rather than at CFW.
@@ -392,6 +398,9 @@ usb_helpers() {
   # `sudo true`, not `sudo -v`: -v asks for a password unless every sudoers entry is NOPASSWD
   # (verifypw=all), so a NOPASSWD rule next to the usual wheel one would still prompt.
   dry sudo true
+  if [ "$DRY" = 0 ] && ! sudo modprobe vhci-hcd; then
+    die "USB/IP requires vhci-hcd for kernel $(uname -r); install its matching modules or boot a kernel with CONFIG_USBIP_VHCI_HCD enabled"
+  fi
   dry sudo "$T/usbmuxd-32k.sh"
   if [ "$DRY" = 0 ] && sudo test -s "$AUTOATTACH_PID" &&
      sudo test -d "/proc/$(sudo cat "$AUTOATTACH_PID")"; then

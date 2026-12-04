@@ -90,7 +90,14 @@ pkg_feeds() {
       # No -y here: syncing the database without upgrading is a partial upgrade, which Arch
       # does not support. A stale database fails the download instead (404 on a mirror):
       # the system is updated by its owner, not as a side effect of this script.
-      sudo pacman -S --needed --noconfirm "${ARCH_PKGS[@]}" "$(arch_kernel_headers)" ||
+      # Replace both packages together when the multilib compat package is installed:
+      # it depends on zlib-ng-compat by name, so replacing only the 64-bit package fails.
+      local arch_pkgs=("${ARCH_PKGS[@]}")
+      if pacman -Qq lib32-zlib-ng-compat >/dev/null 2>&1; then
+        arch_pkgs+=(lib32-zlib)
+      fi
+      # --ask 4 accepts pacman's conflicting-package replacement prompt.
+      sudo pacman -S --needed --noconfirm --ask 4 "${arch_pkgs[@]}" "$(arch_kernel_headers)" ||
         die "pacman could not install the packages. If it failed to retrieve files (404), the
      package database is out of date: update the system first ($(is_omarchy && echo 'omarchy update, or ')sudo pacman -Syu),
      reboot if the kernel was updated (linux-apfs-rw builds against the running kernel), then re-run."
