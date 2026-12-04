@@ -110,24 +110,15 @@ PY
     )
     args+=(-global "apple-gfx-mmio.pixels-per-inch=$gfx_ppi")
   fi
-  # On a 16 KiB-page host (Apple Silicon) the guest's pages are the host's, so the RAM can be a
-  # sealed memfd, which udmabuf takes: the GPU imports its pages as dma-bufs there, as Asahi's
-  # Vulkan driver imports no host pointer. Elsewhere it lives in /dev/shm.
-  if [ "$(getconf PAGESIZE)" -ge 16384 ]; then
-    ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on"
-  else
-    # A shared file mapping aligned past the guest's 16 KiB pages: reims-vgpu's
-    # per-task processes map guest RAM in whole guest pages (memfd has no align).
-    # The guest's RAM lives in /dev/shm (a tmpfs, by default half the host's RAM). If it fills
-    # up, the guest's next new page kills QEMU with SIGBUS and no message: check first.
-    need=$(numfmt --from=iec "$MEM") shm=$(( $(stat -f -c '%a * %S' /dev/shm) ))
-    if [ "$need" -gt "$shm" ]; then
-      echo "run-vphone.sh: /dev/shm has $(numfmt --to=iec "$shm") free, the guest's RAM needs $MEM." >&2
-      echo "  Free it up (other VMs, browsers), or enlarge it: sudo mount -o remount,size=12G /dev/shm" >&2
-      exit 1
-    fi
-    ram_backend="memory-backend-file,id=ram0,size=$MEM,mem-path=/dev/shm,share=on,align=2M"
-  fi
+  # RADV (AMD) imports shared memory only as dma-bufs (no VK_EXT_external_memory_host), and
+  # udmabuf's UDMABUF_CREATE_LIST accepts only a memfd sealed with F_SEAL_SHRINK: QEMU's seal=on. A
+  # /dev/shm file fails with EINVAL, and memfd also imports on NVIDIA and Apple Silicon, so use it
+  # everywhere. reims-vgpu needs the mapping on whole guest pages (iOS's 16 KiB), so align to 2 MiB:
+  # a multiple of the guest page, and what the kernel needs for transparent huge pages.
+  guest_page=$(( 1 << ${VPHONE_TARGET_PAGE_BITS:-14} ))
+  ram_align=$(( 1 << 21 ))
+  [ "$guest_page" -gt "$ram_align" ] && ram_align=$guest_page
+  ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on,align=$ram_align"
   args+=(-object "$ram_backend"
          -global "apple-gfx-mmio.resolution=$GFX_RES"
          -global "apple-gfx-mmio.process-isolation=${GFX_ISOLATION:-on}")
@@ -197,6 +188,7 @@ args+=(-display none)
 # Default: vhost (63 MB/s uploads vs 26 for uds, and plain AF_VSOCK/socat work). VSOCK=auto
 # picks uds when this QEMU has the device (qemu branch vsock-uds).
 CID=${CID:-3}
+export SO_VM_SOCKETS_BUFFER_SIZE=${SO_VM_SOCKETS_BUFFER_SIZE:-524288}
 VSOCK=${VSOCK:-vhost}
 VSOCK_DIR=${VSOCK_DIR:-/tmp/vphone-vsock}
 if [ "$VSOCK" = auto ]; then
