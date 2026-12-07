@@ -83,7 +83,9 @@ pkg_feeds() {
       # Ubuntu's /usr/bin/usbip only runs linux-tools for the running kernel, which is never
       # installed on WSL or a custom kernel: link the newest one instead.
       usbip version >/dev/null 2>&1 || {
-        local u; u=$(find /usr/lib/linux-tools -name usbip 2>/dev/null | sort -V | tail -1 || true)
+        local u; u=$(find /usr/lib/linux-tools /usr/lib/linux-tools-* -name usbip 2>/dev/null \
+          | awk -F/ '{ v = $(NF - 1); sub(/^linux-tools-/, "", v); print v "\t" $0 }' \
+          | sort -V -k1,1 | tail -1 | cut -f2- || true)
         if [ -n "$u" ]; then sudo ln -sf "$u" /usr/local/bin/usbip; fi
       } ;;
     arch)
@@ -246,7 +248,7 @@ build_apfs() {
     make -C "$dir" clean
   fi
   log " Building linux-apfs-rw for kernel $(uname -r)"
-  if is_wsl && [ ! -e "/lib/modules/$(uname -r)/build" ]; then
+  if is_wsl && [ ! -f "/lib/modules/$(uname -r)/build/Makefile" ]; then
     # WSL: no headers package for Microsoft's kernel; build against its source tree
     make -C "$dir" CC="${WSL_KERNEL_CC:-gcc-13}" KERNEL_DIR="$("$VSETUP_SRC/tools/wsl-kernel-tree.sh")"
   else
