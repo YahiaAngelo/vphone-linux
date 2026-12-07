@@ -126,7 +126,11 @@ case $IOS in
   27.*) if [ "$SCALE" = 1 ]; then warn "iOS 27 does not go below 2x: using --scale 2"; SCALE=2; fi ;;
 esac
 
-done_step() { grep -qxs "$1" "$STATE"; }
+reprepare_dry_run=0
+done_step() {
+  if [ "$1" = prepare ] && [ "$reprepare_dry_run" = 1 ]; then return 1; fi
+  grep -qxs "$1" "$STATE"
+}
 # Run a command, or only print it in a dry run.
 dry() {
   if [ "$DRY" = 1 ]; then printf '   \033[2m[dry-run]\033[0m %s\n' "$*"
@@ -345,10 +349,12 @@ do_prepare() {
      • copy one to $VSETUP_RELEASE/AppleParavirtGPUMetalIOGPUFamily.bundle,
      • or set GPU_DRIVER_BUNDLE=/path/to/AppleParavirtGPUMetalIOGPUFamily.bundle"
   # Keep partial work for inspection before preparing a fresh tree from the IPSWs.
-  local tree backup
-  for tree in "$VM"/*_Restore "$VM/FirmwareOriginals"; do
+  local tree backup incomplete=$VM/.firmware-incomplete
+  for tree in "$VM"/*_Restore "$VM/FirmwareOriginals" \
+              "$VM"/*_Restore.incomplete-* "$VM"/FirmwareOriginals.incomplete-*; do
     [ -e "$tree" ] || continue
-    backup=$tree.incomplete-$(date -u +%Y%m%dT%H%M%S%N)-$$
+    [ -d "$incomplete" ] || dry mkdir -p "$incomplete"
+    backup=$incomplete/${tree##*/}.$(date -u +%Y%m%dT%H%M%S%N)-$$
     while [ -e "$backup" ]; do backup=$backup-1; done
     log "  preserving the unfinished $(basename "$tree") at $backup"
     dry mv -- "$tree" "$backup"
@@ -356,6 +362,7 @@ do_prepare() {
   dry "$VC" fw prepare -l "$VSETUP_DEVICES" "$NAME" \
       -i "${IPSW_URL:-$IOS_LOCAL}" -c "${CLOUDOS_LOCAL:-$PAIR_CLOUDOS}" \
       --gpu-driver-bundle "$gpu_bundle"
+  [ "$DRY" = 1 ] || rm -f "$VM/.patch-started"
 }
 
 do_patch() {
@@ -501,15 +508,24 @@ step bundle   do_bundle
 bind_vm_ecid
 step firmware do_firmware
 step gpu-driver do_gpu_driver
-step prepare  do_prepare
 # A failed patch leaves the tree part patched: prepare runs again before the next patch.
 if ! done_step patch && done_step prepare && [ -e "$VM/.patch-started" ]; then
   log "  an earlier fw patch did not finish: preparing the firmware again first"
-  [ "$DRY" = 1 ] || { grep -vx prepare "$STATE" > "$STATE.new" || true; mv "$STATE.new" "$STATE"; }
-  step prepare do_prepare
+  if [ "$DRY" = 1 ]; then
+    reprepare_dry_run=1
+  else
+    grep -vx prepare "$STATE" > "$STATE.new" || true
+    mv "$STATE.new" "$STATE"
+  fi
 fi
-[ "$DRY" = 1 ] || : > "$VM/.patch-started"
-step patch    do_patch
+step prepare  do_prepare
+if ! done_step patch; then
+  [ "$DRY" = 1 ] || : > "$VM/.patch-started"
+  step patch  do_patch
+else
+  log "  • patch  (already done)"
+fi
+[ "$DRY" = 1 ] || rm -f "$VM/.patch-started"
 step restore  do_restore
 step cfw      do_cfw
 
