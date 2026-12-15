@@ -41,6 +41,8 @@ VC=$PWD/linux-create/vphone-cli
 
 ```sh
 tools/new-vm.sh vms/myphone          # a random ECID; or: tools/new-vm.sh vms/myphone <ECID in hex>
+# optional: make the sparse root disk 128 GiB instead of the default 64 GiB
+DISK_GIB=128 tools/new-vm.sh vms/myphone
 ```
 
 It writes what vphone-cli's `vm new` would, with the ROMs from [SETUP.md](SETUP.md#3-build) step 3:
@@ -53,6 +55,15 @@ It writes what vphone-cli's `vm new` would, with the ROMs from [SETUP.md](SETUP.
 | `Disk.img` | Empty, sparse, 64 GiB. |
 | `nvram.bin` | Zeros, 32 MiB + 16 KiB. |
 | `SEPStorage` | Zeros, 512 KiB. |
+
+`DISK_GIB` sizes a new disk: it defaults to 64 GiB and accepts 1–2048 GiB. It is read by both
+creation paths: `DISK_GIB=128 tools/new-vm.sh ...` for the manual steps
+and `DISK_GIB=128 ./setup/create-vm.sh ...` for the automated one. The image is sparse, so a larger
+request does not allocate that much host space up front. The variable only sizes a **new** disk:
+re-running `create-vm.sh` keeps an existing `Disk.img`, and reusing a disk during guest firmware
+installation does not change its size. These scripts do not resize an existing disk or repair its
+APFS container. A non-default size still needs its own guest installation and first-boot
+validation.
 
 The name must not start with a dot (vphone-cli refuses it). Apple's signing server accepted a
 random ECID from this script in testing (`restore --get-shsh`).

@@ -11,13 +11,17 @@
 # one in testing. Refuses an existing directory.
 #
 # Env: OPENAVB, OPENSEP (default: OpenAVB/OpenAVB.bin and OpenSEP/OpenSEP.bin in the checkout,
-#      unzipped from vphone-cli's release), MEM_GIB (8), CPUS (8).
+#      unzipped from vphone-cli's release), MEM_GIB (8), CPUS (8), and DISK_GIB (64; 1..2048 GiB).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VM=${1:?usage: new-vm.sh <vm-dir> [ECID]}
 ECID=${2:-}
 OPENAVB=${OPENAVB:-OpenAVB/OpenAVB.bin}
 OPENSEP=${OPENSEP:-OpenSEP/OpenSEP.bin}
+
+# Validate before creating the directory or copying anything. Only a new disk
+# is sized here; an existing VM is refused below.
+disk_gib=$(python3 "$PWD/setup/lib/disk_size.py") || exit 1
 
 [ -e "$VM" ] && { echo "$VM already exists" >&2; exit 1; }
 case $(basename "$VM") in
@@ -31,7 +35,7 @@ grep -aq 'OpenBootROM:' "$OPENAVB" || { echo "$OPENAVB is not OpenAVB" >&2; exit
 mkdir -p "$VM"
 cp "$OPENAVB" "$VM/OpenAVB.bin"
 cp "$OPENSEP" "$VM/OpenSEP.bin"
-truncate -s 64G "$VM/Disk.img"
+truncate -s "${disk_gib}G" "$VM/Disk.img"   # GNU truncate: G = 1024^3 bytes
 truncate -s 33570816 "$VM/nvram.bin"     # 16 KiB aux-storage header + 32 MiB firmware store/NVRAM
 truncate -s 512K "$VM/SEPStorage"
 
