@@ -77,6 +77,9 @@ pkg_feeds() {
      libimobiledevice 1.4, libimobiledevice-glue and libtatsu. Use Debian 13+ or Ubuntu 25.04+."
       # Debian packages usbip; Ubuntu ships it in linux-tools (linked below).
       if [ -n "$(apt-cache madison usbip 2>/dev/null)" ]; then extra+=(usbip); else extra+=(linux-tools-generic); fi
+      # The udev rule that lets the user open the guest's DFU/recovery USB device (uaccess for
+      # 05ac:1227/1281..1283): vphone-cli brings its own libirecovery, so nothing else installs it.
+      if [ -n "$(apt-cache madison libirecovery-common 2>/dev/null)" ]; then extra+=(libirecovery-common); fi
       # WSL: tools/wsl-kernel-tree.sh builds Microsoft's kernel source instead of headers.
       if is_wsl; then extra+=(gcc-13 cpio dwarves); else extra+=(linux-headers-generic); fi
       sudo apt-get install -y "${DEBIAN_PKGS[@]}" "${extra[@]}"
