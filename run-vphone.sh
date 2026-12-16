@@ -110,24 +110,15 @@ PY
     )
     args+=(-global "apple-gfx-mmio.pixels-per-inch=$gfx_ppi")
   fi
-  # On a 16 KiB-page host (Apple Silicon) the guest's pages are the host's, so the RAM can be a
-  # sealed memfd, which udmabuf takes: the GPU imports its pages as dma-bufs there, as Asahi's
-  # Vulkan driver imports no host pointer. Elsewhere it lives in /dev/shm.
-  if [ "$(getconf PAGESIZE)" -ge 16384 ]; then
-    ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on"
-  else
-    # A shared file mapping aligned past the guest's 16 KiB pages: reims-vgpu's
-    # per-task processes map guest RAM in whole guest pages (memfd has no align).
-    # The guest's RAM lives in /dev/shm (a tmpfs, by default half the host's RAM). If it fills
-    # up, the guest's next new page kills QEMU with SIGBUS and no message: check first.
-    need=$(numfmt --from=iec "$MEM") shm=$(( $(stat -f -c '%a * %S' /dev/shm) ))
-    if [ "$need" -gt "$shm" ]; then
-      echo "run-vphone.sh: /dev/shm has $(numfmt --to=iec "$shm") free, the guest's RAM needs $MEM." >&2
-      echo "  Free it up (other VMs, browsers), or enlarge it: sudo mount -o remount,size=12G /dev/shm" >&2
-      exit 1
-    fi
-    ram_backend="memory-backend-file,id=ram0,size=$MEM,mem-path=/dev/shm,share=on,align=2M"
-  fi
+  # RADV (AMD) imports shared memory only as dma-bufs (no VK_EXT_external_memory_host), and
+  # udmabuf's UDMABUF_CREATE_LIST accepts only a memfd sealed with F_SEAL_SHRINK: QEMU's seal=on. A
+  # /dev/shm file fails with EINVAL, and memfd also imports on NVIDIA and Apple Silicon, so use it
+  # everywhere. reims-vgpu needs the mapping on whole guest pages (iOS's 16 KiB), so align to 2 MiB:
+  # a multiple of the guest page, and what the kernel needs for transparent huge pages.
+  guest_page=$(( 1 << ${VPHONE_TARGET_PAGE_BITS:-14} ))
+  ram_align=$(( 1 << 21 ))
+  [ "$guest_page" -gt "$ram_align" ] && ram_align=$guest_page
+  ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on,align=$ram_align"
   args+=(-object "$ram_backend"
          -global "apple-gfx-mmio.resolution=$GFX_RES"
          -global "apple-gfx-mmio.process-isolation=${GFX_ISOLATION:-on}")
@@ -197,6 +188,7 @@ args+=(-display none)
 # Default: vhost (63 MB/s uploads vs 26 for uds, and plain AF_VSOCK/socat work). VSOCK=auto
 # picks uds when this QEMU has the device (qemu branch vsock-uds).
 CID=${CID:-3}
+export SO_VM_SOCKETS_BUFFER_SIZE=${SO_VM_SOCKETS_BUFFER_SIZE:-524288}
 VSOCK=${VSOCK:-vhost}
 VSOCK_DIR=${VSOCK_DIR:-/tmp/vphone-vsock}
 if [ "$VSOCK" = auto ]; then
@@ -229,13 +221,55 @@ fi
 [ -n "${TRACE:-}" ] && args+=(-trace "$TRACE")
 [ -n "${GDB:-}" ] && args+=(-gdb "tcp:127.0.0.1:$GDB" -S)
 
-# Hybrid hosts (this i7-14700K: P-cores 0-15, E-cores 16-27): keep QEMU on the performance
-# cores, where a vCPU thread runs TCG code far faster than on an efficiency core.
-# VPHONE_CPUS= (empty) leaves placement to the scheduler; any taskset list overrides.
-if [ -z "${VPHONE_CPUS+x}" ] && [ -r /sys/devices/cpu_core/cpus ]; then
-  VPHONE_CPUS=$(cat /sys/devices/cpu_core/cpus)
+detect_vcache_cpus() {
+  local dir raw val kb min_kb="" max_kb=0 list
+  local -A seen_max=()
+  local max_lists=()
+  for dir in /sys/devices/system/cpu/cpu[0-9]*/cache/index3; do
+    if [ ! -r "$dir/size" ] || [ ! -r "$dir/shared_cpu_list" ]; then
+      continue
+    fi
+    read -r raw < "$dir/size" || continue
+    case "$raw" in
+      *K) val=${raw%K}; [[ "$val" =~ ^[0-9]+$ ]] || continue; kb=$val ;;
+      *M) val=${raw%M}; [[ "$val" =~ ^[0-9]+$ ]] || continue; kb=$((val * 1024)) ;;
+      *G) val=${raw%G}; [[ "$val" =~ ^[0-9]+$ ]] || continue; kb=$((val * 1024 * 1024)) ;;
+      *)  [[ "$raw" =~ ^[0-9]+$ ]] || continue; kb=$((raw / 1024)) ;;
+    esac
+    read -r list < "$dir/shared_cpu_list" || continue
+    [ -n "$list" ] || continue
+    if [ -z "$min_kb" ] || [ "$kb" -lt "$min_kb" ]; then min_kb=$kb; fi
+    if [ "$kb" -gt "$max_kb" ]; then
+      max_kb=$kb
+      seen_max=()
+      max_lists=()
+    fi
+    if [ "$kb" -eq "$max_kb" ] && [ -z "${seen_max[$list]+x}" ]; then
+      seen_max[$list]=1
+      max_lists+=("$list")
+    fi
+  done
+  if [ -n "$min_kb" ] && [ "$max_kb" -gt "$min_kb" ] && [ ${#max_lists[@]} -gt 0 ]; then
+    local IFS=,
+    printf '%s\n' "${max_lists[*]}"
+  fi
+}
+
+# Hybrid Intel hosts (P-cores vs E-cores) and asymmetric AMD 3D V-Cache hosts (e.g. Ryzen 9
+# 9950X3D: 96 MiB L3 CCD 0-7,16-23 vs 32 MiB L3 CCD 8-15,24-31): keep QEMU on the fast/large-L3
+# cores where TCG translated blocks stay hot. VPHONE_CPUS= (empty) leaves placement to the
+# scheduler; any taskset list overrides.
+if [ -z "${VPHONE_CPUS+x}" ]; then
+  if [ -r /sys/devices/cpu_core/cpus ]; then
+    VPHONE_CPUS=$(cat /sys/devices/cpu_core/cpus)
+  else
+    VPHONE_CPUS=$(detect_vcache_cpus)
+  fi
 fi
 if [ -n "${VPHONE_CPUS:-}" ]; then
-  exec taskset -c "$VPHONE_CPUS" "$QEMU" -M "$machine" "${args[@]}" "$@"
+  if command -v taskset >/dev/null 2>&1 && taskset -c "$VPHONE_CPUS" true >/dev/null 2>&1; then
+    exec taskset -c "$VPHONE_CPUS" "$QEMU" -M "$machine" "${args[@]}" "$@"
+  fi
+  echo "run-vphone.sh: warning: cannot pin to VPHONE_CPUS=$VPHONE_CPUS, running unpinned" >&2
 fi
 exec "$QEMU" -M "$machine" "${args[@]}" "$@"

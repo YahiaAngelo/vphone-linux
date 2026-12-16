@@ -7,6 +7,9 @@
 #   ./create-vm.sh --trim ...                      # also turn off ~137 background daemons (see below)
 #   ./create-vm.sh --dry-run --device ... --ios ... # print the pipeline, run nothing
 #
+# DISK_GIB sizes a newly created Disk.img in GiB (default 64, range 1..2048);
+# an existing VM keeps its current disk size.
+#
 # The pipeline is vphone-cli's Linux firmware flow (docs/SETUP.md §5) with one
 # state file per VM, so a re-run resumes after an interrupted step. QEMU is
 # only ever STARTED here (the last step, once); this script never stops a VM.
@@ -53,6 +56,11 @@ if [ "$LIST" = 1 ]; then
   done < <(python3 "$J" devices)
   exit 0
 fi
+
+# Fail before the menus, downloads or VM directory creation. Exporting the
+# canonical value also makes the inheritance to make-bundle.py explicit.
+DISK_GIB=$(python3 "$VSETUP_ROOT/lib/disk_size.py") || exit 1
+export DISK_GIB
 
 check_first_boot_caller() {
   local check=${VPHONE_FIRST_BOOT_CHECK:-}
@@ -126,7 +134,11 @@ case $IOS in
   27.*) if [ "$SCALE" = 1 ]; then warn "iOS 27 does not go below 2x: using --scale 2"; SCALE=2; fi ;;
 esac
 
-done_step() { grep -qxs "$1" "$STATE"; }
+reprepare_dry_run=0
+done_step() {
+  if [ "$1" = prepare ] && [ "$reprepare_dry_run" = 1 ]; then return 1; fi
+  grep -qxs "$1" "$STATE"
+}
 # Run a command, or only print it in a dry run.
 dry() {
   if [ "$DRY" = 1 ]; then printf '   \033[2m[dry-run]\033[0m %s\n' "$*"
@@ -182,8 +194,14 @@ do_sanity() {
     log "   (dry-run: binaries appear when ./setup.sh has run — skipping checks)"; return 0
   fi
   local one missing=0
-  for one in "$VC" "$QEMU_RUN" "$VSETUP_SRC/OpenAVB/OpenAVB.bin" "$VSETUP_SRC/OpenSEP/OpenSEP.bin"; do
+  for one in "$VC" "$QEMU_RUN"; do
     [ -e "$one" ] || { warn "missing: $one — run ./setup.sh first"; missing=1; }
+  done
+  for one in "$VSETUP_SRC/OpenAVB/OpenAVB.bin" "$VSETUP_SRC/OpenSEP/OpenSEP.bin"; do
+    [ -e "$one" ] || {
+      warn "missing: $one — run ./setup.sh release to download the VPhone ROM bundle"
+      missing=1
+    }
   done
   [ "$missing" = 0 ] || return 1
   # Check before downloading firmware or restoring a VM, rather than at CFW.
@@ -209,6 +227,7 @@ do_bundle() {
       [ ! -e "$VM/$file" ] || die "refusing to replace the partial VM bundle: $VM/$file"
     done
   fi
+  log "  creating a sparse ${DISK_GIB} GiB Disk.img (DISK_GIB; existing disks keep their size)"
   dry python3 "$VSETUP_ROOT/lib/make-bundle.py" "$VM" "$DEVICE" "$SCALE"
   dry cp "$VSETUP_SRC/OpenAVB/OpenAVB.bin" "$VM/OpenAVB.bin"
   dry cp "$VSETUP_SRC/OpenSEP/OpenSEP.bin" "$VM/OpenSEP.bin"
@@ -280,17 +299,21 @@ remote_size() {
 fetch() {
   local url=$1 out=$2 want=${3:-} have
   [ -n "$want" ] || want=$(remote_size "$url")
-  if [ -s "$out" ]; then
-    have=$(stat -c %s "$out")
+  if [ -f "$out" ] && [ -s "$out" ]; then
+    have=$(stat -Lc %s -- "$out")
     if [ -z "$want" ] || [ "$have" = "$want" ]; then return 0; fi
-    if [ "$have" -lt "$want" ]; then
+    if [ -L "$out" ]; then
+      warn "  $(basename "$out") links to a file of $have bytes ($want expected): fetching a replacement"
+    elif [ "$have" -lt "$want" ]; then
       warn "  $(basename "$out") is incomplete ($have of $want bytes): resuming it"
-      mv -f "$out" "$out.part"
+      mv -fT -- "$out" "$out.part"
     else
       warn "  $(basename "$out") is larger than the server's ($have > $want bytes): downloading it again"
       rm -f "$out"
     fi
   fi
+  # Older runs could leave a symlink here. Never let curl resume into its target.
+  if [ -L "$out.part" ]; then rm -- "$out.part"; fi
   log "  downloading $(basename "$out")${want:+ ($((want / 1048576)) MiB)}"
   until curl -L --fail --retry 5 --retry-all-errors -C - -o "$out.part" "$url"; do
     # 416: the part is already whole (or larger than the file); anything else: try again.
@@ -302,7 +325,7 @@ fetch() {
   if [ -n "$want" ] && [ "$have" != "$want" ]; then
     die "$(basename "$out"): $have bytes downloaded, $want expected; delete $out.part and re-run"
   fi
-  mv -f "$out.part" "$out"
+  mv -fT -- "$out.part" "$out"
 }
 do_firmware() {
   [ "$DRY" = 1 ] || mkdir -p "$CACHE"
@@ -345,10 +368,12 @@ do_prepare() {
      • copy one to $VSETUP_RELEASE/AppleParavirtGPUMetalIOGPUFamily.bundle,
      • or set GPU_DRIVER_BUNDLE=/path/to/AppleParavirtGPUMetalIOGPUFamily.bundle"
   # Keep partial work for inspection before preparing a fresh tree from the IPSWs.
-  local tree backup
-  for tree in "$VM"/*_Restore "$VM/FirmwareOriginals"; do
+  local tree backup incomplete=$VM/.firmware-incomplete
+  for tree in "$VM"/*_Restore "$VM/FirmwareOriginals" \
+              "$VM"/*_Restore.incomplete-* "$VM"/FirmwareOriginals.incomplete-*; do
     [ -e "$tree" ] || continue
-    backup=$tree.incomplete-$(date -u +%Y%m%dT%H%M%S%N)-$$
+    [ -d "$incomplete" ] || dry mkdir -p "$incomplete"
+    backup=$incomplete/${tree##*/}.$(date -u +%Y%m%dT%H%M%S%N)-$$
     while [ -e "$backup" ]; do backup=$backup-1; done
     log "  preserving the unfinished $(basename "$tree") at $backup"
     dry mv -- "$tree" "$backup"
@@ -356,6 +381,7 @@ do_prepare() {
   dry "$VC" fw prepare -l "$VSETUP_DEVICES" "$NAME" \
       -i "${IPSW_URL:-$IOS_LOCAL}" -c "${CLOUDOS_LOCAL:-$PAIR_CLOUDOS}" \
       --gpu-driver-bundle "$gpu_bundle"
+  [ "$DRY" = 1 ] || rm -f "$VM/.patch-started"
 }
 
 do_patch() {
@@ -392,6 +418,9 @@ usb_helpers() {
   # `sudo true`, not `sudo -v`: -v asks for a password unless every sudoers entry is NOPASSWD
   # (verifypw=all), so a NOPASSWD rule next to the usual wheel one would still prompt.
   dry sudo true
+  if [ "$DRY" = 0 ] && ! sudo modprobe vhci-hcd; then
+    die "USB/IP requires vhci-hcd for kernel $(uname -r); install its matching modules or boot a kernel with CONFIG_USBIP_VHCI_HCD enabled"
+  fi
   dry sudo "$T/usbmuxd-32k.sh"
   if [ "$DRY" = 0 ] && sudo test -s "$AUTOATTACH_PID" &&
      sudo test -d "/proc/$(sudo cat "$AUTOATTACH_PID")"; then
@@ -501,15 +530,24 @@ step bundle   do_bundle
 bind_vm_ecid
 step firmware do_firmware
 step gpu-driver do_gpu_driver
-step prepare  do_prepare
 # A failed patch leaves the tree part patched: prepare runs again before the next patch.
 if ! done_step patch && done_step prepare && [ -e "$VM/.patch-started" ]; then
   log "  an earlier fw patch did not finish: preparing the firmware again first"
-  [ "$DRY" = 1 ] || { grep -vx prepare "$STATE" > "$STATE.new" || true; mv "$STATE.new" "$STATE"; }
-  step prepare do_prepare
+  if [ "$DRY" = 1 ]; then
+    reprepare_dry_run=1
+  else
+    grep -vx prepare "$STATE" > "$STATE.new" || true
+    mv "$STATE.new" "$STATE"
+  fi
 fi
-[ "$DRY" = 1 ] || : > "$VM/.patch-started"
-step patch    do_patch
+step prepare  do_prepare
+if ! done_step patch; then
+  [ "$DRY" = 1 ] || : > "$VM/.patch-started"
+  step patch  do_patch
+else
+  log "  • patch  (already done)"
+fi
+[ "$DRY" = 1 ] || rm -f "$VM/.patch-started"
 step restore  do_restore
 step cfw      do_cfw
 

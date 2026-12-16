@@ -83,14 +83,23 @@ pkg_feeds() {
       # Ubuntu's /usr/bin/usbip only runs linux-tools for the running kernel, which is never
       # installed on WSL or a custom kernel: link the newest one instead.
       usbip version >/dev/null 2>&1 || {
-        local u; u=$(find /usr/lib/linux-tools -name usbip 2>/dev/null | sort -V | tail -1 || true)
+        local u; u=$(find /usr/lib/linux-tools /usr/lib/linux-tools-* -name usbip 2>/dev/null \
+          | awk -F/ '{ v = $(NF - 1); sub(/^linux-tools-/, "", v); print v "\t" $0 }' \
+          | sort -V -k1,1 | tail -1 | cut -f2- || true)
         if [ -n "$u" ]; then sudo ln -sf "$u" /usr/local/bin/usbip; fi
       } ;;
     arch)
       # No -y here: syncing the database without upgrading is a partial upgrade, which Arch
       # does not support. A stale database fails the download instead (404 on a mirror):
       # the system is updated by its owner, not as a side effect of this script.
-      sudo pacman -S --needed --noconfirm "${ARCH_PKGS[@]}" "$(arch_kernel_headers)" ||
+      # Replace both packages together when the multilib compat package is installed:
+      # it depends on zlib-ng-compat by name, so replacing only the 64-bit package fails.
+      local arch_pkgs=("${ARCH_PKGS[@]}")
+      if pacman -Qq lib32-zlib-ng-compat >/dev/null 2>&1; then
+        arch_pkgs+=(lib32-zlib)
+      fi
+      # --ask 4 accepts pacman's conflicting-package replacement prompt.
+      sudo pacman -S --needed --noconfirm --ask 4 "${arch_pkgs[@]}" "$(arch_kernel_headers)" ||
         die "pacman could not install the packages. If it failed to retrieve files (404), the
      package database is out of date: update the system first ($(is_omarchy && echo 'omarchy update, or ')sudo pacman -Syu),
      reboot if the kernel was updated (linux-apfs-rw builds against the running kernel), then re-run."
@@ -206,20 +215,47 @@ build_reims() {
   # Always: cargo rebuilds only what changed, and a submodule update must reach the library
   # (QEMU is relinked below when the library is newer than it).
   log " Building reims-vgpu (the first build is long: its static lib is ~800 MB)"
-  make -C "$VSETUP_SRC/reims-vgpu"
+  if [ "$VPHONE_NATIVE_OPT" = 1 ] && [[ " ${RUSTFLAGS:-} " != *"target-cpu="* ]]; then
+    RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }-C target-cpu=native" make -C "$VSETUP_SRC/reims-vgpu"
+  else
+    make -C "$VSETUP_SRC/reims-vgpu"
+  fi
 }
 build_qemu() {
   # Always: ninja rebuilds only what changed, so an update of the qemu submodule (or a newer
   # reims-vgpu library, which QEMU links statically) reaches the binary.
   local pkgcfg="$VSETUP_SRC/reims-vgpu/target/dist-vulkan/lib/pkgconfig"
+  local reims_header="$VSETUP_SRC/reims-vgpu/target/dist-vulkan/include/reims_vgpu.h"
+  local build_dir="$VSETUP_SRC/qemu/build"
+  local stamp_file="$build_dir/.vphone-build-flags"
+  local want_stamp have_stamp=""
+  local qemu_extra=() opt
+  want_stamp=$(qemu_flags_stamp "$reims_header")
+  if [ -f "$stamp_file" ]; then
+    have_stamp=$(cat "$stamp_file")
+  fi
   log " Building QEMU (-M vresearch101) against reims-vgpu"
-  mkdir -p "$VSETUP_SRC/qemu/build"
-  ( export PKG_CONFIG_PATH=$pkgcfg
-    cd "$VSETUP_SRC/qemu/build"
-    [ -f config.status ] || ../configure --target-list=aarch64-softmmu --enable-pvg \
-      --enable-lzfse --enable-slirp --enable-libssh --enable-zstd --enable-nettle \
-      --enable-gnutls --enable-gtk --enable-sdl --disable-werror --disable-qom-cast-debug
-    ninja qemu-system-aarch64 )
+  if [ ! -f "$build_dir/config.status" ] || [ ! -f "$build_dir/build.ninja" ] || [ "$have_stamp" != "$want_stamp" ]; then
+    if [ -d "$build_dir" ]; then
+      if [ "$have_stamp" != "$want_stamp" ] && { [ -f "$build_dir/config.status" ] || [ -f "$build_dir/build.ninja" ]; }; then
+        log " Removing $build_dir for clean QEMU configure (build stamp changed: ${have_stamp:-<none>} -> $want_stamp)"
+      fi
+      [ -n "$VSETUP_SRC" ] || die "VSETUP_SRC is empty"
+      rm -rf "$build_dir"
+    fi
+    while IFS= read -r -d '' opt; do
+      qemu_extra+=("$opt")
+    done < <(qemu_opt_args)
+    mkdir -p "$build_dir"
+    ( cd "$build_dir"
+      PKG_CONFIG_PATH="$pkgcfg" ../configure --target-list=aarch64-softmmu --enable-pvg \
+        --enable-lzfse --enable-slirp --enable-libssh --enable-zstd --enable-nettle \
+        --enable-gnutls --enable-gtk --enable-sdl --disable-werror --disable-qom-cast-debug \
+        "${qemu_extra[@]}" )
+    printf '%s\n' "$want_stamp" > "$stamp_file"
+  fi
+  ( cd "$build_dir"
+    PKG_CONFIG_PATH="$pkgcfg" ninja qemu-system-aarch64 )
 }
 build_creator() {
   local src=${VPHONE_CLI:-$VSETUP_SRC/cpu-tree/vphone-cli-$VPHONE_CLI_VERSION}
@@ -246,11 +282,20 @@ build_apfs() {
     make -C "$dir" clean
   fi
   log " Building linux-apfs-rw for kernel $(uname -r)"
-  if is_wsl && [ ! -e "/lib/modules/$(uname -r)/build" ]; then
+  if is_wsl && [ ! -f "/lib/modules/$(uname -r)/build/Makefile" ]; then
     # WSL: no headers package for Microsoft's kernel; build against its source tree
     make -C "$dir" CC="${WSL_KERNEL_CC:-gcc-13}" KERNEL_DIR="$("$VSETUP_SRC/tools/wsl-kernel-tree.sh")"
   else
-    make -C "$dir"
+    local kdir="/lib/modules/$(uname -r)/build" compiler
+    compiler=$(sed -nE 's/.*clang version ([0-9]+)\..*/\1/p' "$kdir/include/generated/compile.h" 2>/dev/null | head -1)
+    if [ -n "$compiler" ]; then
+      local cc="clang-$compiler"
+      command -v "$cc" >/dev/null && command -v ld.lld >/dev/null ||
+        die "kernel $(uname -r) was built with Clang, but $cc and ld.lld are required"
+      make -C "$dir" LLVM=1 CC="$cc"
+    else
+      make -C "$dir"
+    fi
   fi
 }
 

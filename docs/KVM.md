@@ -112,19 +112,20 @@ ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/<nam
 ```
 
 - `SMP=6` uses six of the M1 Pro's eight cores and leaves two for QEMU's own threads and the GPU.
-- `run-vphone.sh` puts guest RAM in a sealed memfd on 16 KiB-page hosts, because udmabuf takes only
-  memfds.
+- `run-vphone.sh` puts guest RAM in a sealed memfd (udmabuf takes only memfds) and maps it 2 MiB-
+  aligned (`memory-backend-memfd,align=2M`) to line up with the guest page, which reims-vgpu needs
+  (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
 - Add `-snapshot` to leave the disk untouched. Alternatively, put a `Disk.qcow2` overlay in the VM
   directory: `run-vphone.sh` then writes there and opens `Disk.img` read-only.
 
 Switches for comparisons and bug reports (all default off):
 
-| Switch | Turns off |
-|---|---|
-| `VR_NO_KERNEL_TTBR0=1` | TTBR0_EL1 switches in the kernel |
-| `VR_NO_KERNEL_PERM=1` | the JIT's EL0 SPRR toggles in the kernel |
-| `VR_NO_KERNEL_PT=1` | leaf page-table stores in the kernel |
-| `VR_NO_FAST=1` | the whole shared-area fast path (debugging only: much slower, and it logs stale-table warnings) |
+| Switch                 | Turns off                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------- |
+| `VR_NO_KERNEL_TTBR0=1` | TTBR0_EL1 switches in the kernel                                                                |
+| `VR_NO_KERNEL_PERM=1`  | the JIT's EL0 SPRR toggles in the kernel                                                        |
+| `VR_NO_KERNEL_PT=1`    | leaf page-table stores in the kernel                                                            |
+| `VR_NO_FAST=1`         | the whole shared-area fast path (debugging only: much slower, and it logs stale-table warnings) |
 
 ### Known issues
 
@@ -144,13 +145,13 @@ Switches for comparisons and bug reports (all default off):
 
 The patch adds five KVM capabilities that send work to QEMU instead of the guest:
 
-| Capability | What exits to QEMU |
-|---|---|
-| `KVM_CAP_ARM_HVC_TO_USER` (253) | every `hvc`, with its immediate (GXF/PAC emulation, PSCI) |
-| `KVM_CAP_ARM_IMPDEF_SYSREG_TO_USER` (254) | Apple's own system registers (Op0 3, CRn 11/15) |
-| `KVM_CAP_ARM_FAULT_TO_USER` (255) | fetches from outside guest RAM, stores to write-protected pages |
-| `KVM_CAP_ARM_TIMER_TO_USER` (256) | timer outputs with an in-kernel GIC (Inferno; unused here) |
-| `KVM_CAP_ARM_GIC_SYSREG_TO_USER` (257) | the GICv3 CPU interface (`ICC_*`), with no in-kernel GIC (vphone) |
+| Capability                                | What exits to QEMU                                                |
+| ----------------------------------------- | ----------------------------------------------------------------- |
+| `KVM_CAP_ARM_HVC_TO_USER` (253)           | every `hvc`, with its immediate (GXF/PAC emulation, PSCI)         |
+| `KVM_CAP_ARM_IMPDEF_SYSREG_TO_USER` (254) | Apple's own system registers (Op0 3, CRn 11/15)                   |
+| `KVM_CAP_ARM_FAULT_TO_USER` (255)         | fetches from outside guest RAM, stores to write-protected pages   |
+| `KVM_CAP_ARM_TIMER_TO_USER` (256)         | timer outputs with an in-kernel GIC (Inferno; unused here)        |
+| `KVM_CAP_ARM_GIC_SYSREG_TO_USER` (257)    | the GICv3 CPU interface (`ICC_*`), with no in-kernel GIC (vphone) |
 
 It also adds `KVM_ARM_SET_WRITE_PROTECT`. Capabilities 253–256 and the ioctl match Inferno's ABI
 exactly; 257 is vphone's.

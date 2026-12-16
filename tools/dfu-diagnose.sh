@@ -13,12 +13,18 @@ echo "DFU diagnosis:" >&2
 if pgrep -x qemu-system-aar >/dev/null; then say "QEMU: running"
 else say "QEMU: NOT running${R:+ (see $R/stderr.log, $R/qemu.log)}"; fi
 
-if pgrep -f 'python3 -u tools/vusb-usbip\.py' >/dev/null; then say "USB/IP exporter: running"
+if pgrep -f 'python3 -u .*/?tools/vusb-usbip\.py' >/dev/null; then say "USB/IP exporter: running"
 else say "USB/IP exporter: NOT running${R:+ (see $R/usbip.log)}"; fi
 
 if pgrep -f 'usbip-autoattach\.sh' >/dev/null; then say "attach loop: running"
 else say "attach loop: NOT running (sudo tools/usbip-autoattach.sh)"; fi
-[ -d /sys/bus/platform/drivers/vhci_hcd ] || say "vhci_hcd: not loaded (sudo modprobe vhci-hcd)"
+if [ ! -d /sys/bus/platform/drivers/vhci_hcd ]; then
+  if command -v modinfo >/dev/null 2>&1 && modinfo -k "$(uname -r)" vhci-hcd >/dev/null 2>&1; then
+    say "vhci_hcd: not loaded (sudo modprobe vhci-hcd)"
+  else
+    say "vhci_hcd: module unavailable for kernel $(uname -r) (install matching modules or boot a kernel with CONFIG_USBIP_VHCI_HCD enabled)"
+  fi
+fi
 
 found=0
 for d in /sys/bus/usb/devices/*; do
