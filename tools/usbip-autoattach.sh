@@ -11,7 +11,10 @@
 set -u
 HOST=127.0.0.1
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; }
-modprobe vhci-hcd
+if ! modprobe vhci-hcd; then
+  echo "vhci-hcd is unavailable for kernel $(uname -r); install its matching modules or boot a kernel with CONFIG_USBIP_VHCI_HCD enabled" >&2
+  exit 1
+fi
 # vphone-cli's libirecovery opens the DFU/recovery device itself, as the user, through libusb.
 # Without a rule the attached device is root-only, libirecovery skips it, and recovery-probe
 # times out ("did not enter dfu/recovery mode in time"). Distros that ship libirecovery's own
