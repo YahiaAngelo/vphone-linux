@@ -7,6 +7,9 @@
 #   ./create-vm.sh --trim ...                      # also turn off ~137 background daemons (see below)
 #   ./create-vm.sh --dry-run --device ... --ios ... # print the pipeline, run nothing
 #
+# DISK_GIB sizes a newly created Disk.img in GiB (default 64, range 1..2048);
+# an existing VM keeps its current disk size.
+#
 # The pipeline is vphone-cli's Linux firmware flow (docs/SETUP.md §5) with one
 # state file per VM, so a re-run resumes after an interrupted step. QEMU is
 # only ever STARTED here (the last step, once); this script never stops a VM.
@@ -53,6 +56,11 @@ if [ "$LIST" = 1 ]; then
   done < <(python3 "$J" devices)
   exit 0
 fi
+
+# Fail before the menus, downloads or VM directory creation. Exporting the
+# canonical value also makes the inheritance to make-bundle.py explicit.
+DISK_GIB=$(python3 "$VSETUP_ROOT/lib/disk_size.py") || exit 1
+export DISK_GIB
 
 check_first_boot_caller() {
   local check=${VPHONE_FIRST_BOOT_CHECK:-}
@@ -209,6 +217,7 @@ do_bundle() {
       [ ! -e "$VM/$file" ] || die "refusing to replace the partial VM bundle: $VM/$file"
     done
   fi
+  log "  creating a sparse ${DISK_GIB} GiB Disk.img (DISK_GIB; existing disks keep their size)"
   dry python3 "$VSETUP_ROOT/lib/make-bundle.py" "$VM" "$DEVICE" "$SCALE"
   dry cp "$VSETUP_SRC/OpenAVB/OpenAVB.bin" "$VM/OpenAVB.bin"
   dry cp "$VSETUP_SRC/OpenSEP/OpenSEP.bin" "$VM/OpenSEP.bin"

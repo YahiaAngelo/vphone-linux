@@ -21,6 +21,7 @@ bash "$VSETUP_ROOT/test/display-density.sh" || status=1
 "$VSETUP_ROOT/create-vm.sh" --list >/dev/null || status=1
 "$VSETUP_ROOT/test/cfw-work-parent.sh" || status=1
 bash "$VSETUP_ROOT/test/release-bundle.sh" || status=1
+bash "$VSETUP_ROOT/test/disk-gib.sh" || status=1
 "$VSETUP_ROOT/test/run-vphone-gdb.sh" || status=1
 "$VSETUP_ROOT/test/vphone-caller-env.sh" || status=1
 bash "$VSETUP_ROOT/test/first-boot-qmp.sh" || status=1

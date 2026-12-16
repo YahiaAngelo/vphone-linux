@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write an empty vphone CLI VM bundle: config.plist (schemaVersion 2, a fresh
-ECID), ecid, an empty 64G Disk.img, a blank nvram.bin and SEPStorage, and the
+ECID), ecid, an empty Disk.img (64 GiB default), a blank nvram.bin and SEPStorage, and the
 OpenAVB/OpenSEP boot ROMs. With a blank nvram, OpenAVB drops into DFU — the
 state a restore starts from.
 
@@ -8,13 +8,23 @@ Usage: make-bundle.py <vm-dir> [DEVICE_ID]  — the device's own screen comes
 from data/compatibility.json (devices[].screen = [w, h, ppi, scale]);
 the default stays the iPhone17,3's 1290x2796.
 
-Value ZERO_DISK=1 skips truncating Disk.img (dry-run validation)."""
+DISK_GIB sets the new Disk.img size in GiB (default 64, range 1..2048).
+ZERO_DISK=0 skips truncating the image files (dry-run validation)."""
 import json
 import os
 import plistlib
 import sys
 import uuid
 from pathlib import Path
+
+# Also work with `python3 -I`, which does not put the script directory on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from disk_size import parse_disk_gib
+
+try:
+    disk_gib = parse_disk_gib(os.environ.get("DISK_GIB"))
+except ValueError as exc:
+    sys.exit(f"make-bundle.py: error: {exc}")
 
 vm = sys.argv[1]
 device = sys.argv[2] if len(sys.argv) > 2 else "iPhone17,3"
@@ -55,7 +65,7 @@ open(os.path.join(vm, "ecid"), "w").write("0x%x\n" % ecid)
 
 if os.environ.get("ZERO_DISK", "") != "0":
     # sparse placeholders (truncate costs nothing but needs the fs though)
-    for name, size in (("Disk.img", 64 * 2**30),
+    for name, size in (("Disk.img", disk_gib * 2**30),
                        ("nvram.bin", 33570816),
                        ("SEPStorage", 512 * 1024)):
         with open(os.path.join(vm, name), "wb") as f:

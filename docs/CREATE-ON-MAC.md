@@ -79,14 +79,15 @@ vphone-cli keeps machines under `~/.vphone/machines/<name>/` by default (or in t
 
 | File | What it is |
 |---|---|
-| `Disk.img` | the 64 GB root disk (sparse) |
+| `Disk.img` | the root disk (64 GiB by default; a Linux-created bundle can choose its size with `DISK_GIB`), sparse |
 | `nvram.bin` | Virtualization.framework's auxiliary storage: a 16 KiB header, then the firmware store the boot ROM reads |
 | `AVPBooter.vresearch1.bin` or `OpenAVB.bin` | the AP boot ROM (`config.plist`'s `romImages` names it) |
 | `AVPSEPBooter.vresearch1.bin` or `OpenSEP.bin` | the SEP boot ROM |
 | `SEPStorage` | the SEP's persistent storage (512 KiB) |
 | `config.plist` | the machine's configuration: screen size, machine identifier, ROM names |
 
-Copy the bundle **sparse**, for example with `rsync -aS`. A plain copy writes all 64 GB.
+Copy the bundle **sparse**, for example with `rsync -aS`. A plain copy writes the whole disk size
+(64 GiB by default).
 
 Then add the files vphone-linux reads that vphone-cli does not write:
 
