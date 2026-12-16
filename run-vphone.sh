@@ -8,7 +8,8 @@
 # (AVPBooter.vresearch1.bin, AVPSEPBooter.vresearch1.bin), plus a file
 # "ecid" with the machine's ECID in hex (from its machineIdentifier).
 #
-# Env: QEMU, SMP (AP cores, default 8), MEM (default 8G), GFX=1 to attach the
+# Env: QEMU, ACCEL (tcg, or kvm on an Apple Silicon host), SMP (AP cores, default 8),
+#      MEM (default 8G), GFX=1 to attach the
 #      reims-vgpu paravirtual GPU, WINDOW=1 for its own window (with a button bar;
 #      TOOLBAR=0 for none), REIMS_VGPU_WINDOW_CONTROL to override its control socket, LOG (-D file),
 #      DFLAGS (-d flags), TRACE (-trace pattern), GDB=<port> to wait for gdb,
@@ -40,17 +41,34 @@ machine="vresearch101,ecid=$ecid,sep-rom=$VM/$seprom_name"
 # TB_SIZE: the TCG code cache in MiB (default 2048, x86-64's limit). An iOS guest keeps ~1.3M
 # translated blocks live at ~18x expansion: the default 1 GiB filled every ~3.5 minutes (14 full
 # flushes in 49 minutes), and every flush retranslates everything the guest runs next.
+# ACCEL=kvm: run the AP cores natively on an Apple Silicon host (Asahi/Omarchy-M) with the
+# linux-aurora-kvm kernel (docs/KVM.md); QEMU keeps the guest's GICs (kernel-irqchip=off).
+if [ "${ACCEL:-tcg}" = kvm ]; then
+  accel=(-accel kvm,kernel-irqchip=off)
+else
+  accel=(-accel "tcg,tb-size=${TB_SIZE:-2048}")
+fi
+# A VM dir with a Disk.qcow2 (an overlay over Disk.img, `qemu-img create -f qcow2 -F raw -b ...`)
+# writes the guest's disk there and leaves Disk.img untouched: the firmware reads Disk.img
+# read-only (a qcow2 may be opened once only), and the root disk is the overlay.
+if [ -f "$VM/Disk.qcow2" ]; then
+  disk_pflash=(-drive "file=$VM/Disk.img,if=pflash,format=raw,readonly=on,file.locking=off")
+  disk_root=(-drive "file=$VM/Disk.qcow2,if=none,id=root-pci,format=qcow2")
+else
+  disk_pflash=(-drive "file=$VM/Disk.img,if=pflash,format=raw,file.locking=off")
+  disk_root=(-drive "file=$VM/Disk.img,if=none,id=root-pci,format=raw,file.locking=off")
+fi
 args=(
-  -accel "tcg,tb-size=${TB_SIZE:-2048}"
+  "${accel[@]}"
   -smp "$SMP,maxcpus=$((SMP + 1))" -m "$MEM"
   -bios "$VM/$rom_name"
   # nvram.bin is Virtualization.framework aux storage: a 16 KiB header, then
   # the firmware store (HUFA) AVPBooter reads through the backdoor device
   -drive "file=$VM/nvram.bin,if=pflash,format=raw,offset=16384,file.locking=off"
-  -drive "file=$VM/Disk.img,if=pflash,format=raw,file.locking=off"
+  "${disk_pflash[@]}"
   # The firmware backdoor reads this disk during boot; XNU also expects the
   # root APFS disk to be present as an Apple VirtIO PCI storage device.
-  -drive "file=$VM/Disk.img,if=none,id=root-pci,format=raw,file.locking=off"
+  "${disk_root[@]}"
   # Virtualization.framework also exposes the auxiliary storage as an "aux"
   # virtio-blk device; the RestoreOS builds its IONVRAM service from it. Like the pflash, it
   # starts past the 16 KiB aux-storage header: without the offset the restore writes the
@@ -92,17 +110,25 @@ PY
     )
     args+=(-global "apple-gfx-mmio.pixels-per-inch=$gfx_ppi")
   fi
-  # A shared file mapping aligned past the guest's 16 KiB pages: reims-vgpu's
-  # per-task processes map guest RAM in whole guest pages (memfd has no align)
-  # The guest's RAM lives in /dev/shm (a tmpfs, by default half the host's RAM). If it fills
-  # up, the guest's next new page kills QEMU with SIGBUS and no message: check first.
-  need=$(numfmt --from=iec "$MEM") shm=$(( $(stat -f -c '%a * %S' /dev/shm) ))
-  if [ "$need" -gt "$shm" ]; then
-    echo "run-vphone.sh: /dev/shm has $(numfmt --to=iec "$shm") free, the guest's RAM needs $MEM." >&2
-    echo "  Free it up (other VMs, browsers), or enlarge it: sudo mount -o remount,size=12G /dev/shm" >&2
-    exit 1
+  # On a 16 KiB-page host (Apple Silicon) the guest's pages are the host's, so the RAM can be a
+  # sealed memfd, which udmabuf takes: the GPU imports its pages as dma-bufs there, as Asahi's
+  # Vulkan driver imports no host pointer. Elsewhere it lives in /dev/shm.
+  if [ "$(getconf PAGESIZE)" -ge 16384 ]; then
+    ram_backend="memory-backend-memfd,id=ram0,size=$MEM,share=on,seal=on"
+  else
+    # A shared file mapping aligned past the guest's 16 KiB pages: reims-vgpu's
+    # per-task processes map guest RAM in whole guest pages (memfd has no align).
+    # The guest's RAM lives in /dev/shm (a tmpfs, by default half the host's RAM). If it fills
+    # up, the guest's next new page kills QEMU with SIGBUS and no message: check first.
+    need=$(numfmt --from=iec "$MEM") shm=$(( $(stat -f -c '%a * %S' /dev/shm) ))
+    if [ "$need" -gt "$shm" ]; then
+      echo "run-vphone.sh: /dev/shm has $(numfmt --to=iec "$shm") free, the guest's RAM needs $MEM." >&2
+      echo "  Free it up (other VMs, browsers), or enlarge it: sudo mount -o remount,size=12G /dev/shm" >&2
+      exit 1
+    fi
+    ram_backend="memory-backend-file,id=ram0,size=$MEM,mem-path=/dev/shm,share=on,align=2M"
   fi
-  args+=(-object "memory-backend-file,id=ram0,size=$MEM,mem-path=/dev/shm,share=on,align=2M"
+  args+=(-object "$ram_backend"
          -global "apple-gfx-mmio.resolution=$GFX_RES"
          -global "apple-gfx-mmio.process-isolation=${GFX_ISOLATION:-on}")
   export REIMS_VGPU_WINDOW=${WINDOW:-0}
