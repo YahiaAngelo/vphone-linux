@@ -27,6 +27,7 @@ bash "$VSETUP_ROOT/test/disk-gib.sh" || status=1
 bash "$VSETUP_ROOT/test/first-boot-qmp.sh" || status=1
 bash "$VSETUP_ROOT/test/cli-source-ref.sh" || status=1
 bash "$VSETUP_ROOT/test/vphone-cli.sh" || status=1
+bash "$VSETUP_ROOT/test/patch-resume.sh" || status=1
 
 # dry-run sanity for the reference pairing
 VSETUP_SRC=/tmp/vs-src VSETUP_RELEASE=/tmp/vs-rel VSETUP_DEVICES=/tmp/vs-dev \
