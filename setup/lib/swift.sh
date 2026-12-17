@@ -37,7 +37,15 @@ swiftly_platform() {
     *" fedora "*) echo fedora41; return ;;
   esac
   case " $like " in
-    *" ubuntu "*) echo ubuntu24.04 ;;    # Mint, Pop!_OS...: their VERSION_ID is not Ubuntu's
+    *" ubuntu "*)
+      # Mint, Pop!_OS, Zorin...: VERSION_ID is their own (Mint 22) or Ubuntu's (Pop!_OS 26.04),
+      # but all name the Ubuntu base in UBUNTU_CODENAME. Unknown names get the 24.04 build.
+      case $(os_release UBUNTU_CODENAME) in
+        jammy) echo ubuntu22.04 ;;
+        noble|oracular|plucky|questing) echo ubuntu24.04 ;;
+        resolute) echo ubuntu26.04 ;;
+        *) echo ubuntu24.04 ;;
+      esac ;;
     *" debian "*) echo debian13 ;;
     *" rhel "*|*" centos "*) echo ubi9 ;;   # RHEL 9's glibc is too old for the Fedora build
     *" fedora "*) echo fedora41 ;;
