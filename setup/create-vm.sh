@@ -86,12 +86,21 @@ IFS=$'\t' read -r PAIR_IPSW PAIR_CLOUDOS PAIR_PRESET PAIR_BUILD PAIR_LINUX \
   PAIR_MAC PAIR_MACBUILDER PAIR_NOTE <<< "$PAIR_JSON"
 export PAIR_IPSW PAIR_MAC   # both flags render in the menus
 
-if [ "$PAIR_MACBUILDER" = 1 ] && [ -z "${VPHONE_KMUTIL_SSH:-}" ]; then
-  die "$DEVICE $IOS (cloudOS $PAIR_CLOUDOS) is kernel-first iOS 18: the kernelcache mix
-     must be linked by a macOS kmutil before Linux can boot it. Set
-     VPHONE_KMUTIL_SSH=user@host to a Mac or macOS VM on macOS 15 or 26.0-26.3 with
-     Remote Login, ssh keys and passwordless sudo (an ~/.ssh/config Host alias with
-     ProxyJump works), then run this again."
+if [ "$PAIR_MACBUILDER" = 1 ]; then
+  # Kernel-first iOS 18: vphone-kcbuild (linux-kcbuild/, dyld's open-source kernel collection
+  # builder) links the kernelcache mix here; VPHONE_KMUTIL_SSH links it on a Mac instead.
+  if [ -z "${VPHONE_KMUTIL_SSH:-}" ]; then
+    KCBUILD=${VPHONE_KCBUILD:-$(command -v vphone-kcbuild || true)}
+    [ -n "$KCBUILD" ] || [ ! -x "$VSETUP_SRC/linux-kcbuild/out/vphone-kcbuild" ] || KCBUILD=$VSETUP_SRC/linux-kcbuild/out/vphone-kcbuild
+    [ -n "$KCBUILD" ] || die "$DEVICE $IOS (cloudOS $PAIR_CLOUDOS) is kernel-first iOS 18: its kernelcache mix is linked
+     by vphone-kcbuild (build it once: ./linux-kcbuild/build.sh, or set VPHONE_KCBUILD=<path>),
+     or by a macOS kmutil: VPHONE_KMUTIL_SSH=user@host names a Mac or macOS VM on macOS 15 or
+     26.0-26.3 with Remote Login, ssh keys and passwordless sudo."
+    export VPHONE_KCBUILD=$KCBUILD
+  fi
+  # iOS 18's paravirtual GPU driver panics the kernel when its device is missing (IOGPU::stop
+  # releases a NULL allocation name), so its restore and SSH ramdisk boot with the GPU attached.
+  export GFX=${GFX:-1}
 fi
 if [ "$PAIR_LINUX" = 0 ] && [ "$DRY" = 0 ]; then
   warn "This pairing is macOS-tested but NOT yet verified on Linux: it is under test."
@@ -275,6 +284,14 @@ do_gpu_driver() {
 
 do_prepare() {
   local gpu_bundle
+  # iOS 18 (kernel-first) pairings name `minimal`, which reseals the system with Apple's seal tool,
+  # a macOS binary: on Linux they take `standard`. Its txm-cfw-executable_remap has no site in iOS
+  # 18's TXM (fw patch would stop on "patch site not found"), so the ad-hoc-signed SSH-ramdisk and
+  # cfw tools are admitted by txm-exp-precheck_admission instead (checked on 18.6).
+  if [ "$PAIR_MACBUILDER" = 1 ]; then
+    dry "$VC" fw set-patches -l "$VSETUP_DEVICES" "$NAME" --preset standard \
+        --allow txm-exp-precheck_admission --block txm-cfw-executable_remap
+  fi
   gpu_bundle=$(find_gpu_bundle) || gpu_bundle=${GPU_DRIVER_BUNDLE:-$VSETUP_RELEASE/AppleParavirtGPUMetalIOGPUFamily.bundle}
   [ "$DRY" = 1 ] || [ -d "$gpu_bundle" ] || die "GPU driver bundle not found. Re-run ./setup/create-vm.sh (its gpu-driver step extracts it), or
      • copy one to $VSETUP_RELEASE/AppleParavirtGPUMetalIOGPUFamily.bundle,

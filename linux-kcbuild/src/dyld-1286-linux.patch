@@ -1,0 +1,26 @@
+diff --git a/mach_o/LinkerOptimizationHints.cpp b/mach_o/LinkerOptimizationHints.cpp
+index f18535f..73fbeb8 100644
+--- a/mach_o/LinkerOptimizationHints.cpp
++++ b/mach_o/LinkerOptimizationHints.cpp
+@@ -122,7 +122,7 @@ static Error validFPAC(const char* name, std::span<const uint64_t> addrs,
+ Error LinkerOptimizationHints::valid(std::span<const MappedSegment> segments, uint64_t loadAddress) const
+ {
+ 
+-    return std::move(lohErr);
++    return Error::none();
+ }
+ 
+ } // namespace mach_o
+diff --git a/mach_o/Universal.cpp b/mach_o/Universal.cpp
+index 758f89d..3b7c3ec 100644
+--- a/mach_o/Universal.cpp
++++ b/mach_o/Universal.cpp
+@@ -78,7 +78,7 @@ Error Universal::valid(uint64_t fileSize) const
+     // 32-bit FAT file must fit n+1 slice headers to possbily account for the past-end arm64 slice.
+     // Theoretically a 32-bit FAT file that fits only n slice headers could be valid too, but that'd be a file with empty slices, so we can ignore that.
+     const uint32_t archHeadersSize = (isFat64 ? (sliceCount * sizeof(fat_arch_64)) : ((sliceCount + 1) * sizeof(fat_arch)));
+-    if ( greaterThanAddOrOverflow(sizeof(fat_header), archHeadersSize, fileSize) )
++    if ( greaterThanAddOrOverflow((uint64_t)sizeof(fat_header), (uint64_t)archHeadersSize, fileSize) )
+         return Error("slice headers extend beyond end of file");
+ 
+     struct SliceRange { uint64_t start; uint64_t end; };
