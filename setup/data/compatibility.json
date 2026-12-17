@@ -221,9 +221,10 @@
       "cloudOS": "18.6-22G86",
       "preset": "minimal",
       "extraPatches": [],
-      "linuxTested": false,
+      "linuxTested": true,
       "macTested": true,
-      "requiresMacBuilder": true
+      "requiresMacBuilder": true,
+      "note": "Verified end to end on Linux with setup/create-vm.sh (restore, SSH-ramdisk CFW, first boot, Home screen) at 1x. The kernelcache is linked by vphone-kcbuild (linux-kcbuild/); the preset is standard with txm-exp-precheck_admission (minimal needs the macOS seal tool)."
     },
     {
       "device": "iPhone11,6",

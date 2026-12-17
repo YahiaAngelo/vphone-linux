@@ -27,6 +27,7 @@ linux-create/Sources/
 /OpenSEP/
 /guest-resources
 /kernelcache_recipes
+/linux-kcbuild/out/
 /.build/
 /vphone-cli/
 /cpu-tree/
