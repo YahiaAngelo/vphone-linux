@@ -5,11 +5,13 @@ Problems seen while developing vphone-linux, and their fixes. Setup steps are in
 **The VM runs old GPU code after a reims-vgpu change.** QEMU links `libreims_vgpu.a` statically. Run
 `ninja -C qemu/build qemu-system-aarch64` after every `make -C reims-vgpu`.
 
-**"task N not created", "Trying to restart GPU" loops.** reims-vgpu's per-process GPU tasks map guest
-RAM in whole guest pages, so the RAM must be a shared file mapping aligned to 2 MiB. With `GFX=1` the
-launcher sets this up (`memory-backend-file,mem-path=/dev/shm,share=on,align=2M`). Check that
-`/dev/shm` has room for `MEM`. Keep `GFX_ISOLATION=on` (the default): local GPU tasks cannot serve
-iOS's 256 GiB user tasks.
+**"task N not created", "Trying to restart GPU" loops.** reims-vgpu's isolated GPU tasks need the
+guest's RAM host-mapped on whole guest pages (iOS's 16 KiB granule), or no task is created and
+SpringBoard never starts. With `GFX=1` the launcher maps RAM from a sealed memfd
+(`memory-backend-memfd,share=on,seal=on,align=2M`); the seal lets udmabuf import it (RADV takes
+guest pages only as dma-bufs), and 2 MiB is a multiple of the guest page. Check the mapping with
+`grep 'memory-backend-memfd' /proc/$(pgrep -x qemu-system-aar)/maps`. Keep `GFX_ISOLATION=on` (the
+default): local GPU tasks cannot serve iOS's 256 GiB user tasks.
 
 **A GPU task process uses llvmpipe.** Each GPU task process must use the same Vulkan device as QEMU.
 The launcher sets `VK_DRIVER_FILES` to NVIDIA's ICD. On other GPUs, set `VK_DRIVER_FILES` to your
@@ -126,6 +128,10 @@ vphone-cli's libirecovery, running as your user, cannot open it and skips it. Th
 version's plain `MODE=` was undone that way: `ls -l /dev/bus/usb/*/*` showed the Apple device
 `crw-rw-r--` root). Restart an attach loop started from an older checkout
 (`sudo pkill -f usbip-autoattach.sh`, then `sudo tools/usbip-autoattach.sh`).
+If `usbip-autoattach.sh` reports that `vhci-hcd` is unavailable, the running kernel lacks that
+module: install its matching modules or boot a kernel with `CONFIG_USBIP_VHCI_HCD` enabled. If the
+exporter log says `USB device discovered: 05ac:1227` but no device attaches, the guest did reach
+DFU; the host's VHCI module is the blocker.
 
 **`Error: Unsupported Linux platform` while setup installs Swift.** swiftly recognises only the
 exact releases it lists (Fedora 39/41, Ubuntu 22.04/24.04/26.04, Debian 12/13, UBI 9...), so its
@@ -155,15 +161,23 @@ holds 127.0.0.1:3240 for a VM that is gone. The current `dfu-up.sh` stops every 
 **`ERROR the SSH ramdisk did not answer in 30 min`** (the cfw step). Every 5 minutes the wait
 prints what it sees: the Apple USB devices on the host, the devices usbmuxd knows, ssh's last error
 and the guest's last serial line. Read them in that order:
+
 - No `05ac:12a8` on the host: the ramdisk has not booted, or the attach loop missed it. Check that
   `sudo tools/usbip-autoattach.sh` is still running (`/tmp/vphone-usbip-autoattach.log` should end
   with `05ac:12a8` attached) and the end of `VM/.runs-sshrd/serial.log`.
 - `05ac:12a8` attached but usbmuxd lists nothing: the 32 KiB usbmuxd is not the one running.
   Run `sudo tools/usbmuxd-32k.sh` again and read `/tmp/usbmuxd-32k.log`.
 - usbmuxd lists it but ssh fails: the error is in `VM/.runs-sshrd/ssh-wait.log`.
-`fw patch's manifest refresh failed after patching TXM; continuing` just before it is expected and
-harmless: `restore-tree-mode.sh` sets those digests itself. A re-run stops the QEMU an earlier
-attempt left behind.
+  `fw patch's manifest refresh failed after patching TXM; continuing` just before it is expected and
+  harmless: `restore-tree-mode.sh` sets those digests itself. A re-run stops the QEMU an earlier
+  attempt left behind.
+
+**`the APFS driver is not loaded` and `.build/linux-apfs-rw/apfs.ko is missing`** (the cfw step).
+Build the module for the running kernel with `./setup/setup.sh build`, then rerun VM creation; it
+resumes at the failed step. Rebuild after changing or updating the kernel (out-of-tree modules must
+match it). If the build rejects Clang-only flags (`-fms-anonymous-structs`) or GNU ld says
+`unrecognised emulation mode: llvm`, the kernel was built with Clang/LLD; `setup.sh` picks the
+matching Clang and LLD.
 
 **The first boot's window disappears and setup keeps waiting for vphoned.** QEMU stopped. The guest's
 RAM is a file in `/dev/shm`, a tmpfs that holds half the host's RAM by default: when it fills, QEMU
