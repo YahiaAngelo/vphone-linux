@@ -30,7 +30,7 @@ let package = Package(
         .target(name: "AppleArchive", dependencies: ["System"], path: "Shims/AppleArchive"),
         .target(name: "System", path: "Shims/System"),
         .target(name: "LinuxSys", path: "Shims/LinuxSys"),
-        .target(name: "VLDarwin", dependencies: ["LinuxSys"], path: "Shims/VLDarwin"),
+        .target(name: "VLDarwin", dependencies: ["LinuxSys", "VLCompression"], path: "Shims/VLDarwin"),
         .target(name: "VLCompression", path: "Shims/VLCompression",
                 linkerSettings: [.linkedLibrary("lzfse"), .linkedLibrary("z"), .linkedLibrary("lzma")]),
         .target(name: "VLCoreGraphics", path: "Shims/VLCoreGraphics"),

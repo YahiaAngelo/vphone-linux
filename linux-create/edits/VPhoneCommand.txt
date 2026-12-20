@@ -18,4 +18,3 @@ Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func installSignedDaemonC
 Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func configuredGuestDevice/func configuredGuestDevice/
 Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func guestDevice/func guestDevice/
 Firmware/VPhoneCustomFirmwareInstaller.swift	s/private func stageBoardDeviceTree/func stageBoardDeviceTree/
-Host/VPhoneHostAutomationProbe.swift	/var noSigPipe/,/^        \}$/d
