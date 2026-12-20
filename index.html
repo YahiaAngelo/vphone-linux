@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vphone-linux: Run a virtual iPhone on Linux</title>
+  <meta name="description" content="Boot a virtual iPhone (iOS 26 and 27) on a Linux PC, an Apple Silicon Mac running Linux, or Windows 11 under WSL2. QEMU, a paravirtual GPU and Metal-to-Vulkan translation. No Mac required.">
+  <meta name="theme-color" content="#08090b">
+  <link rel="canonical" href="https://yahiaangelo.github.io/vphone-linux/">
+  <meta property="og:title" content="vphone-linux: Run a virtual iPhone on Linux">
+  <meta property="og:description" content="iOS on Linux with QEMU, reims-vgpu and metal2vulkan. Create the VM and boot it, no Mac required.">
+  <meta property="og:image" content="https://yahiaangelo.github.io/vphone-linux/assets/og.png">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>document.documentElement.classList.add("js")</script>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><span class="brand-mark"></span>vphone-linux</a>
+    <div class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#platforms">Platforms</a>
+      <a href="guide.html">Guide</a>
+    </div>
+    <a class="nav-cta" href="https://github.com/YahiaAngelo/vphone-linux">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="hero-bg"></div>
+  <div class="hero-glow"></div>
+  <div class="wrap">
+    <div>
+      <a class="eyebrow reveal" href="https://github.com/YahiaAngelo/vphone-linux/releases"><b>v0.6</b> Apple Silicon support with KVM →</a>
+      <h1 class="reveal">A virtual iPhone,<br><span class="grad">running on Linux.</span></h1>
+      <p class="lede reveal">vphone-linux boots a real iOS VM on a Linux PC, with the GPU, touch and your own apps working.
+        It can also create the VM from Apple's published firmware, so you don't need a Mac.</p>
+      <div class="hero-actions reveal">
+        <a class="btn btn-primary" href="guide.html">
+          Get started
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/YahiaAngelo/vphone-linux">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+          View source
+        </a>
+      </div>
+      <div class="hero-meta reveal">
+        <span><i></i>iOS 26.6 · 27.0 · 27.1</span>
+        <span><i></i>x86_64 · Apple Silicon · WSL2</span>
+        <span><i></i>MIT licensed</span>
+      </div>
+    </div>
+
+    <div class="phone-stage reveal">
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="island"></div>
+          <img class="on" src="assets/img/lock-screen.webp" alt="Lock screen">
+          <img src="assets/img/home-screen.webp" alt="Home screen with widgets" loading="lazy">
+          <img src="assets/img/maps.webp" alt="Maps" loading="lazy">
+          <img src="assets/img/calendar.webp" alt="Calendar" loading="lazy">
+        </div>
+        <div class="phone-glare"></div>
+        <div class="dots"></div>
+        <div class="phone-host"><em>●</em> qemu-system-aarch64 -M vresearch101</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="divider"></div>
+
+<section id="how">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <div class="kicker">How it works</div>
+      <h2>From the guest's Metal to your GPU's Vulkan.</h2>
+      <p>vphone-linux boots the same VM bundle that <a href="https://github.com/Lakr233/vphone-cli">vphone-cli</a> runs on a Mac,
+        on Apple's <code style="font-family:var(--mono);font-size:.9em">vresearch101</code> platform, and uses no Apple code at run time.
+        Three open-source parts make it work, and this repository connects them.</p>
+    </div>
+
+    <div class="pipeline reveal">
+      <div class="stage">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 5h4"/></svg></div>
+        <div class="tag">guest</div>
+        <h3>iOS</h3>
+        <p>The full boot chain: iBoot, SPTM/TXM, XNU and sepOS, with apps drawing through Metal.</p>
+      </div>
+      <div class="stage" style="--d:.3s">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></div>
+        <div class="tag">machine</div>
+        <h3>QEMU</h3>
+        <p>A <code>vresearch101</code> machine and an <code>apple-gxf</code> CPU, running under TCG on x86 or KVM on Apple Silicon.</p>
+      </div>
+      <div class="stage" style="--d:.6s">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="2"/></svg></div>
+        <div class="tag">paravirtual GPU</div>
+        <h3>reims-vgpu</h3>
+        <p>Implements Apple's ParavirtualizedGraphics protocol on the host. It is linked statically into QEMU.</p>
+      </div>
+      <div class="stage" style="--d:.9s">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></div>
+        <div class="tag">shader translation</div>
+        <h3>metal2vulkan</h3>
+        <p>Translates Metal AIR into Vulkan SPIR-V, along with the rest of the guest's GPU commands.</p>
+      </div>
+      <div class="stage host" style="--d:1.2s">
+        <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h4v4H6zM14 10h4M14 14h4"/></svg></div>
+        <div class="tag">host</div>
+        <h3>Your GPU</h3>
+        <p>Any Vulkan driver. NVIDIA is tested, and WSL2 uses lavapipe, which renders on the CPU.</p>
+      </div>
+    </div>
+    <div class="pipe-labels"><span>arm64e guest</span><span>Linux host</span></div>
+  </div>
+</section>
+
+<section id="features" style="padding-top:40px">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <div class="kicker">What works</div>
+      <h2>A complete iPhone, not a mock-up.</h2>
+      <p>It runs the real iOS, from the lock screen to the apps. Here is what works today.</p>
+    </div>
+    <div class="features reveal">
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <h3>Full secure boot</h3>
+        <p>OpenAVB, iBoot, SPTM/TXM, XNU and sepOS on an emulated SEP, plus the encrypted Data volume.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg>
+        <h3>GPU accelerated</h3>
+        <p>SpringBoard, widgets, Control Center, Maps and Photos are drawn by Metal on your host GPU. Scrolling Settings runs at about 60 fps.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11V5a2 2 0 1 1 4 0v5"/><path d="M13 10V8a2 2 0 1 1 4 0v4"/><path d="M17 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-1a7 7 0 0 1-6-3l-2.6-4.4a2 2 0 0 1 3.4-2L9 15"/></svg>
+        <h3>Touch and buttons</h3>
+        <p>iOS sees a USB touchscreen as the built-in digitizer. The window has a button bar with Home, Lock, Volume and Screenshot.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20"/><rect x="2" y="4" width="20" height="16" rx="3"/></svg>
+        <h3>iPhone Duo</h3>
+        <p>The foldable runs iOS 27.1 with its cover and inner display. The Fold button opens it and turns the window landscape.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+        <h3>Build your own apps</h3>
+        <p>Build with <a href="https://github.com/xtool-org/xtool">xtool</a> on Linux, then install and launch in about 3 s. You don't need an Apple ID or signing.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+        <h3>No Mac required</h3>
+        <p>It downloads Apple's IPSWs, restores over USB/IP, installs the custom firmware and boots to the home screen, all on Linux.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="gallery" style="padding-top:40px">
+  <div class="wrap">
+    <div class="gallery reveal">
+      <div class="shot"><img src="assets/img/lock-screen.webp" alt="Lock screen" loading="lazy"></div>
+      <div class="shot"><img src="assets/img/home-screen.webp" alt="Home screen with widgets" loading="lazy"></div>
+      <div class="shot"><img src="assets/img/maps.webp" alt="Maps" loading="lazy"></div>
+      <div class="shot"><img src="assets/img/calendar.webp" alt="Calendar" loading="lazy"></div>
+    </div>
+    <p class="caption reveal">iOS 27.0.1 on an iPhone 16 Pro at 2x, running on a Fedora PC with an NVIDIA GPU. The VM was created with <code style="font-family:var(--mono)">setup/create-vm.sh</code>.</p>
+
+    <div class="duo-wrap reveal">
+      <div class="duo-text">
+        <div class="kicker">iPhone Duo</div>
+        <h2 style="font-size:36px">Fold it open.</h2>
+        <p>The iPhone Duo (iPhone19,4, iOS 27.1) runs with both its cover and its inner display. Press Fold in the window's button bar and the window turns landscape.</p>
+      </div>
+      <div class="duo">
+        <figure><img src="assets/img/window-duo-closed.webp" alt="iPhone Duo closed, with the window's button bar" loading="lazy"><figcaption>Closed, with the button bar</figcaption></figure>
+        <figure><img src="assets/img/window-duo-open.webp" alt="iPhone Duo unfolded" loading="lazy"><figcaption>Unfolded</figcaption></figure>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<section id="platforms">
+  <div class="wrap">
+    <div class="section-head reveal">
+      <div class="kicker">Platforms</div>
+      <h2>Runs where you work.</h2>
+      <p>The same two setup scripts work on all three hosts. They detect your environment and adjust.</p>
+    </div>
+    <div class="platforms reveal">
+      <div class="platform">
+        <span class="badge">TCG emulation</span>
+        <h3>Linux PC (x86_64)</h3>
+        <p>The main target. The guest's arm64e code runs under QEMU's TCG, tuned for this workload.</p>
+        <ul>
+          <li><span>Distros</span><b>Fedora · Arch · Debian · Ubuntu</b></li>
+          <li><span>GPU</span><b>Vulkan (NVIDIA tested)</b></li>
+          <li><span>Unlocks in</span><b>~2–3 min</b></li>
+        </ul>
+      </div>
+      <div class="platform">
+        <span class="badge native">Native · KVM</span>
+        <h3>Apple Silicon + Linux</h3>
+        <p>On a Mac running Asahi or Omarchy-M, the guest runs natively under KVM with a patched kernel.</p>
+        <ul>
+          <li><span>Tested on</span><b>M1 Pro, 16 GB</b></li>
+          <li><span>Safari JIT</span><b>Works</b></li>
+          <li><span>Boot to home</span><b>~1 min</b></li>
+        </ul>
+      </div>
+      <div class="platform">
+        <span class="badge">WSL2 · lavapipe</span>
+        <h3>Windows 11</h3>
+        <p>Runs inside WSL2 and shows its window through WSLg. Metal is rendered on the CPU by Mesa's lavapipe.</p>
+        <ul>
+          <li><span>Distro</span><b>Ubuntu 26.04</b></li>
+          <li><span>Window</span><b>WSLg</b></li>
+          <li><span>Best scale</span><b>1x</b></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="quick" style="padding-top:40px">
+  <div class="wrap quick">
+    <div class="reveal">
+      <div class="kicker">Quick start</div>
+      <h2>Two commands to an iPhone.</h2>
+      <ol class="steps">
+        <li><div><b>Set up</b><span>Installs dependencies and builds QEMU, the GPU stack and the firmware tools. You can re-run it safely.</span></div></li>
+        <li><div><b>Create</b><span>Choose a device and iOS version. It downloads, restores, patches and boots the VM.</span></div></li>
+        <li><div><b>Use</b><span><code style="font-family:var(--mono);font-size:.9em">./vphone</code> starts the VM, waits until it is unlocked and opens the window.</span></div></li>
+      </ol>
+      <a class="btn btn-ghost" href="guide.html">Read the full guide →</a>
+    </div>
+    <div class="terminal reveal">
+      <div class="term-bar"><i></i><i></i><i></i><span>~/vphone-linux</span><button class="copy" data-copy="#term">Copy</button></div>
+      <div class="term-body" id="term"
+        data-text="git clone https://github.com/YahiaAngelo/vphone-linux.git && cd vphone-linux&#10;./setup/setup.sh&#10;./setup/create-vm.sh"
+        data-lines='[
+          {"k":"cmd","t":"git clone https://github.com/YahiaAngelo/vphone-linux.git && cd vphone-linux"},
+          {"k":"cmd","t":"./setup/setup.sh"},
+          {"k":"c","t":"# deps → sources → build → release"},
+          {"k":"out","t":"✓ QEMU, reims-vgpu, metal2vulkan and vphone-cli tooling built"},
+          {"k":"cmd","t":"./setup/create-vm.sh"},
+          {"k":"c","t":"# iPhone17,3 · iOS 27.0.1 · linux-tested"},
+          {"k":"out","t":"✓ restored · CFW installed · booted · unlocked"}
+        ]'></div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:24px">
+  <div class="wrap">
+    <div class="cta reveal">
+      <h2>Ready to boot iOS on Linux?</h2>
+      <p>You need a Vulkan GPU, 16 GB of RAM and about 100 GB of free disk space. The guide covers the rest.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="guide.html">Open the guide</a>
+        <a class="btn btn-ghost" href="https://github.com/YahiaAngelo/vphone-linux/releases">Releases</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="./" style="margin-bottom:14px"><span class="brand-mark"></span>vphone-linux</a>
+      <p class="legal">This project contains no Apple software and does not ship firmware, IPSWs, ROMs or VM images.
+        "Apple", "iPhone", "iOS" and "Metal" are trademarks of Apple Inc. vphone-linux is not affiliated with or endorsed by Apple.</p>
+    </div>
+    <div>
+      <h4>Project</h4>
+      <ul>
+        <li><a href="guide.html">Guide</a></li>
+        <li><a href="https://github.com/YahiaAngelo/vphone-linux">GitHub</a></li>
+        <li><a href="https://github.com/YahiaAngelo/vphone-linux/releases">Releases</a></li>
+        <li><a href="https://github.com/YahiaAngelo/vphone-linux/issues">Issues</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Built on</h4>
+      <ul>
+        <li><a href="https://github.com/Lakr233/vphone-cli">vphone-cli</a></li>
+        <li><a href="https://github.com/ChefKissInc/QEMUAppleSilicon">QEMUAppleSilicon</a></li>
+        <li><a href="https://github.com/steelbrain/reims-vgpu">reims-vgpu</a></li>
+        <li><a href="https://github.com/steelbrain/metal2vulkan">metal2vulkan</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/main.js"></script>
+</body>
+</html>

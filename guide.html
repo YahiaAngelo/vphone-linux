@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guide · vphone-linux</title>
+  <meta name="description" content="Install vphone-linux, create a virtual iPhone from Apple's firmware, run it and build your own apps for it, all on Linux.">
+  <meta name="theme-color" content="#08090b">
+  <link rel="canonical" href="https://yahiaangelo.github.io/vphone-linux/guide.html">
+  <meta property="og:title" content="vphone-linux guide">
+  <meta property="og:description" content="From an empty Linux PC to an iPhone home screen in a window.">
+  <meta property="og:image" content="https://yahiaangelo.github.io/vphone-linux/assets/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <script>document.documentElement.classList.add("js")</script>
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><span class="brand-mark"></span>vphone-linux</a>
+    <div class="nav-links">
+      <a href="./#how">How it works</a>
+      <a href="./#features">Features</a>
+      <a href="./#platforms">Platforms</a>
+      <a href="guide.html" class="active">Guide</a>
+    </div>
+    <a class="nav-cta" href="https://github.com/YahiaAngelo/vphone-linux">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.38-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</nav>
+
+<header class="guide-hero">
+  <div class="hero-bg"></div>
+  <div class="wrap" style="position:relative">
+    <div class="kicker">Guide</div>
+    <h1>From an empty PC to <span class="grad">an iPhone home screen.</span></h1>
+    <p>Install the dependencies, build vphone-linux, create a virtual iPhone from Apple's published firmware, and start it. Most people only need the two setup scripts.</p>
+  </div>
+</header>
+
+<div class="wrap guide">
+  <aside class="toc">
+    <h5>Getting started</h5>
+    <ol>
+      <li><a href="#requirements">Requirements</a></li>
+      <li><a href="#install">Install and build</a></li>
+      <li><a href="#create">Create the VM</a></li>
+      <li><a href="#run">Run it</a></li>
+    </ol>
+    <h5>Using it</h5>
+    <ol>
+      <li><a href="#window">The window</a></li>
+      <li><a href="#apps">Build your own apps</a></li>
+      <li><a href="#trim">Lighter guest</a></li>
+    </ol>
+    <h5>Other hosts</h5>
+    <ol>
+      <li><a href="#kvm">Apple Silicon (KVM)</a></li>
+      <li><a href="#wsl">Windows (WSL2)</a></li>
+      <li><a href="#mac">VM from a Mac</a></li>
+    </ol>
+    <h5>Help</h5>
+    <ol>
+      <li><a href="#troubleshooting">Troubleshooting</a></li>
+      <li><a href="#docs">Full documentation</a></li>
+      <li><a href="#legal">Legal</a></li>
+    </ol>
+  </aside>
+
+  <main class="doc">
+
+    <section id="requirements">
+      <h2><span class="n">01</span>Requirements</h2>
+      <p>vphone-linux runs on a Linux x86_64 PC, an Apple Silicon Mac running Linux, or Windows 11 with WSL2. You don't need a Mac.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th></th><th>Minimum</th><th>Recommended</th></tr></thead>
+        <tbody>
+          <tr><td><strong>CPU</strong></td><td>x86_64, 8 threads</td><td>8 or more fast cores (per-core speed matters most)</td></tr>
+          <tr><td><strong>RAM</strong></td><td>16 GB</td><td>32 GB</td></tr>
+          <tr><td><strong>GPU</strong></td><td>A Vulkan GPU</td><td>NVIDIA (the only vendor tested so far)</td></tr>
+          <tr><td><strong>Disk</strong></td><td>100 GB free, btrfs or XFS</td><td>SSD, 150 GB free</td></tr>
+          <tr><td><strong>OS</strong></td><td>Fedora 43/44, Debian 13+, Ubuntu 25.04+, Arch / Omarchy, Windows 11 + WSL2</td><td>Fedora (the most tested)</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li><strong>sudo</strong> access for a few steps while the VM is created.</li>
+        <li><strong>An internet connection.</strong> About 13 GB of firmware is downloaded from Apple's servers.</li>
+        <li><strong>Disk:</strong> the builds take about 15 GB. Creating the VM needs about 45 GB on a file system with reflink copies (btrfs or XFS). The finished VM uses about 16 GB.</li>
+      </ul>
+      <div class="callout"><b>Note:</b> everything runs under emulation on x86, so the VM is slower than a real iPhone. A cold app launch takes several seconds. On a CPU with fewer than 8 cores, start the VM with <code>SMP=4</code>. AMD GPUs need access to <code>/dev/udmabuf</code>.</div>
+    </section>
+
+    <section id="install">
+      <h2><span class="n">02</span>Install and build</h2>
+      <p>Clone the repository and run the setup script. It installs your distribution's packages, rustup, Swift and rcodesign, sets the kernel options it needs, and builds everything: reims-vgpu, QEMU with the <code>vresearch101</code> machine, vphone-cli's firmware tools for Linux, the restore QEMU and a 32 KiB usbmuxd.</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>git clone https://github.com/YahiaAngelo/vphone-linux.git
+cd vphone-linux
+./setup/setup.sh        <span class="cm"># safe to re-run: skips finished work</span></code></pre></div>
+      <p>The script runs in phases (<code>deps</code>, <code>sources</code>, <code>build</code>, <code>release</code>). You can run one phase on its own with <code>./setup/setup.sh build</code>, or skip the prompts with <code>-y</code>. Build state goes to <code>~/vphone-setup-work/</code> and downloaded firmware to <code>~/.cache/vphone</code>.</p>
+      <div class="callout">Run <code>./tools/check-host.sh</code> to check your machine before you start, or after something fails.</div>
+    </section>
+
+    <section id="create">
+      <h2><span class="n">03</span>Create the VM</h2>
+      <p><code>create-vm.sh</code> shows menus for choosing a device and an iOS version, then runs the whole create flow. It downloads and patches the firmware, restores over USB/IP in DFU mode, installs the custom firmware through an SSH ramdisk, and boots the VM once at the end.</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./setup/create-vm.sh</code></pre></div>
+      <p>It keeps one state file per VM, so if a step fails, running it again resumes from that step. You can also run it without menus:</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./setup/create-vm.sh --device "iPhone17,3" --ios 26.6.2 --scale 1
+./setup/create-vm.sh --list     <span class="cm"># every device and its tested pairings</span></code></pre></div>
+
+      <h3>Tested pairings</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Device</th><th>iOS</th><th>State on Linux</th></tr></thead>
+        <tbody>
+          <tr><td>iPhone17,3 (iPhone 16 Pro)</td><td>26.6.2 (23G90)</td><td>End to end, created with no Mac</td></tr>
+          <tr><td>iPhone17,3 (iPhone 16 Pro)</td><td>27.0.1 (24A446)</td><td>End to end, home screen at 2x</td></tr>
+          <tr><td>iPhone19,4 (iPhone Duo)</td><td>27.1 (24A94425)</td><td>Home screen, display, touch, fold</td></tr>
+        </tbody>
+      </table></div>
+      <p>All three use cloudOS 26.4 (23E5207q). Other pairings have been tested on macOS. The menus label them <em>under test</em> and ask you to confirm before going on.</p>
+      <div class="callout warn"><b>The first boot is slow.</b> iOS migrates its data on the first boot, which can take about 20 more minutes. <code>create-vm.sh</code> leaves the VM running and unlocked when it finishes.</div>
+    </section>
+
+    <section id="run">
+      <h2><span class="n">04</span>Run it</h2>
+      <p>Use the <code>./vphone</code> launcher for daily use. It finds your VMs, starts QEMU with the window, and waits until iOS is unlocked.</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./vphone                  <span class="cm"># start the VM (or set VPHONE_VM=NAME)</span>
+./vphone start --fast     <span class="cm"># return once QEMU is up, without waiting for unlock</span>
+./vphone stop             <span class="cm"># shut down iOS</span>
+./vphone list             <span class="cm"># your VMs and whether they are running</span>
+./vphone logs             <span class="cm"># follow the serial log</span></code></pre></div>
+      <p>To run <code>vphone</code> from any directory, install the symlink once. It links into <code>~/.local/bin</code>, or into <code>VPHONE_BIN_DIR</code> if you set it:</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./vphone install
+vphone list</code></pre></div>
+      <p>Start options include <code>--no-window</code>, <code>--cid N</code> (the vsock CID) and <code>--trim</code>. Run <code>./vphone help</code> for the full list.</p>
+      <div class="callout warn"><b>Never boot two VMs on the same <code>Disk.img</code>.</b> The drives are opened without file locking, so a second VM would corrupt the APFS image. Use reflink copies instead.</div>
+    </section>
+
+    <section id="window">
+      <h2><span class="n">05</span>The window</h2>
+      <p>The VM's window has a button bar on its right: <strong>Home</strong>, <strong>Lock</strong>, <strong>Volume up/down</strong>, <strong>Screenshot</strong> (saved to <code>~/Pictures/vphone/</code>), and <strong>Fold</strong> on an iPhone Duo. Set <code>TOOLBAR=0</code> to hide it.</p>
+      <ul>
+        <li><strong>Touch:</strong> click and drag to tap, scroll and swipe.</li>
+        <li><strong>Home:</strong> swipe up from the bottom edge, middle-click, or press the Home button.</li>
+        <li><strong>Clock:</strong> the host's time is sent to the guest every minute. Set <code>VPHONE_CLOCK_SYNC=0</code> to turn this off.</li>
+        <li><strong>Hyprland / Omarchy:</strong> <code>tools/omarchy-window.sh</code> makes the iPhone window float.</li>
+      </ul>
+      <p>Scripts can also control the VM over QMP (<code>tools/qmp.py</code>) and over vphoned, vphone-cli's guest daemon, on vsock (<code>tools/vphoned.sh</code>). You can unlock the screen, launch apps, upload files, and more.</p>
+    </section>
+
+    <section id="apps">
+      <h2><span class="n">06</span>Build your own apps</h2>
+      <img class="inline-shot" src="assets/img/xtool-app.webp" alt="A SwiftUI app built with xtool on Linux, running in the VM" loading="lazy">
+      <p>You can write an iOS app on Linux with <a href="https://github.com/xtool-org/xtool">xtool</a>, build it, run it in the VM and read its log, all without a Mac, an Apple Developer account or signing on the host. vphoned signs the app inside the guest. A rebuild takes about 8 s and a reinstall about 3 s.</p>
+      <h3>1. Install xtool and the iOS SDK</h3>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>mkdir -p ~/.local/bin
+curl -L -o ~/.local/bin/xtool \
+  https://github.com/xtool-org/xtool/releases/latest/download/xtool-x86_64.AppImage
+chmod +x ~/.local/bin/xtool
+xtool sdk install          <span class="cm"># point it at an Xcode_*.xip</span></code></pre></div>
+      <h3>2. Create, build and run</h3>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>xtool new HelloVPhone && cd HelloVPhone
+xtool dev build --ipa
+~/vphone-linux/tools/install-ipa.py xtool/HelloVPhone.ipa \
+    --launch com.example.HelloVPhone --cid 3</code></pre></div>
+      <p>Installing over an existing app replaces it and relaunches it, so the same command handles every edit, build and run.</p>
+      <h3>3. Read the log</h3>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>tools/app-logs.py HelloVPhone --subsystem com.example.HelloVPhone --seconds 15 --cid 3</code></pre></div>
+      <p>On an Apple Silicon host, install the toolchain with <a href="https://github.com/joshuaswarren/omarchy-apple-dev">omarchy-apple-dev</a>, because the xtool AppImage is x86_64 only. The steps from building onward are the same.</p>
+    </section>
+
+    <section id="trim">
+      <h2><span class="n">07</span>A lighter guest</h2>
+      <p><code>--trim</code> (on <code>./vphone</code> or <code>create-vm.sh</code>) applies vphoned's <em>trimmed</em> service profile. It turns off Siri and intelligence, Find My, Wallet, Watch, Home, telemetry, ads, the App Store and sign-in follow-ups. The guest then runs about a third fewer processes and uses less memory and disk.</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./vphone --trim</code></pre></div>
+      <p>The guest itself isn't faster, but it runs more steadily. The first boot after trimming stays busy for about ten minutes while the widgets settle.</p>
+    </section>
+
+    <section id="kvm">
+      <h2><span class="n">08</span>Apple Silicon (KVM)</h2>
+      <p>On an Apple Silicon Mac running <strong>Omarchy-M</strong> (Asahi), the guest runs natively under KVM. The VM reaches the home screen in about a minute, and apps, Safari and its JIT work. It has been tested on an M1 Pro with 16 GB of RAM.</p>
+      <ol>
+        <li>Build and install the patched <code>linux-aurora-kvm</code> kernel from <code>kvm/linux-aurora-kvm</code>. It gets its own boot entry, and your current kernel stays the default.</li>
+        <li>Reboot into it and check that <code>/dev/kvm</code> is accessible to your user.</li>
+        <li>Build with <code>./build.sh</code>, then start the VM with <code>ACCEL=kvm</code>:</li>
+      </ol>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>cd kvm/linux-aurora-kvm && makepkg -s && sudo pacman -U linux-aurora-kvm-7*.pkg.tar.*
+<span class="cm"># reboot → linux-aurora-kvm</span>
+ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;name&gt;</code></pre></div>
+      <p>Read <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/KVM.md">docs/KVM.md</a> for the host settings and known issues.</p>
+    </section>
+
+    <section id="wsl">
+      <h2><span class="n">09</span>Windows (WSL2)</h2>
+      <p>On Windows 11, run the same two scripts inside WSL2. They detect WSL and adjust. WSL has no Vulkan driver for your GPU, so Metal is drawn on the CPU by Mesa's <strong>lavapipe</strong>, and the window appears through WSLg.</p>
+      <ol>
+        <li>Run <code>wsl --update</code> and use WSL 2 with systemd.</li>
+        <li>Give WSL 16 GB of RAM or more in <code>%UserProfile%\.wslconfig</code>, then run <code>wsl --shutdown</code>.</li>
+        <li>Keep everything on the Linux file system (<code>~</code>), not under <code>/mnt/c</code>.</li>
+      </ol>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./tools/check-host.sh
+./setup/setup.sh
+./setup/create-vm.sh --device "iPhone17,3" --ios 26.6.2 --scale 1</code></pre></div>
+      <p>Scale 1 works best on WSL, because lavapipe's cost grows with the number of pixels. See <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/WSL.md">docs/WSL.md</a>.</p>
+    </section>
+
+    <section id="mac">
+      <h2><span class="n">10</span>Bring a VM from a Mac</h2>
+      <p>If you already use <a href="https://github.com/Lakr233/vphone-cli">vphone-cli</a> on an Apple Silicon Mac, you can create the VM there and copy it to Linux instead of running <code>create-vm.sh</code>. vphone-linux boots the same VM bundle. Stop the VM on the Mac first, and don't run the same copy on both machines.</p>
+      <p>The steps are in <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/CREATE-ON-MAC.md">docs/CREATE-ON-MAC.md</a>.</p>
+    </section>
+
+    <section id="troubleshooting">
+      <h2><span class="n">11</span>Troubleshooting</h2>
+      <h3>Touches do nothing on a new VM</h3>
+      <p>The screen has auto-locked and turned off (a new VM locks after 60 s), and iOS ignores touches while the screen is off. Wake it with vphoned's <code>screen.unlock</code>, then set Settings › Display &amp; Brightness › Auto-Lock to Never.</p>
+      <h3>Everything is zoomed in after switching to 1x</h3>
+      <p>iOS kept its cached 3x scale. Run <code>tools/set-scale.sh vms/myphone 1</code> while the VM is running. It is safe to run more than once.</p>
+      <h3>An app is killed a few seconds after launch</h3>
+      <p>Heavy apps can take longer than FrontBoard's 15 s limit for drawing a first frame. Raise <code>FBLaunchWatchdogScale</code> for <code>com.apple.springboard</code>, as described in the troubleshooting doc.</p>
+      <h3>A GPU task process uses llvmpipe</h3>
+      <p>On GPUs other than NVIDIA, set <code>VK_DRIVER_FILES</code> to your driver's ICD JSON file, so every GPU process uses the same Vulkan device as QEMU.</p>
+      <h3>A create step failed</h3>
+      <p>Run <code>./setup/create-vm.sh</code> again. It resumes from the failed step, and a failed restore starts over from a blank disk.</p>
+      <p>More problems and fixes are in <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/TROUBLESHOOTING.md">docs/TROUBLESHOOTING.md</a>. If yours isn't there, <a href="https://github.com/YahiaAngelo/vphone-linux/issues">open an issue</a>.</p>
+    </section>
+
+    <section id="docs">
+      <h2><span class="n">12</span>Full documentation</h2>
+      <p>This page covers the common path. The repository has the details:</p>
+      <div class="cards">
+        <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/SETUP.md"><b>Manual setup</b><span>Every command, step by step</span></a>
+        <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/CREATE-ON-LINUX.md"><b>Create on Linux</b><span>Firmware, USB/IP restore, CFW, first boot</span></a>
+        <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/ARCHITECTURE.md"><b>Architecture</b><span>Machine model, SEP, GIC, touch, vsock, GPU</span></a>
+        <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/PERFORMANCE.md"><b>Performance</b><span>TCG work, tuning switches, profiling</span></a>
+        <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/TOOLS.md"><b>Tools</b><span>Every script in tools/</span></a>
+        <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/ADVANCED.md"><b>Advanced</b><span>Building by hand, display scale, services</span></a>
+      </div>
+    </section>
+
+    <section id="legal">
+      <h2><span class="n">13</span>Legal</h2>
+      <p>This project contains <strong>no Apple software</strong>. It doesn't ship firmware, IPSWs, ROMs, kernelcaches or VM images, and the emulator uses no code from Virtualization.framework. You create your own VM from firmware that Apple publishes, and it boots on the open-source OpenAVB/OpenSEP ROMs.</p>
+      <p>Apple's software licenses restrict where and how its operating systems may run. vphone-linux has the same purpose as vphone-cli: security research, reverse engineering and debugging. You are responsible for complying with the licenses of the software you run.</p>
+      <p>The code in this repository is MIT licensed. The submodules have their own licenses.</p>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="./" style="margin-bottom:14px"><span class="brand-mark"></span>vphone-linux</a>
+      <p class="legal">"Apple", "iPhone", "iOS" and "Metal" are trademarks of Apple Inc. vphone-linux is not affiliated with or endorsed by Apple.</p>
+    </div>
+    <div>
+      <h4>Project</h4>
+      <ul>
+        <li><a href="./">Home</a></li>
+        <li><a href="https://github.com/YahiaAngelo/vphone-linux">GitHub</a></li>
+        <li><a href="https://github.com/YahiaAngelo/vphone-linux/releases">Releases</a></li>
+        <li><a href="https://github.com/YahiaAngelo/vphone-linux/issues">Issues</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>Built on</h4>
+      <ul>
+        <li><a href="https://github.com/Lakr233/vphone-cli">vphone-cli</a></li>
+        <li><a href="https://github.com/ChefKissInc/QEMUAppleSilicon">QEMUAppleSilicon</a></li>
+        <li><a href="https://github.com/steelbrain/reims-vgpu">reims-vgpu</a></li>
+        <li><a href="https://github.com/steelbrain/metal2vulkan">metal2vulkan</a></li>
+      </ul>
+    </div>
+  </div>
+</footer>
+
+<script src="assets/main.js"></script>
+</body>
+</html>
