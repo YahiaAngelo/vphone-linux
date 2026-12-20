@@ -7,6 +7,7 @@ add wN, wN, #1; str wN, [..]`), which the paravirtual display always sets to 3. 
 Without SCALE, prints the current state. SCALE 0 restores the original instruction.
 Pair 2x with a 2/3-size display (run-vphone.sh GFX_RES=860x1864): same 430x932-point screen,
 2.25x fewer pixels to draw."""
+import re
 import struct
 import sys
 
@@ -14,7 +15,12 @@ path = sys.argv[1]
 scale = int(sys.argv[2]) if len(sys.argv) > 2 else None
 d = bytearray(open(path, "rb").read())
 hits = []
-for off in range(0, len(d) - 12, 4):
+# At any byte offset: the store's IM4P headers need not leave the LLB payload 4-byte aligned in the
+# file (iOS 18.6's LLB starts at nvram.bin +0x24035). The regex finds the ubfx's fixed upper bytes.
+for m in re.finditer(rb"(?s)(?=.[\x5c-\x5f]\x10\x53)", d):
+    off = m.start()
+    if off > len(d) - 12:
+        break
     a, b, c = struct.unpack_from("<III", d, off)
     if a & 0xFFFFFC00 != (0x53000000 | (16 << 16) | (23 << 10)):
         continue
