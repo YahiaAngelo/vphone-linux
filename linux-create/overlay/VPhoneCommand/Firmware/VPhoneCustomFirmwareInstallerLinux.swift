@@ -180,6 +180,11 @@ extension VPhoneCustomFirmwareInstaller {
         var liveGuest = Set<String>()
         // Filled by applyGuestPatches too (patches the guest has nothing for).
         var notApplicableGuest = Set<String>()
+        // applyGuestPatches(privateClone:) says whether a failure discards the writes. Linux has
+        // no disk clone: it writes the volumes the SSH ramdisk mounted, as for every other patch,
+        // and a failed run leaves no receipt and is run again. The PV video decoder pair installs
+        // its metadata last, so a partial write leaves the library inactive; with `false` the
+        // patch would stay pending on every Linux VM.
         switch mode {
         case .kernelUpdate:
             return
@@ -201,6 +206,7 @@ extension VPhoneCustomFirmwareInstaller {
                 notApplicable: &notApplicableGuest,
                 kernelPatches: receiptKernel,
                 environmentOnly: false,
+                privateClone: true,
             )
         case .environmentOnly:
             guard wasInstalled else {
@@ -224,6 +230,7 @@ extension VPhoneCustomFirmwareInstaller {
                 notApplicable: &notApplicableGuest,
                 kernelPatches: receiptKernel,
                 environmentOnly: true,
+                privateClone: true,
             )
         }
 

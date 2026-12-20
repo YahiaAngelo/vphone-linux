@@ -326,3 +326,95 @@ public func vphoneUserCacheDir(_ buffer: UnsafeMutablePointer<CChar>?, _ length:
         return needed
     }
 }
+
+// vphone-cli 2.21's sparse extraction (VPhoneArchiveExtractor) reopens the file libarchive just
+// created with O_NOFOLLOW_ANY (no symlink anywhere in the path). Linux's open has no such flag;
+// O_NOFOLLOW refuses a symlink as the last component, which is what the reopen can meet.
+public let O_NOFOLLOW_ANY: Int32 = O_NOFOLLOW
+
+/// macOS pathconf _PC_MIN_HOLE_SIZE (0 when the filesystem has no holes). Linux has no such
+/// name: report the filesystem's block size, the granularity fallocate punches at.
+public struct VLPathconfName: Sendable { public let rawValue: Int32 }
+public let _PC_MIN_HOLE_SIZE = VLPathconfName(rawValue: 27)
+public func fpathconf(_ fd: Int32, _ name: VLPathconfName) -> Int {
+    var info = stat()
+    guard fstat(fd, &info) == 0 else { return -1 }
+    return Int(info.st_blksize)
+}
+
+// off_t is Int on Linux, Int64 on macOS.
+public func ftruncate(_ fd: Int32, _ length: Int64) -> Int32 {
+    Glibc.ftruncate(fd, off_t(length))
+}
+
+/// macOS sysctlbyname(3). Linux has no `hw.optional.*` or `kern.osversion` names: every name
+/// fails with ENOENT, so vphone-cli 2.21's native-X1 probe reads "not supported" (a Linux host
+/// does not run guest code natively, it always lowers) and the kmutil host build reads empty.
+@discardableResult
+public func sysctlbyname(_ name: UnsafePointer<CChar>, _ oldp: UnsafeMutableRawPointer?,
+                         _ oldlenp: UnsafeMutablePointer<Int>?, _ newp: UnsafeMutableRawPointer?,
+                         _ newlen: Int) -> Int32 {
+    errno = ENOENT
+    return -1
+}
+
+/// macOS dladdr(3). vphone-cli 2.21 keys its X1 plan cache with the LC_UUID of its own loaded
+/// Mach-O images; a Linux ELF image has none, so report no image: the key is refused and the
+/// lowering plans from scratch every time, as upstream does when it cannot key a build.
+public struct Dl_info {
+    public var dli_fname: UnsafePointer<CChar>?
+    public var dli_fbase: UnsafeMutableRawPointer?
+    public var dli_sname: UnsafePointer<CChar>?
+    public var dli_saddr: UnsafeMutableRawPointer?
+    public init() {}
+}
+public func dladdr(_ address: UnsafeRawPointer?, _ info: UnsafeMutablePointer<Dl_info>) -> Int32 { 0 }
+
+// MARK: - NSData compression (LZFSE, through the VLCompression stand-in)
+
+import VLCompression
+
+/// Foundation's NSData.CompressionAlgorithm; swift-corelibs-foundation has no NSData
+/// compression. vphone-cli 2.21's X1 plan cache uses LZFSE only.
+public enum VLDataCompressionAlgorithm: Sendable { case lzfse }
+
+public struct VLDataCompressionError: Error {}
+
+public extension NSData {
+    func compressed(using algorithm: VLDataCompressionAlgorithm) throws -> NSData {
+        let source = Data(referencing: self)
+        guard !source.isEmpty else { return NSData() }
+        var output = Data(count: source.count + source.count / 8 + 4096)
+        let written = output.withUnsafeMutableBytes { out in
+            source.withUnsafeBytes { input in
+                compression_encode_buffer(
+                    out.bindMemory(to: UInt8.self).baseAddress!, out.count,
+                    input.bindMemory(to: UInt8.self).baseAddress!, input.count, nil, COMPRESSION_LZFSE)
+            }
+        }
+        guard written > 0 else { throw VLDataCompressionError() }
+        return NSData(data: output.prefix(written))
+    }
+
+    func decompressed(using algorithm: VLDataCompressionAlgorithm) throws -> NSData {
+        let source = Data(referencing: self)
+        guard !source.isEmpty else { return NSData() }
+        // The buffer decoder fills what it is given and returns its size when the output does
+        // not fit, so grow until the result is shorter than the buffer.
+        var capacity = Swift.max(source.count * 4, 1 << 16)
+        while capacity <= 1 << 36 {
+            var output = Data(count: capacity)
+            let written = output.withUnsafeMutableBytes { out in
+                source.withUnsafeBytes { input in
+                    compression_decode_buffer(
+                        out.bindMemory(to: UInt8.self).baseAddress!, out.count,
+                        input.bindMemory(to: UInt8.self).baseAddress!, input.count, nil, COMPRESSION_LZFSE)
+                }
+            }
+            guard written > 0 else { throw VLDataCompressionError() }
+            if written < capacity { return NSData(data: output.prefix(written)) }
+            capacity *= 2
+        }
+        throw VLDataCompressionError()
+    }
+}

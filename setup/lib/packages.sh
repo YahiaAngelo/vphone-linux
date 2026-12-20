@@ -5,6 +5,9 @@
 # container). One unknown name makes dnf/apt install nothing at all, so a renamed or dropped
 # package must fail there before it fails on a user's PC.
 
+# libheif's command-line decoder (heif-dec; Fedora libheif-tools, Debian/Ubuntu libheif-examples,
+# Arch libheif) converts the iOS 17.7 stock wallpapers for vphone-cli's cfw (ImageIO on macOS).
+
 # Fedora (and RHEL-likes): the tested reference. The last line is what swiftly lists for the
 # Swift toolchain on Fedora.
 FEDORA_PKGS=(git gcc gcc-c++ clang lld binutils make cmake ninja-build meson
@@ -16,7 +19,8 @@ FEDORA_PKGS=(git gcc gcc-c++ clang lld binutils make cmake ninja-build meson
   usbip fuse-sshfs fuse3 7zip kernel-devel
   libusb1-devel libplist-devel libimobiledevice-glue-devel openssl-devel libcurl-devel
   libimobiledevice-devel libusbmuxd-devel libtatsu-devel libarchive-devel
-  zip libedit-devel sqlite-devel libuuid-devel python3-devel libstdc++-static)
+  zip libedit-devel sqlite-devel libuuid-devel python3-devel libstdc++-static
+  libheif-tools)
 
 # Debian 13+, Ubuntu 25.04+, Mint... setup.sh adds usbip where the distro packages it (Debian), or
 # linux-tools-generic where it ships it instead (Ubuntu), and linux-headers-generic (or WSL's
@@ -34,7 +38,8 @@ DEBIAN_PKGS=(git gcc g++ clang lld binutils make cmake ninja-build meson
   sshfs fuse3 7zip bc flex bison libelf-dev
   binutils-gold zip gnupg2 libpython3-dev libxml2-dev libncurses-dev libz3-dev libedit-dev libsqlite3-dev
   libusb-1.0-0-dev libplist-dev libimobiledevice-glue-dev libssl-dev libcurl4-openssl-dev
-  libimobiledevice-dev libusbmuxd-dev libtatsu-dev libarchive-dev)
+  libimobiledevice-dev libusbmuxd-dev libtatsu-dev libarchive-dev
+  libheif-examples)
 
 # Arch Linux and derivatives (Omarchy, EndeavourOS, CachyOS, Manjaro...):
 #  - lzfse is AUR-only: setup.sh builds it (without LTO, arch_install_lzfse).
@@ -49,4 +54,4 @@ ARCH_PKGS=(git base-devel gcc clang lld binutils make cmake
   libxext libxrandr libxcursor libxi libxfixes libxtst libdecor libdrm flex bison dtc
   socat gdb perf usbip sshfs fuse3 7zip zip unzip curl gnupg
   libusb libplist libimobiledevice-glue libimobiledevice libusbmuxd libtatsu
-  libarchive openssl libxml2-legacy libedit sqlite)
+  libarchive openssl libxml2-legacy libedit sqlite libheif)
