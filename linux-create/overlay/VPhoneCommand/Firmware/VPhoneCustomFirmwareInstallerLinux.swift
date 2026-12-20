@@ -254,7 +254,7 @@ extension VPhoneCustomFirmwareInstaller {
                 || plan?.isEnabled(FirmwareGuestIdentityPatchSet.prebootDeviceTreeIdentity) == true,
             buildVersion: buildVersion,
             boardDeviceTree: boardDeviceTree,
-        ))
+        ).live)
 
         if !device.presentsBoard {
             notApplicableGuest.insert(FirmwareGuestSystemPatchSet.prebootBoardAudio)

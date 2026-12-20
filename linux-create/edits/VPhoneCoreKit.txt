@@ -9,3 +9,8 @@ Bundle/VPhoneDiskRebase.swift	s/info\.st_atimespec/info.st_atim/g; s/info\.st_mt
 Support/VPhoneFileDigestCache.swift	s/info\.st_mtimespec/info.st_mtim/g; s/info\.st_ctimespec/info.st_ctim/g
 # Linux has no SO_NOSIGPIPE (was the VPhoneHostAutomationProbe edit; 2.21 moved the socket code here).
 Process/VPhoneControlSocket.swift	/var noSigPipe/,/^        \}$/d
+# 3.x launches vphone-hv with inherited descriptors through Darwin's posix_spawn extensions
+# (addinherit_np, POSIX_SPAWN_CLOEXEC_DEFAULT). Only `boot`/`vm launch` pass descriptors, and
+# QEMU boots the VM on Linux: refuse instead.
+Process/VPhoneProcessRunner.swift	s/^    private static func runForegroundWithInheritedDescriptors\($/    #if os(Linux)\n    private static func runForegroundWithInheritedDescriptors(\n        _ executable: URL, _ args: [String], cwd: URL?, env: [String: String]?, echo: Bool,\n        inheritedFileDescriptors: [Int32],\n    ) throws -> Int32 {\n        throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTSUP))\n    }\n    #else\n&/
+Process/VPhoneProcessRunner.swift	$s/^\}$/    #endif\n}/
