@@ -94,12 +94,12 @@ pkg_feeds() {
       # the system is updated by its owner, not as a side effect of this script.
       # Replace both packages together when the multilib compat package is installed:
       # it depends on zlib-ng-compat by name, so replacing only the 64-bit package fails.
-      local arch_pkgs=("${ARCH_PKGS[@]}")
+      local pacman_pkgs=("${ARCH_PKGS[@]}")
       if pacman -Qq lib32-zlib-ng-compat >/dev/null 2>&1; then
-        arch_pkgs+=(lib32-zlib)
+        pacman_pkgs+=(lib32-zlib)
       fi
       # --ask 4 accepts pacman's conflicting-package replacement prompt.
-      sudo pacman -S --needed --noconfirm --ask 4 "${arch_pkgs[@]}" "$(arch_kernel_headers)" ||
+      sudo pacman -S --needed --noconfirm --ask 4 "${pacman_pkgs[@]}" "$(arch_kernel_headers)" ||
         die "pacman could not install the packages. If it failed to retrieve files (404), the
      package database is out of date: update the system first ($(is_omarchy && echo 'omarchy update, or ')sudo pacman -Syu),
      reboot if the kernel was updated (linux-apfs-rw builds against the running kernel), then re-run."
@@ -286,12 +286,14 @@ build_apfs() {
     # WSL: no headers package for Microsoft's kernel; build against its source tree
     make -C "$dir" CC="${WSL_KERNEL_CC:-gcc-13}" KERNEL_DIR="$("$VSETUP_SRC/tools/wsl-kernel-tree.sh")"
   else
-    local kdir="/lib/modules/$(uname -r)/build" compiler
+    local kdir compiler
+    kdir="/lib/modules/$(uname -r)/build"
     compiler=$(sed -nE 's/.*clang version ([0-9]+)\..*/\1/p' "$kdir/include/generated/compile.h" 2>/dev/null | head -1)
     if [ -n "$compiler" ]; then
       local cc="clang-$compiler"
-      command -v "$cc" >/dev/null && command -v ld.lld >/dev/null ||
+      if ! command -v "$cc" >/dev/null || ! command -v ld.lld >/dev/null; then
         die "kernel $(uname -r) was built with Clang, but $cc and ld.lld are required"
+      fi
       make -C "$dir" LLVM=1 CC="$cc"
     else
       make -C "$dir"
