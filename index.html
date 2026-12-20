@@ -63,19 +63,42 @@
     <div class="phone-stage reveal">
       <div class="phone">
         <div class="phone-screen">
-          <div class="island"></div>
-          <img class="on" src="assets/img/lock-screen.webp" alt="Lock screen">
-          <img src="assets/img/home-screen.webp" alt="Home screen with widgets" loading="lazy">
-          <img src="assets/img/maps.webp" alt="Maps" loading="lazy">
-          <img src="assets/img/calendar.webp" alt="Calendar" loading="lazy">
+          <video autoplay muted loop playsinline preload="auto" poster="assets/video/hero-poster.jpg" aria-label="Unlocking the virtual iPhone and opening Settings, recorded on Linux">
+            <source src="assets/video/hero.webm" type="video/webm">
+            <source src="assets/video/hero.mp4" type="video/mp4">
+          </video>
         </div>
         <div class="phone-glare"></div>
-        <div class="dots"></div>
-        <div class="phone-host"><em>●</em> qemu-system-aarch64 -M vresearch101</div>
+        <div class="chip chip-a"><span class="chip-dot"></span>Metal → Vulkan<small>on your GPU</small></div>
+        <div class="chip chip-b"><span class="chip-dot ok"></span>Unlocked<small>iOS 26.6.2 · recorded live</small></div>
+        <div class="chip chip-c"><span class="chip-dot violet"></span>-M vresearch101<small>8 vCPUs · TCG</small></div>
       </div>
     </div>
   </div>
 </header>
+
+<section id="demo" class="demo">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <div class="kicker">Recorded on a Linux PC</div>
+      <h2>Write an app on Linux, then run it on the iPhone.</h2>
+      <p>xtool builds the app in under 5 seconds, and <code class="ic">install-ipa.py</code> installs and launches it over vsock in about 2 seconds. You don't need a Mac, an Apple ID or code signing.</p>
+    </div>
+    <div class="window reveal">
+      <div class="window-bar"><i></i><i></i><i></i><span>Fedora 44 · NVIDIA RTX 4080 SUPER · real time, typing sped up</span></div>
+      <video autoplay muted loop playsinline preload="metadata" poster="assets/video/xtool-poster.jpg" aria-label="Terminal building an iOS app with xtool and installing it into the virtual iPhone, which launches it">
+        <source src="assets/video/xtool-loop.webm" type="video/webm">
+        <source src="assets/video/xtool-loop.mp4" type="video/mp4">
+      </video>
+    </div>
+    <div class="stats reveal">
+      <div><b>4.85 s</b><span>xtool build</span></div>
+      <div><b>2.3 s</b><span>install over vsock</span></div>
+      <div><b>~60 fps</b><span>scrolling Settings</span></div>
+      <div><b>0</b><span>Apple code at run time</span></div>
+    </div>
+  </div>
+</section>
 
 <div class="divider"></div>
 
@@ -169,23 +192,38 @@
 
 <section id="gallery" style="padding-top:40px">
   <div class="wrap">
-    <div class="gallery reveal">
-      <div class="shot"><img src="assets/img/lock-screen.webp" alt="Lock screen" loading="lazy"></div>
-      <div class="shot"><img src="assets/img/home-screen.webp" alt="Home screen with widgets" loading="lazy"></div>
-      <div class="shot"><img src="assets/img/maps.webp" alt="Maps" loading="lazy"></div>
-      <div class="shot"><img src="assets/img/calendar.webp" alt="Calendar" loading="lazy"></div>
+    <div class="section-head center reveal">
+      <div class="kicker">Gallery</div>
+      <h2>The real iOS, drawn by your GPU.</h2>
     </div>
-    <p class="caption reveal">iOS 27.0.1 on an iPhone 16 Pro at 2x, running on a Fedora PC with an NVIDIA GPU. The VM was created with <code style="font-family:var(--mono)">setup/create-vm.sh</code>.</p>
+    <div class="lineup reveal">
+      <div class="mini" style="--r:-9deg;--y:46px;--z:1"><div class="mini-screen"><img src="assets/img/lock-screen.webp" alt="Lock screen" loading="lazy"></div></div>
+      <div class="mini" style="--r:-4.5deg;--y:14px;--z:2"><div class="mini-screen"><img src="assets/img/maps.webp" alt="Maps" loading="lazy"></div></div>
+      <div class="mini mid" style="--r:0deg;--y:0px;--z:3"><div class="mini-screen"><img src="assets/img/home-screen.webp" alt="Home screen with widgets" loading="lazy"></div></div>
+      <div class="mini" style="--r:4.5deg;--y:14px;--z:2"><div class="mini-screen"><img src="assets/img/settings.webp" alt="Settings" loading="lazy"></div></div>
+      <div class="mini" style="--r:9deg;--y:46px;--z:1"><div class="mini-screen"><img src="assets/img/calendar.webp" alt="Calendar" loading="lazy"></div></div>
+    </div>
+    <p class="caption reveal">iOS 27.0.1 and 26.6.2 on an iPhone 16 Pro, running on a Fedora PC with an NVIDIA GPU. The VMs were created on Linux with <code class="ic">setup/create-vm.sh</code>.</p>
 
     <div class="duo-wrap reveal">
       <div class="duo-text">
         <div class="kicker">iPhone Duo</div>
-        <h2 style="font-size:36px">Fold it open.</h2>
-        <p>The iPhone Duo (iPhone19,4, iOS 27.1) runs with both its cover and its inner display. Press Fold in the window's button bar and the window turns landscape.</p>
+        <h2 style="font-size:40px">Fold it open.</h2>
+        <p>The iPhone Duo (iPhone19,4) runs iOS 27.1 with both its cover and its inner display. Press Fold in the window's button bar and the window turns landscape.</p>
+        <ul class="ticks">
+          <li>Cover and inner display</li>
+          <li>Hinge posture through vphoned</li>
+          <li>Home, Lock, Volume, Screenshot and Fold buttons</li>
+        </ul>
       </div>
-      <div class="duo">
-        <figure><img src="assets/img/window-duo-closed.webp" alt="iPhone Duo closed, with the window's button bar" loading="lazy"><figcaption>Closed, with the button bar</figcaption></figure>
-        <figure><img src="assets/img/window-duo-open.webp" alt="iPhone Duo unfolded" loading="lazy"><figcaption>Unfolded</figcaption></figure>
+      <div class="duo-stage">
+        <div class="duo-device">
+          <video autoplay muted loop playsinline preload="metadata" poster="assets/video/duo-poster.jpg" aria-label="iPhone Duo cover display: home screen and Settings, recorded on Linux">
+            <source src="assets/video/duo.webm" type="video/webm">
+            <source src="assets/video/duo.mp4" type="video/mp4">
+          </video>
+        </div>
+        <figure class="duo-open"><img src="assets/img/window-duo-open.webp" alt="iPhone Duo unfolded, the window turned landscape" loading="lazy"><figcaption>Unfolded: the window turns landscape</figcaption></figure>
       </div>
     </div>
   </div>

@@ -15,9 +15,9 @@
   }, { threshold: 0.12 });
   document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 
-  // Hero phone slideshow
+  // Hero phone slideshow (legacy)
   const screen = document.querySelector(".phone-screen");
-  if (screen) {
+  if (screen && screen.querySelector("img")) {
     const imgs = [...screen.querySelectorAll("img")];
     const dots = document.querySelector(".dots");
     let i = 0, timer;
@@ -39,6 +39,16 @@
     }
     const restart = () => { clearInterval(timer); if (!reduce) timer = setInterval(() => show(i + 1), 3600); };
     restart();
+  }
+
+  // Videos: play only while visible; stay paused for reduced motion
+  const vids = [...document.querySelectorAll("video[autoplay]")];
+  if (reduce) vids.forEach((v) => { v.removeAttribute("autoplay"); v.pause(); v.controls = true; });
+  else {
+    const vio = new IntersectionObserver((entries) => {
+      entries.forEach((e) => { e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause(); });
+    }, { threshold: 0.15 });
+    vids.forEach((v) => vio.observe(v));
   }
 
   // Feature spotlight follows the cursor
