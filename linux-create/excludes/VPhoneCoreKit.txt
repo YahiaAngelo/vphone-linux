@@ -6,3 +6,6 @@ VirtualMachine/VPhoneGuestLauncher.swift
 Network/VPhoneDHCPLeases.swift
 Network/VPhoneUserspaceNetworkResponder.swift
 VirtualMachine/VPhoneDiskAttachment.swift
+Network/VPhoneSOCKS5.swift
+Process/VPhoneDetachedProcess.swift
+Bluetooth/VPhoneHCIWriteBuffer.swift
