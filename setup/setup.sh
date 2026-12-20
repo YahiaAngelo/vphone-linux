@@ -336,13 +336,35 @@ release_bundle_check() {
   fi
 }
 
+# The bundle's vphone-cli version (CFBundleShortVersionString), or nothing when it has no Info.plist.
+release_bundle_version() {
+  [ -f "$1/Contents/Info.plist" ] || return 0
+  python3 -c 'import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    print(plistlib.load(f).get("CFBundleShortVersionString", ""))' "$1/Contents/Info.plist" 2>/dev/null || true
+}
+
 do_phase release && {
   rel="$VSETUP_RELEASE/app"
   mkdir -p "$rel"
   log " Setting up the vphone-cli $VPHONE_CLI_PUBLIC release bundle (ROMs + guest resources)"
   zip="$VSETUP_RELEASE/VPhone-$VPHONE_CLI_PUBLIC.zip"
   target="$rel/VPhone.bundle"
+  # A complete bundle of another vphone-cli release (left by an earlier setup) is replaced too,
+  # so the ROMs and guest resources follow the pinned release; the old one is kept beside it.
+  previous=incomplete
+  refresh=0
   if ! release_bundle_check "$target" >/dev/null 2>&1; then
+    refresh=1
+  else
+    have=$(release_bundle_version "$target")
+    if [ -n "$have" ] && [ "$have" != "$VPHONE_CLI_PUBLIC" ]; then
+      log " Replacing the vphone-cli $have release bundle with $VPHONE_CLI_PUBLIC"
+      previous=$have
+      refresh=1
+    fi
+  fi
+  if [ "$refresh" = 1 ]; then
     [ -f "$zip" ] || curl -L --retry 3 -o "$zip" \
       "https://github.com/Lakr233/vphone-cli/releases/download/$VPHONE_CLI_PUBLIC/VPhone-$VPHONE_CLI_PUBLIC.zip"
     stage=$(mktemp -d "$rel/.VPhone.bundle.stage.XXXXXXXX")
@@ -364,14 +386,18 @@ do_phase release && {
     backup=
     if [ -e "$target" ] || [ -L "$target" ]; then
       stamp=$(date +%Y%m%d%H%M%S)
-      backup="$rel/VPhone.bundle.incomplete.$stamp.$$"
+      backup="$rel/VPhone.bundle.$previous.$stamp.$$"
       suffix=0
       while [ -e "$backup" ] || [ -L "$backup" ]; do
         suffix=$((suffix + 1))
-        backup="$rel/VPhone.bundle.incomplete.$stamp.$$.$suffix"
+        backup="$rel/VPhone.bundle.$previous.$stamp.$$.$suffix"
       done
-      mv "$target" "$backup" || die "could not preserve the incomplete bundle at $backup"
-      log " Preserved incomplete bundle for inspection: $backup"
+      mv "$target" "$backup" || die "could not preserve the previous bundle at $backup"
+      if [ "$previous" = incomplete ]; then
+        log " Preserved incomplete bundle for inspection: $backup"
+      else
+        log " Kept the vphone-cli $previous bundle at $backup"
+      fi
     fi
     if ! mv "$bundle" "$target"; then
       if [ -n "$backup" ] && [ ! -e "$target" ] && [ ! -L "$target" ]; then

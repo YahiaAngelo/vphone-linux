@@ -5,7 +5,7 @@ for Linux, so the VM can be created with no Mac. The steps are in
 [docs/CREATE-ON-LINUX.md](../docs/CREATE-ON-LINUX.md).
 
 vphone-cli's own files are not copied or changed here. `sync-sources.sh` links them from a vphone-cli
-checkout (`VPHONE_CLI`, default `../vphone-cli`; tested with tag `2.21.0`) into `Sources/`, minus the
+checkout (`VPHONE_CLI`, default `../vphone-cli`; tested with tag `3.1.1`) into `Sources/`, minus the
 files listed in `excludes/`, plus:
 
 - `Shims/`: Linux stand-ins for Apple modules (Darwin, CryptoKit, Compression, MachO,
@@ -31,7 +31,7 @@ Swift during an invocation. If neither product exists, run `./build.sh --configu
 To run Debug when both products exist, use its `.build/out/out/Products/Debug-linux-$(uname -m)/vphone-cli` path.
 
 `VPHONE_CLI_REPO` selects the source repository and `VPHONE_CLI_REF` selects its tag, branch or full
-commit. They default to the upstream repository and `VPHONE_CLI_VERSION` (`2.21.0`).
+commit. They default to the upstream repository and `VPHONE_CLI_VERSION` (`3.1.1`).
 `VPHONE_CLI_PUBLIC` selects the public guest-resource release independently.
 
 The managed source directory is `../cpu-tree/vphone-cli-$VPHONE_CLI_VERSION`. Changing the repository
@@ -72,7 +72,7 @@ selection: it must reject an absent or ambiguous match rather than try another a
 `VPHONE_GUEST_SYSTEM`, `VPHONE_GUEST_XART`, and `VPHONE_GUEST_PREBOOT` select absolute guest
 mount paths, passed as literal arguments. Askpass helpers are private to each run.
 
-vphone-cli 2.21's iOS 17.7 stock-wallpaper patch (`system-wallpaper-cfw-ios17_image_assets`)
+vphone-cli's iOS 17.7 stock-wallpaper patch (`system-wallpaper-cfw-ios17_image_assets`)
 transcodes HEIC to PNG on the host. On Linux that uses libheif's `heif-dec` (or `heif-convert`);
 without one, `cfw install` leaves the wallpaper stock and the patch pending.
 
@@ -91,7 +91,7 @@ connector path through the real FUSE option parser and OpenSSH to a local stub t
 without network or USB access. These checks do not create mounts or verify a guest installation.
 
 Native restore-TXM admission uses the shared signature-classification and missing-profile matchers
-of the pinned CLI (`2.21.0`). The extra TXM site follows the restore kernel's resolved AMFI
+of the pinned CLI (`3.1.1`). The extra TXM site follows the restore kernel's resolved AMFI
 trust-cache policy; disabled profile waivers remain disabled, and incomplete native admission is
 refused before writing. The CLI's opt-in `txm-exp-precheck_admission` patch is for the guest's TXM:
 the restore-TXM helper does not apply it. iOS 18 restore-TXM and native validation are still pending.

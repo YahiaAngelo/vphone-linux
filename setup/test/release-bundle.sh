@@ -85,4 +85,52 @@ grep -qi 'incomplete' "$tmp/invalid.log" || {
   exit 1
 }
 
-echo "OK: release setup repairs incomplete bundles and preserves the old copy"
+# A complete bundle of another vphone-cli release is replaced and kept; one of the pinned release stays.
+make_versioned_bundle() {
+  local bundle=$1 version=$2 resources
+  resources="$bundle/Contents/Resources"
+  mkdir -p "$resources/OpenAVB" "$resources/OpenSEP" "$resources/guest-resources"
+  printf 'ROM %s\n' "$version" >"$resources/OpenAVB/OpenAVB.bin"
+  printf 'SEP %s\n' "$version" >"$resources/OpenSEP/OpenSEP.bin"
+  printf 'worker %s\n' "$version" >"$resources/guest-resources/vphoned"
+  printf '<plist/>\n' >"$resources/guest-resources/vphoned.plist"
+  python3 -c 'import plistlib, sys
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump({"CFBundleShortVersionString": sys.argv[2]}, f)' "$bundle/Contents/Info.plist" "$version"
+}
+
+stale_release=$tmp/stale-release
+mkdir -p "$tmp/stale-source" "$tmp/current-source"
+make_versioned_bundle "$stale_release/app/VPhone.bundle" 0.9.0
+make_fixture_zip "$stale_release/VPhone-fixture.zip" yes
+run_release "$tmp/stale-source" "$stale_release" "$tmp/stale-devices" "$tmp/stale.log" || {
+  cat "$tmp/stale.log" >&2
+  exit 1
+}
+grep -q 'fixture OpenAVB ROM' "$stale_release/app/VPhone.bundle/Contents/Resources/OpenAVB/OpenAVB.bin" || {
+  cat "$tmp/stale.log" >&2
+  echo "FAIL: release setup kept a bundle of another vphone-cli release" >&2
+  exit 1
+}
+kept=
+for candidate in "$stale_release"/app/VPhone.bundle.0.9.0.*; do
+  if [ -d "$candidate" ]; then kept=$candidate; break; fi
+done
+if [ -z "$kept" ] || ! grep -q 'ROM 0.9.0' "$kept/Contents/Resources/OpenAVB/OpenAVB.bin"; then
+  echo "FAIL: release setup did not keep the replaced bundle" >&2
+  exit 1
+fi
+
+current_release=$tmp/current-release
+make_versioned_bundle "$current_release/app/VPhone.bundle" fixture
+make_fixture_zip "$current_release/VPhone-fixture.zip" yes
+run_release "$tmp/current-source" "$current_release" "$tmp/current-devices" "$tmp/current.log" || {
+  cat "$tmp/current.log" >&2
+  exit 1
+}
+grep -q 'ROM fixture' "$current_release/app/VPhone.bundle/Contents/Resources/OpenAVB/OpenAVB.bin" || {
+  echo "FAIL: release setup replaced a bundle of the pinned release" >&2
+  exit 1
+}
+
+echo "OK: release setup repairs incomplete bundles and replaces other releases' bundles"
