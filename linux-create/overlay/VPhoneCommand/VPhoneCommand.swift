@@ -60,6 +60,12 @@ struct PatchFirmwareCommand: ParsableCommand {
                 "Unknown patch preset '\(preset)'. Available: \(available.joined(separator: ", "))",
             )
         }
+        // A machine created by 2.x for Apple's ROMs boots the bundle's OpenAVB
+        // and OpenSEP; record them first, so the pipeline patches what boots
+        // and has no Apple ROM to look for.
+        if let machine = try? VPhoneBundle.load(at: vmDirectory) {
+            try VPhoneBundleOperations.adoptBundledROMs(in: machine)
+        }
         let pipeline = FirmwarePipeline(
             vmDirectory: vmDirectory,
             variant: .jb,
