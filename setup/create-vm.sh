@@ -513,8 +513,9 @@ do_cfw() {
   usb_helpers
   if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
     # tools/usbmux-connect.py (ssh-ramdisk.sh, cfw install) talks to the VM's own usbmuxd socket.
-    export USBMUXD_SOCKET=$VM/vphone-usbmuxd.sock
-    sudo_usb=(env "USBMUXD_SOCKET=$USBMUXD_SOCKET")
+    # USBMUXD_SOCKET_ADDRESS too, for libusbmuxd (which usbmux-connect.py uses when installed).
+    export USBMUXD_SOCKET=$VM/vphone-usbmuxd.sock USBMUXD_SOCKET_ADDRESS=UNIX:$VM/vphone-usbmuxd.sock
+    sudo_usb=(env "USBMUXD_SOCKET=$USBMUXD_SOCKET" "USBMUXD_SOCKET_ADDRESS=$USBMUXD_SOCKET_ADDRESS")
   fi
   # The SSH tools the ramdisk gets (dropbear, bash, sftp-server, ...): fetched once, pinned and
   # checksummed (tools/ssh-ramdisk-stage.sh).
