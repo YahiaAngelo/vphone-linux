@@ -27,6 +27,10 @@ for p in $(pgrep -x qemu-system-aar || true); do
     for e in $(pgrep -x python3 || true); do
       tr '\0' ' ' </proc/$e/cmdline 2>/dev/null | grep -q -- "vusb-usbip.py $sock" && kill "$e" && echo "stopped exporter $e"
     done
+    # VPHONE_USB_TRANSPORT=socket: vphone-usbsock removes its sockets as it exits.
+    for e in $(pgrep -x vphone-usbsock || true); do
+      tr '\0' ' ' </proc/"$e"/cmdline 2>/dev/null | grep -q -- "--vusb $sock " && kill "$e" && echo "stopped vphone-usbsock $e"
+    done
   fi
 done
 [ "$stopped" -gt 0 ] || echo "no VM is running $VM"
