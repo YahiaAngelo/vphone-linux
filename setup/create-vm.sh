@@ -446,6 +446,13 @@ usb_helpers() {
   fi
 }
 
+# VPHONE_USB_TRANSPORT=socket: recovery-probe takes no VM directory, so its libirecovery is
+# pointed at the VM's VPUS socket (restore finds the VM's sockets by itself too).
+socket_env() {
+  [ "$VPHONE_USB_TRANSPORT" = socket ] || return 0
+  export VPHONE_USB_SOCKET=$VM/vphone-usb.sock
+}
+
 do_restore() {
   usb_helpers
   dry "$T/dfu-stop.sh" "$VM"     # a QEMU left by an earlier, failed attempt
@@ -458,6 +465,7 @@ do_restore() {
     truncate -s 0 "$VM/$f" && truncate -s "$size" "$VM/$f"
   done
   dry "$T/dfu-up.sh" "$VM" "$VM/.runs-dfu"
+  socket_env
   dry "$VC" recovery-probe --ecid "$ECID" --timeout 180 || { "$T/dfu-diagnose.sh" "$VM/.runs-dfu"; return 1; }
   # restore-wait.sh: the tool can wait forever for the device to come back after a finished
   # restore (issue #19); the log is $VM/.runs-dfu/restore.log.
@@ -521,6 +529,7 @@ do_cfw() {
   dry python3 "$T/nvram-autoboot.py" "$VM/nvram.bin" --auto-boot false
   dry "$T/dfu-stop.sh" "$VM"     # a QEMU left by an earlier, failed attempt
   dry "$T/dfu-up.sh" "$VM" "$VM/.runs-sshrd"
+  socket_env
   dry "$VC" recovery-probe --ecid "$ECID" --timeout 180 || { "$T/dfu-diagnose.sh" "$VM/.runs-sshrd"; return 1; }
   # --boot-ramdisk ends by waiting for restore mode, which the SSH ramdisk never enters: it runs
   # in the background under a time limit, and the step goes on once SSH answers.
