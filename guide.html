@@ -96,12 +96,17 @@
 
     <section id="install">
       <h2><span class="n">02</span>Install and build</h2>
-      <p>Clone the repository and run the setup script. It installs your distribution's packages, rustup, Swift and rcodesign, sets the kernel options it needs, and builds everything: reims-vgpu, QEMU with the <code>vresearch101</code> machine, vphone-cli's firmware tools for Linux, the restore QEMU and a 32 KiB usbmuxd.</p>
+      <p>Clone the repository and run the setup script. It installs your distribution's packages, rustup, Swift and rcodesign, sets the kernel options it needs, and builds everything: reims-vgpu, QEMU with the <code>vresearch101</code> machine, vphone-cli 3.1.1's firmware tools for Linux, the restore QEMU and a 32 KiB usbmuxd.</p>
       <div class="code"><button class="copy" data-copy>Copy</button><pre><code>git clone https://github.com/YahiaAngelo/vphone-linux.git
 cd vphone-linux
 ./setup/setup.sh        <span class="cm"># safe to re-run: skips finished work</span></code></pre></div>
       <p>The script runs in phases (<code>deps</code>, <code>sources</code>, <code>build</code>, <code>release</code>). You can run one phase on its own with <code>./setup/setup.sh build</code>, or skip the prompts with <code>-y</code>. Build state goes to <code>~/vphone-setup-work/</code> and downloaded firmware to <code>~/.cache/vphone</code>.</p>
       <div class="callout">Run <code>./tools/check-host.sh</code> to check your machine before you start, or after something fails.</div>
+
+      <h3>Updating</h3>
+      <p>To move to a new release, pull it, update the submodules and rebuild:</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>git pull && git submodule update --init qemu reims-vgpu metal2vulkan && ./build.sh</code></pre></div>
+      <p>When a release moves to a new vphone-cli, also run <code>./setup/setup.sh</code> before creating VMs. It rebuilds vphone-cli and swaps in that release's ROMs and guest resources, keeping the old bundle beside them. Existing VMs keep working without it.</p>
     </section>
 
     <section id="create">
@@ -116,8 +121,8 @@ cd vphone-linux
       <div class="table-wrap"><table>
         <thead><tr><th>Device</th><th>iOS</th><th>State on Linux</th></tr></thead>
         <tbody>
-          <tr><td>iPhone17,3 (iPhone 16 Pro)</td><td>26.6.2 (23G90)</td><td>End to end, created with no Mac</td></tr>
-          <tr><td>iPhone17,3 (iPhone 16 Pro)</td><td>27.0.1 (24A446)</td><td>End to end, home screen at 2x</td></tr>
+          <tr><td>iPhone17,3 (iPhone 16)</td><td>26.6.2 (23G90)</td><td>End to end, created with no Mac (vphone-cli 3.1.1)</td></tr>
+          <tr><td>iPhone17,3 (iPhone 16)</td><td>27.0.1 (24A446)</td><td>End to end, home screen at 2x</td></tr>
           <tr><td>iPhone19,4 (iPhone Duo)</td><td>27.1 (24A94425)</td><td>Home screen, display, touch, fold</td></tr>
         </tbody>
       </table></div>
@@ -226,6 +231,8 @@ ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;
       <p>On GPUs other than NVIDIA, set <code>VK_DRIVER_FILES</code> to your driver's ICD JSON file, so every GPU process uses the same Vulkan device as QEMU.</p>
       <h3>A create step failed</h3>
       <p>Run <code>./setup/create-vm.sh</code> again. It resumes from the failed step, and a failed restore starts over from a blank disk.</p>
+      <h3>Creating a VM runs out of space, or can't find the restore tree</h3>
+      <p>Making a VM needs about 60 GB free, and the VM's disk grows during the custom firmware install. Keep the VM's <code>iPhone*_Restore</code> folder inside the VM folder: vphone-cli refuses a restore tree on another drive, even through a symlink or bind mount. Set <code>VSETUP_DEVICES</code> to a filesystem with room instead.</p>
       <p>More problems and fixes are in <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/TROUBLESHOOTING.md">docs/TROUBLESHOOTING.md</a>. If yours isn't there, <a href="https://github.com/YahiaAngelo/vphone-linux/issues">open an issue</a>.</p>
     </section>
 
