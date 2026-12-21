@@ -264,6 +264,9 @@ build_creator() {
   VPHONE_CLI="$src" "$VSETUP_SRC/linux-create/build.sh"
 }
 build_usbmuxd() { "$VSETUP_SRC/tools/build-usbmuxd-32k.sh"; }
+# vphone-usbsock: the restore's USB without USB/IP or root (VPHONE_USB_TRANSPORT=socket), built
+# from the vphone-cli checkout build_creator fetched.
+build_usbsock() { "$VSETUP_SRC/tools/build-usbsock.sh" "${VPHONE_CLI:-$VSETUP_SRC/cpu-tree/vphone-cli-$VPHONE_CLI_VERSION}"; }
 # linux-apfs-rw with the iOS 27 volume features accepted (patches/linux-apfs-rw-ios27.patch):
 # fw patch's seal patcher mounts the restore ramdisk with it, and the SSH ramdisk injector too.
 # Built for the running kernel; rebuilt when the kernel changed.
@@ -306,7 +309,7 @@ build_apfs() {
 if do_phase build && [ "$(distro_family)" = arch ] && lzfse_has_lto; then
   arch_install_lzfse
 fi
-do_phase build && for step in reims qemu creator usbmuxd apfs; do
+do_phase build && for step in reims qemu creator usbmuxd usbsock apfs; do
   # The C/Rust builds use the system clang/lld, never the Swift toolchain's copies.
   PATH=$(path_without_swiftly) "build_$step"
 done

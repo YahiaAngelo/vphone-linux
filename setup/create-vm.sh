@@ -21,6 +21,14 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 # leave room for slow hosts (WSL, software rendering): the first-boot data migration has taken over
 # 2 h there (#17), so it has no limit unless VPHONE_MIGRATION_TIMEOUT sets one (0 = none).
 VPHONE_CREATOR_USB_READY=${VPHONE_CREATOR_USB_READY:-0}
+# How the host reaches the guest's USB device during the restore and the SSH ramdisk (tools/dfu-up.sh):
+# usbip (the default: USB/IP + vhci, the 32 KiB usbmuxd, root) or socket (vphone-cli's own USB
+# sockets in the VM bundle, served by .build/vphone-usbsock: no root, vhci or system usbmuxd).
+VPHONE_USB_TRANSPORT=${VPHONE_USB_TRANSPORT:-usbip}
+case $VPHONE_USB_TRANSPORT in
+  usbip|socket) export VPHONE_USB_TRANSPORT ;;
+  *) die "VPHONE_USB_TRANSPORT must be usbip or socket, not $VPHONE_USB_TRANSPORT" ;;
+esac
 VPHONE_FIRST_BOOT_TIMEOUT=${VPHONE_FIRST_BOOT_TIMEOUT:-1800}
 VPHONE_SHUTDOWN_TIMEOUT=${VPHONE_SHUTDOWN_TIMEOUT:-600}
 VPHONE_MIGRATION_TIMEOUT=${VPHONE_MIGRATION_TIMEOUT:-0}
@@ -405,6 +413,14 @@ do_patch() {
 # /run so a re-run does not start a second one.
 AUTOATTACH_PID=/run/vphone-usbip-autoattach.pid
 usb_helpers() {
+  if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
+    # tools/dfu-up.sh starts vphone-usbsock with each DFU VM; vphone-cli finds its sockets.
+    if [ "$DRY" = 1 ] || [ ! -x "$VSETUP_SRC/.build/vphone-usbsock" ]; then
+      dry "$T/build-usbsock.sh"
+    fi
+    log "  USB through vphone-cli's sockets (VPHONE_USB_TRANSPORT=socket): no USB/IP or usbmuxd needed"
+    return 0
+  fi
   if [ "$VPHONE_CREATOR_USB_READY" = 1 ]; then
     case ${USBMUXD_SOCKET_ADDRESS:-} in
       UNIX:/*) ;;
@@ -430,6 +446,13 @@ usb_helpers() {
   fi
 }
 
+# VPHONE_USB_TRANSPORT=socket: recovery-probe takes no VM directory, so its libirecovery is
+# pointed at the VM's VPUS socket (restore finds the VM's sockets by itself too).
+socket_env() {
+  [ "$VPHONE_USB_TRANSPORT" = socket ] || return 0
+  export VPHONE_USB_SOCKET=$VM/vphone-usb.sock
+}
+
 do_restore() {
   usb_helpers
   dry "$T/dfu-stop.sh" "$VM"     # a QEMU left by an earlier, failed attempt
@@ -442,6 +465,7 @@ do_restore() {
     truncate -s 0 "$VM/$f" && truncate -s "$size" "$VM/$f"
   done
   dry "$T/dfu-up.sh" "$VM" "$VM/.runs-dfu"
+  socket_env
   dry "$VC" recovery-probe --ecid "$ECID" --timeout 180 || { "$T/dfu-diagnose.sh" "$VM/.runs-dfu"; return 1; }
   # restore-wait.sh: the tool can wait forever for the device to come back after a finished
   # restore (issue #19); the log is $VM/.runs-dfu/restore.log.
@@ -468,18 +492,31 @@ true'
 # last error.
 sshrd_status() {
   local apple mux
-  apple=$(lsusb 2>/dev/null | grep -i ' 05ac:' | sed 's/^/      /' || true)
   mux=$(timeout 10 python3 "$T/usbmux-connect.py" list 2>&1 | sed 's/^/      /' || true)
-  warn "SSH ramdisk not answering yet. Apple USB devices on the host:"
-  printf '%s\n' "${apple:-      (none: the USB/IP attach loop has not attached the guest; see /tmp/vphone-usbip-autoattach.log)}" >&2
-  printf '   usbmuxd devices (05ac:12a8 = the booted ramdisk):\n%s\n' "${mux:-      (none: see /tmp/usbmuxd-32k.log)}" >&2
+  if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
+    warn "SSH ramdisk not answering yet."
+    printf '   usbmuxd devices from %s (05ac:12a8 = the booted ramdisk):\n%s\n' "$USBMUXD_SOCKET" \
+      "${mux:-      (none: see $VM/.runs-sshrd/usbsock.log)}" >&2
+  else
+    apple=$(lsusb 2>/dev/null | grep -i ' 05ac:' | sed 's/^/      /' || true)
+    warn "SSH ramdisk not answering yet. Apple USB devices on the host:"
+    printf '%s\n' "${apple:-      (none: the USB/IP attach loop has not attached the guest; see /tmp/vphone-usbip-autoattach.log)}" >&2
+    printf '   usbmuxd devices (05ac:12a8 = the booted ramdisk):\n%s\n' "${mux:-      (none: see /tmp/usbmuxd-32k.log)}" >&2
+  fi
   printf '   ssh: %s\n' "$(grep -v -E '^Warning: Permanently added' "$1" | tail -2 | tr '\n' ' ')" >&2
   printf '   guest serial: %s\n' "$(tail -1 "$VM/.runs-sshrd/serial.log" 2>/dev/null | cut -c1-160)" >&2
 }
 
 do_cfw() {
   local cfw_work_parent=${VPHONE_CFW_WORK_PARENT:-/var/tmp}
+  local sudo_usb=()
   usb_helpers
+  if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
+    # tools/usbmux-connect.py (ssh-ramdisk.sh, cfw install) talks to the VM's own usbmuxd socket.
+    # USBMUXD_SOCKET_ADDRESS too, for libusbmuxd (which usbmux-connect.py uses when installed).
+    export USBMUXD_SOCKET=$VM/vphone-usbmuxd.sock USBMUXD_SOCKET_ADDRESS=UNIX:$VM/vphone-usbmuxd.sock
+    sudo_usb=(env "USBMUXD_SOCKET=$USBMUXD_SOCKET" "USBMUXD_SOCKET_ADDRESS=$USBMUXD_SOCKET_ADDRESS")
+  fi
   # The SSH tools the ramdisk gets (dropbear, bash, sftp-server, ...): fetched once, pinned and
   # checksummed (tools/ssh-ramdisk-stage.sh).
   if [ "$DRY" = 1 ] || [ ! -e "$VSETUP_SRC/runs/sshramdisk/ssh-root/usr/local/bin/dropbear" ]; then
@@ -493,6 +530,7 @@ do_cfw() {
   dry python3 "$T/nvram-autoboot.py" "$VM/nvram.bin" --auto-boot false
   dry "$T/dfu-stop.sh" "$VM"     # a QEMU left by an earlier, failed attempt
   dry "$T/dfu-up.sh" "$VM" "$VM/.runs-sshrd"
+  socket_env
   dry "$VC" recovery-probe --ecid "$ECID" --timeout 180 || { "$T/dfu-diagnose.sh" "$VM/.runs-sshrd"; return 1; }
   # --boot-ramdisk ends by waiting for restore mode, which the SSH ramdisk never enters: it runs
   # in the background under a time limit, and the step goes on once SSH answers.
@@ -515,7 +553,7 @@ do_cfw() {
   fi
   dry "$T/ssh-ramdisk.sh" "$GIGALOCKER_SH"
   dry timeout 1800 "$T/ssh-ramdisk.sh" '/usr/bin/mount_filesystems; /sbin/mount'
-  dry sudo "$VC" cfw install -l "$VSETUP_DEVICES" "$NAME" --work-parent "$cfw_work_parent" --keep-artifacts
+  dry sudo "${sudo_usb[@]}" "$VC" cfw install -l "$VSETUP_DEVICES" "$NAME" --work-parent "$cfw_work_parent" --keep-artifacts
   dry "$T/ssh-ramdisk.sh" 'sync; /sbin/umount /mnt2; /sbin/umount /mnt6; /sbin/umount /mnt1; sync'
   dry "$T/dfu-stop.sh" "$VM"     # the flip below edits Disk.img: no VM may have it open
   dry "$VC" cfw flip-snapshot "$VM/Disk.img"
