@@ -75,6 +75,7 @@ Research:
   capture             Capture network packets
   debug APP|kernel    lldb on an app, a daemon or the kernel
   frida [ARGS]        Run Frida on the phone
+  ssh [CMD]           SSH into the phone (--setup installs the server; --config for scp)
   trace EVENTS        Log QEMU's trace events for a while
 Copies and automation:
   clone VM NEW        Copy a stopped VM instantly
@@ -284,7 +285,7 @@ case ${1:-} in
   list|ls)       shift; cmd_list "$@" ;;
   logs|log)      shift; cmd_logs "$@" ;;
   install)       shift; cmd_install "$@" ;;
-  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|procs|debug|frida|trace|rpc|clone|reset|delete)
+  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|procs|debug|frida|ssh|tunnel|trace|rpc|clone|reset|delete)
                  exec python3 "$ROOT/tools/vphone_dev.py" "$@" ;;
   mcp)           shift; exec python3 "$ROOT/tools/vphone_mcp.py" "$@" ;;
   help|-h|--help) usage ;;

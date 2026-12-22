@@ -29,6 +29,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vphone_debug
 import vphone_frida
+import vphone_ssh
 from vphone_guest import Guest, GuestError, WebSocket, running_vms  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -648,6 +649,13 @@ def parser():
     p.add_argument("--port", type=int, help="port on this PC (default: a free one)")
     p.add_argument("args", nargs=argparse.REMAINDER,
                    help="a Frida command line without -H, e.g. 'frida-ps -a' or '-n SpringBoard -l hook.js'")
+    p = add("ssh", vphone_ssh.cmd_ssh, "SSH into the phone, or run a command there")
+    p.add_argument("--setup", action="store_true", help="install the SSH server, bash and apt in the phone first")
+    p.add_argument("--user", choices=("root", "mobile"), default="root")
+    p.add_argument("--config", action="store_true", help="print a ~/.ssh/config entry, for scp, rsync and editors")
+    p.add_argument("args", nargs=argparse.REMAINDER, help="a command to run in the phone")
+    add("tunnel", vphone_ssh.cmd_tunnel, "connect stdin and stdout to a TCP port of the phone").add_argument(
+        "port", type=int)
     p = add("trace", vphone_debug.cmd_trace, "log QEMU trace events of the running phone for a while")
     p.add_argument("events", nargs="*", help="event names or patterns, e.g. 'virtio*'")
     p.add_argument("--list", action="store_true", help="list the events (matching a pattern)")
@@ -679,6 +687,12 @@ def parser():
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["ssh"]:         # likewise: from the first word that is not ours, the phone's
+        n = 1
+        while n < len(argv) and argv[n] in ("--setup", "--config", "--json", "-h", "--help", "--vm", "--cid", "--user"):
+            n += 2 if argv[n] in ("--vm", "--cid", "--user") else 1
+        if n < len(argv) and argv[n] != "--":
+            argv.insert(n, "--")
     if argv[:1] == ["frida"]:       # everything from the first word that is not ours is Frida's
         n = 1
         while n < len(argv) and argv[n] in ("--setup", "--json", "-h", "--help", "--vm", "--cid", "--port"):
