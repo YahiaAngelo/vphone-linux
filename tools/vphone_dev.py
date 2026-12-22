@@ -27,6 +27,7 @@ import time
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import vphone_debug
 from vphone_guest import Guest, GuestError, WebSocket, running_vms  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -401,8 +402,8 @@ def cmd_js(g, args):
     return 0 if r.get("ok") else 1
 
 
-def pump(conn, g, port):
-    """One host TCP connection over its own guest tunnel."""
+def pump(conn, g, port, rewrite=None):
+    """One host TCP connection over its own guest tunnel; rewrite edits what the phone sends."""
     try:
         ws = g.websocket(f"/v1/ports/{port}")
     except GuestError as e:
@@ -414,7 +415,7 @@ def pump(conn, g, port):
             for op, data in ws.messages():
                 if op == WebSocket.CLOSE:
                     return
-                conn.sendall(data)
+                conn.sendall(rewrite(data) if rewrite else data)
             ready, _, _ = select.select([ws, conn], [], [])
             if conn in ready:
                 data = conn.recv(1 << 16)
@@ -430,7 +431,7 @@ def pump(conn, g, port):
         ws.close()
 
 
-def forward(g, host_port, guest_port):
+def forward(g, host_port, guest_port, rewriter=None):
     """Listen on 127.0.0.1:HOST_PORT (0: any) in the background; the port listened on."""
     s = socket.create_server(("127.0.0.1", host_port))
 
@@ -438,7 +439,8 @@ def forward(g, host_port, guest_port):
         while True:
             conn, _ = s.accept()
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            threading.Thread(target=pump, args=(conn, g, guest_port), daemon=True).start()
+            threading.Thread(target=pump, args=(conn, g, guest_port, rewriter and rewriter()),
+                             daemon=True).start()
 
     threading.Thread(target=serve, daemon=True).start()
     return s.getsockname()[1]
@@ -629,11 +631,26 @@ def parser():
     p.add_argument("--timeout", type=float, default=60)
     add("forward", cmd_forward, "reach a TCP port of the phone from this PC").add_argument(
         "ports", nargs="+", metavar="[HOST:]GUEST")
+    p = add("debug", vphone_debug.cmd_debug, "lldb on an app, a daemon or the kernel of the running phone")
+    p.add_argument("target", help="a bundle id, a process name, a pid, or 'kernel'")
+    p.add_argument("--server", action="store_true", help="only open the port, for your own debugger")
+    p.add_argument("--off", action="store_true", help="kernel: close the port and let the phone go on")
+    p.add_argument("--port", type=int, help="port on this PC (default: a free one)")
+    p.add_argument("--symbols", help="a Mach-O with symbols to load first")
+    p.add_argument("--lldb", help="the lldb to run (default: VPHONE_LLDB, or the one in PATH)")
+    p.add_argument("--batch", action="store_true", help="run the -c commands and leave")
+    p.add_argument("-c", "--command", dest="commands", action="append", default=[], help="an lldb command to run after attaching")
+    p = add("trace", vphone_debug.cmd_trace, "log QEMU trace events of the running phone for a while")
+    p.add_argument("events", nargs="*", help="event names or patterns, e.g. 'virtio*'")
+    p.add_argument("--list", action="store_true", help="list the events (matching a pattern)")
+    p.add_argument("--log", help="QEMU -d items to log as well, e.g. int,unimp")
+    p.add_argument("--seconds", type=float, default=5)
+    p.add_argument("-o", "--output", help="file to write (default: trace-TIME.log here)")
     p = add("capture", cmd_capture, "capture network packets in the phone")
     p.add_argument("--seconds", type=float, default=5)
     p.add_argument("--interface", default="en0")
     p.add_argument("--filter", help="a tcpdump filter, e.g. 'tcp port 443'")
-    add("ps", cmd_ps, "list the phone's processes").add_argument("filter", nargs="?")
+    add("procs", cmd_ps, "list the phone's processes").add_argument("filter", nargs="?")
     p = add("rpc", cmd_rpc, "call any vphoned method")
     p.add_argument("method")
     p.add_argument("params", nargs="?", default="{}", help="JSON")

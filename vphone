@@ -69,7 +69,7 @@ Screen:
   ui, tap, wait, type, button
 Research:
   shell               A terminal in the phone
-  exec, js, ps        Run a program or a script; list processes
+  exec, js, procs     Run a program or a script; list processes
   push, pull          Copy files
   forward PORT        Reach a TCP port of the phone from this PC
   capture             Capture network packets
@@ -281,7 +281,7 @@ case ${1:-} in
   list|ls)       shift; cmd_list "$@" ;;
   logs|log)      shift; cmd_logs "$@" ;;
   install)       shift; cmd_install "$@" ;;
-  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|ps|rpc|clone|reset|delete)
+  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|procs|debug|trace|rpc|clone|reset|delete)
                  exec python3 "$ROOT/tools/vphone_dev.py" "$@" ;;
   mcp)           shift; exec python3 "$ROOT/tools/vphone_mcp.py" "$@" ;;
   help|-h|--help) usage ;;
