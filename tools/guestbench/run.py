@@ -16,6 +16,9 @@ import statistics
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+import vphone_vsock  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = 1339
 DEST = "/var/root/guestbench"
@@ -45,9 +48,7 @@ def rpc(cid, method, timeout=600, **params):
     """One RPC; a reply cut short (vsock now and then closes a large one early) is asked again."""
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
     for attempt in range(5):
-        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-        s.settimeout(timeout)
-        s.connect((cid, PORT))
+        s = vphone_vsock.connect(cid, timeout)
         s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                   b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
         try:

@@ -1,21 +1,12 @@
 #!/usr/bin/env python3
 """guest-get.py CID GUEST_PATH LOCAL_PATH: download a guest file over vsock (vphoned's
 GET /v1/files/content), streaming to LOCAL_PATH. Host socket buffer raised as for uploads."""
-import socket, sys, urllib.parse
+import sys, urllib.parse
+
+import vphone_vsock
+
 cid, src, dst = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-import os
-uds = f"{os.environ.get('VSOCK_DIR', '/tmp/vphone-vsock')}/{cid}.sock"
-if os.path.exists(uds):  # a VSOCK=uds VM (qemu branch vsock-uds)
-    s = socket.socket(socket.AF_UNIX); s.settimeout(120); s.connect(uds)
-    s.sendall(b"CONNECT 1339\n")
-    line = b""
-    while not line.endswith(b"\n"):
-        line += s.recv(1)
-else:
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
-        s.setsockopt(socket.AF_VSOCK, opt, 4 << 20)
-    s.connect((cid, 1339)); s.settimeout(120)
+s = vphone_vsock.connect(cid, 120)
 s.sendall(f"GET /v1/files/content?path={urllib.parse.quote(src)} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
 buf = b""
 while b"\r\n\r\n" not in buf:

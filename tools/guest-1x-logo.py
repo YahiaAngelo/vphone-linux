@@ -7,6 +7,8 @@ black until the lock screen. This reads each of the guest's own @2x logos throug
 halves it, and writes it back next to it as the 1x image (NAME~iphone.png). Nothing is copied
 from outside the guest. Run it once with the VM up; the logo shows from the next boot.
 
+import vphone_vsock
+
 The system volume is mounted read-only, and vphoned has no command runner, so a one-shot
 launchd job runs iOS's own `/sbin/mount -u -w /` first (vphoned's environment install does the
 same). The job is removed afterwards; the volume goes back to read-only at the next boot."""
@@ -39,12 +41,7 @@ def response(s):
 
 def rpc(method, **params):
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    # Linux caps a vsock socket's send credit at its buffer; iOS needs 512 KiB (docs/TROUBLESHOOTING.md).
-    for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
-        s.setsockopt(socket.AF_VSOCK, opt, 4 << 20)
-    s.connect((cid, 1339))
-    s.settimeout(120)
+    s = vphone_vsock.connect(cid, 120)
     s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
               b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
     r = json.loads(response(s))

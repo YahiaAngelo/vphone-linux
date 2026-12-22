@@ -17,6 +17,8 @@ import json
 import socket
 import sys
 
+import vphone_vsock
+
 PORT = 1339
 KEEP = ["com.apple.generativeexperiencesd"]
 
@@ -44,9 +46,7 @@ def response(s):
 def rpc(cid, method, **params):
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
     for _ in range(5):
-        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-        s.settimeout(180)
-        s.connect((cid, PORT))
+        s = vphone_vsock.connect(cid, 180)
         s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                   b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
         try:

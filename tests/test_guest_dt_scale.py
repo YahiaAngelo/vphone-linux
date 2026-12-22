@@ -243,6 +243,7 @@ class GuestScaleTests(unittest.TestCase):
         self.tool = self.root / "tools/guest-dt-scale.py"
         self.tool.parent.mkdir()
         shutil.copy2(SOURCE, self.tool)
+        shutil.copy2(SOURCE.with_name("vphone_vsock.py"), self.tool.parent)
 
     def run_helper(self, guest, *, machine=True, wait_screen=None):
         stdout, stderr = io.StringIO(), io.StringIO()

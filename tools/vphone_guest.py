@@ -17,6 +17,8 @@ import subprocess
 import time
 import urllib.parse
 
+import vphone_vsock
+
 PORT = 1339
 VSOCK_BUFFER = 4 << 20
 
@@ -132,30 +134,8 @@ class Guest:
         self.cid = int(cid)
 
     def connect(self, timeout):
-        uds = os.path.join(os.environ.get("VSOCK_DIR", "/tmp/vphone-vsock"), f"{self.cid}.sock")
         try:
-            if os.path.exists(uds):             # VSOCK=uds: QEMU's own datapath
-                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                s.settimeout(timeout)
-                s.connect(uds)
-                s.sendall(b"CONNECT %d\n" % PORT)
-                line = b""
-                while not line.endswith(b"\n"):
-                    c = s.recv(1)
-                    if not c:
-                        raise GuestError("the VM's vsock socket closed the connection")
-                    line += c
-                if not line.startswith(b"OK"):
-                    raise GuestError(f"vsock: {line.decode(errors='replace').strip()}")
-                return s
-            s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-            # Linux caps the send credit at this buffer and iOS returns credit only when its
-            # 512 KiB window is nearly full: with the default 256 KiB, a bigger body stalls.
-            for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
-                s.setsockopt(socket.AF_VSOCK, opt, VSOCK_BUFFER)
-            s.settimeout(timeout)
-            s.connect((self.cid, PORT))
-            return s
+            return vphone_vsock.connect(self.cid, timeout)
         except OSError as e:
             raise GuestError(f"no answer from the phone on vsock CID {self.cid} ({e}); is it running and booted?") from e
 
@@ -198,7 +178,7 @@ class Guest:
     def health(self, timeout=5):
         return json.loads(self.request("GET", "/v1/health", timeout=timeout)[1])
 
-    def rpc(self, method, timeout=60, **params):
+    def rpc(self, method, timeout=60, /, **params):
         body = json.dumps({"method": method, "params": params, "id": 1}).encode()
         _, data = self.request("POST", "/v1/rpc", body, timeout=timeout)
         try:
@@ -216,7 +196,7 @@ class Guest:
         if status != 200:
             raise GuestError(f"upload of {guest_path} failed ({status}): {body[:200].decode(errors='replace')}")
 
-    def download(self, guest_path, limit=512 << 20, timeout=600):
+    def download(self, guest_path, limit=64 << 20, timeout=600):
         # files.read rather than GET /v1/files/content, which stalls after 64 KiB on vhost-vsock.
         r = self.rpc("files.read", timeout, path=guest_path, binary=True, limit=limit)
         data = base64.b64decode(r["content"])

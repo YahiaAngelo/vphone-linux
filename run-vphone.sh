@@ -38,15 +38,21 @@ seprom_name=$(python3 -c "import plistlib,sys;print((plistlib.load(open(sys.argv
 machine="vresearch101,ecid=$ecid,sep-rom=$VM/$seprom_name"
 # the serial number Virtualization.framework reported for this machine, if known
 [ -f "$VM/serial" ] && machine+=",serial=$(tr -d ' \n' < "$VM/serial")"
-# TB_SIZE: the TCG code cache in MiB (default 2048, x86-64's limit). An iOS guest keeps ~1.3M
+# TB_SIZE: the TCG code cache in MiB (default by this PC's RAM; a QEMU before v0.9 stops at 2048,
+# x86-64's reach without its block arena, and takes any larger value as that). An iOS guest keeps ~1.3M
 # translated blocks live at ~18x expansion: the default 1 GiB filled every ~3.5 minutes (14 full
 # flushes in 49 minutes), and every flush retranslates everything the guest runs next.
 # ACCEL=kvm: run the AP cores natively on an Apple Silicon host (Asahi/Omarchy-M) with the
 # linux-aurora-kvm kernel (docs/KVM.md); QEMU keeps the guest's GICs (kernel-irqchip=off).
+if [ -z "${TB_SIZE:-}" ]; then
+  ram_gib=$(($(awk '/^MemTotal/ {print $2}' /proc/meminfo) >> 20))
+  if [ "$ram_gib" -ge 60 ]; then TB_SIZE=8192; elif [ "$ram_gib" -ge 30 ]; then TB_SIZE=4096
+  else TB_SIZE=2048; fi
+fi
 if [ "${ACCEL:-tcg}" = kvm ]; then
   accel=(-accel kvm,kernel-irqchip=off)
 else
-  accel=(-accel "tcg,tb-size=${TB_SIZE:-2048}")
+  accel=(-accel "tcg,tb-size=$TB_SIZE")
 fi
 # A VM dir with a Disk.qcow2 (an overlay over Disk.img, `qemu-img create -f qcow2 -F raw -b ...`)
 # writes the guest's disk there and leaves Disk.img untouched: the firmware reads Disk.img
@@ -161,10 +167,12 @@ export VPHONE_TLB_RANGE_PAGES=${VPHONE_TLB_RANGE_PAGES:-1}
 # (qemu target/arm/tcg/translate-a64.c gen_goto_tb_checked). VPHONE_XPAGE_LINKS=0 disables.
 export VPHONE_XPAGE_LINKS=${VPHONE_XPAGE_LINKS:-1}
 # At each call, load the return address's TB jump cache entry ahead of the return's lookup
-# (qemu translate-a64.c vphone_gen_prefetch_ret): 2 (default) inline, 1 through a helper, 0 off.
-# The return's lookup (helper_vphone_lookup_fast) otherwise stalls on that entry's cache miss
-# (38% of its time); inline, QEMU's share of vCPU time fell from 47.8% to 44.6%.
-export VPHONE_RET_PREFETCH=${VPHONE_RET_PREFETCH:-2}
+# (qemu translate-a64.c vphone_gen_prefetch_ret): 2 inline, 1 through a helper, 0 (default) off.
+# It lowers QEMU's share of vCPU time but makes every block longer: apps open about 2% faster without.
+export VPHONE_RET_PREFETCH=${VPHONE_RET_PREFETCH:-0}
+# Blocks that go on past a forward branch (qemu target/arm/tcg, VPHONE_LONG_TB): 3 (default) all
+# kinds, 0 off.
+export VPHONE_LONG_TB=${VPHONE_LONG_TB:-3}
 # Broadcast TLB flushes (XNU's TLBI ...IS, thousands a second) as a barrier: every vCPU flushes its
 # own TLB and the source waits for them, falling back on QEMU's exclusive section (which stops
 # every vCPU) only when one is late (qemu accel/tcg/cputlb.c, QEMU_TLB_UNSYNCED). 0 restores the
@@ -185,11 +193,12 @@ args+=(-display none)
 #              only sends a credit update once its 512 KiB window is nearly full, so a
 #              host-to-guest stream stalls after 256 KiB unless the host socket's
 #              SO_VM_SOCKETS_BUFFER_SIZE is >= 512 KiB (vphoned-update.sh sets it).
-# Default: vhost (63 MB/s uploads vs 26 for uds, and plain AF_VSOCK/socat work). VSOCK=auto
-# picks uds when this QEMU has the device (qemu branch vsock-uds).
+#              It also drops every packet over 64 KiB that iOS sends and never returns its
+#              buffer: large replies lose bytes, and after enough of them vsock is dead.
+# Default: auto, uds when this QEMU has the device (v0.9 on), else vhost.
 CID=${CID:-3}
 export SO_VM_SOCKETS_BUFFER_SIZE=${SO_VM_SOCKETS_BUFFER_SIZE:-524288}
-VSOCK=${VSOCK:-vhost}
+VSOCK=${VSOCK:-auto}
 VSOCK_DIR=${VSOCK_DIR:-/tmp/vphone-vsock}
 if [ "$VSOCK" = auto ]; then
   case $("$QEMU" -device help 2>/dev/null || true) in

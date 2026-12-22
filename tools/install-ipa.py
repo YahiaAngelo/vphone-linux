@@ -15,18 +15,13 @@ import socket
 import sys
 import time
 
+import vphone_vsock
+
 PORT = 1339
 
 
 def connect(cid):
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    # Linux caps the send credit at this socket's buffer (256 KiB by default) and iOS sends a
-    # credit update only when its 512 KiB window is nearly full: a bigger body would stall.
-    for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
-        s.setsockopt(socket.AF_VSOCK, opt, 4 << 20)
-    s.connect((cid, PORT))
-    s.settimeout(600)
-    return s
+    return vphone_vsock.connect(cid, 600)
 
 
 def request(cid, head, body=b""):

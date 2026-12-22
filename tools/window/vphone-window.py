@@ -119,10 +119,29 @@ def _response(s, deadline):
     return body if length is None else body[:length]
 
 
+def _connect_unix(s, path, deadline):
+    """A VSOCK=uds VM (run-vphone.sh): QEMU's own vsock, as in tools/vphone_vsock.py."""
+    s.settimeout(_remaining(deadline))
+    s.connect(path)
+    s.sendall(b"CONNECT %d\n" % PORT)
+    line = b""
+    while not line.endswith(b"\n"):
+        s.settimeout(_remaining(deadline))
+        c = s.recv(1)
+        if not c:
+            raise ConnectionRefusedError("vphoned does not answer yet")
+        line += c
+
+
 def _request(cid, request, deadline):
-    s = socket.socket(getattr(socket, "AF_VSOCK", 40), socket.SOCK_STREAM)
+    path = os.path.join(os.environ.get("VSOCK_DIR") or "/tmp/vphone-vsock", f"{cid}.sock")
+    unix = os.path.exists(path)
+    s = socket.socket(socket.AF_UNIX if unix else getattr(socket, "AF_VSOCK", 40), socket.SOCK_STREAM)
     try:
-        _connect_vsock(s, cid, deadline)
+        if unix:
+            _connect_unix(s, path, deadline)
+        else:
+            _connect_vsock(s, cid, deadline)
         s.settimeout(_remaining(deadline))
         s.sendall(request)
         return json.loads(_response(s, deadline))

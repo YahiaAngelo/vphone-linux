@@ -12,6 +12,8 @@ import socket
 import sys
 import time
 
+import vphone_vsock
+
 PORT = 1339
 
 
@@ -39,9 +41,7 @@ def rpc(cid, method, **params):
     """One RPC; a reply cut short (vsock now and then closes a large one early) is asked again."""
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
     for attempt in range(5):
-        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-        s.settimeout(120)
-        s.connect((cid, PORT))
+        s = vphone_vsock.connect(cid, 120)
         s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                   b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
         try:
