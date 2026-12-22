@@ -116,6 +116,8 @@ cd vphone-linux
       <p>It keeps one state file per VM, so if a step fails, running it again resumes from that step. You can also run it without menus:</p>
       <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./setup/create-vm.sh --device "iPhone17,3" --ios 26.6.2 --scale 1
 ./setup/create-vm.sh --list     <span class="cm"># every device and its tested pairings</span></code></pre></div>
+      <p>To create a VM without USB/IP (no <code>usbip</code> kernel modules and no system usbmuxd), run it over QEMU's own USB socket instead:</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>VPHONE_USB_TRANSPORT=socket ./setup/create-vm.sh</code></pre></div>
 
       <h3>Tested pairings</h3>
       <div class="table-wrap"><table>
@@ -229,6 +231,8 @@ ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;
       <p>Heavy apps can take longer than FrontBoard's 15 s limit for drawing a first frame. Raise <code>FBLaunchWatchdogScale</code> for <code>com.apple.springboard</code>, as described in the troubleshooting doc.</p>
       <h3>A GPU task process uses llvmpipe</h3>
       <p>On GPUs other than NVIDIA, set <code>VK_DRIVER_FILES</code> to your driver's ICD JSON file, so every GPU process uses the same Vulkan device as QEMU.</p>
+      <h3>The screen goes dark after a GPU reset</h3>
+      <p>Since v0.8 the emulated GPU recovers when the host's GPU driver resets, and iOS keeps running. Images that only lived in GPU memory come back empty, so the wallpaper can stay dark until the VM restarts, and a few icons can show magenta until the home screen is drawn again.</p>
       <h3>A create step failed</h3>
       <p>Run <code>./setup/create-vm.sh</code> again. It resumes from the failed step, and a failed restore starts over from a blank disk.</p>
       <h3>Creating a VM runs out of space, or can't find the restore tree</h3>
