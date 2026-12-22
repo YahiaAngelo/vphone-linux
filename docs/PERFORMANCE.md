@@ -198,7 +198,7 @@ Environment variables read by `run-vphone.sh`:
 | `VPHONE_TLB_RANGE_PAGES` | `1` | Range flushes compare page count with TLB entry count. `0` = upstream |
 | `VPHONE_XPAGE_LINKS` | `1` | Checked cross-page direct-branch links |
 | `VPHONE_RET_PREFETCH` | `0` | Return-address jump cache prefetch at calls: `2` inline, `1` through a helper, `0` off |
-| `VPHONE_LONG_TB` | `3` | Blocks that go on past forward branches; `0` off |
+| `VPHONE_LONG_TB` | `0` | `3`: blocks go on past forward branches. Fewer, longer blocks, but no faster app launches measured here |
 | `VPHONE_XHCI_NONREMOVABLE` | `0x1fe` | Bit n marks xHCI root port n non-removable. Needed for touch |
 | `VPHONE_CPUS` | `/sys/devices/cpu_core/cpus` (Intel P-cores), else the largest-L3 CCD on asymmetric AMD 3D V-Cache hosts, if present | `taskset` CPU list for QEMU. Empty = no pinning. Falls back to unpinned with a warning if `taskset` cannot apply the CPU list (for example inside a restricted container cpuset) |
 | `CID` | `3` | vsock guest CID, unique per running VM. `0` = no vsock |

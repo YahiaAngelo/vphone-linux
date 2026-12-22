@@ -39,6 +39,9 @@ def load_program(debugger, path):
     base = next((i[0] for i in images if os.path.basename(i[2]) == name), None)
     if base is None:
         return False
+    if any(m.GetFileSpec().GetFilename() == name and
+           m.GetObjectFileHeaderAddress().GetLoadAddress(target) == base for m in target.modules):
+        return True             # lldb placed it itself
     module = target.AddModule(path, None, None)
     if not module.IsValid():
         return False

@@ -170,9 +170,9 @@ export VPHONE_XPAGE_LINKS=${VPHONE_XPAGE_LINKS:-1}
 # (qemu translate-a64.c vphone_gen_prefetch_ret): 2 inline, 1 through a helper, 0 (default) off.
 # It lowers QEMU's share of vCPU time but makes every block longer: apps open about 2% faster without.
 export VPHONE_RET_PREFETCH=${VPHONE_RET_PREFETCH:-0}
-# Blocks that go on past a forward branch (qemu target/arm/tcg, VPHONE_LONG_TB): 3 (default) all
-# kinds, 0 off.
-export VPHONE_LONG_TB=${VPHONE_LONG_TB:-3}
+# Blocks that go on past a forward branch (qemu target/arm/tcg, VPHONE_LONG_TB): 3 all kinds,
+# 0 (default) off: apps did not open faster with them here.
+export VPHONE_LONG_TB=${VPHONE_LONG_TB:-0}
 # Broadcast TLB flushes (XNU's TLBI ...IS, thousands a second) as a barrier: every vCPU flushes its
 # own TLB and the source waits for them, falling back on QEMU's exclusive section (which stops
 # every vCPU) only when one is late (qemu accel/tcg/cputlb.c, QEMU_TLB_UNSYNCED). 0 restores the

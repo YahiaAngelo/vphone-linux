@@ -280,6 +280,8 @@ def cmd_debug(guest, args):
         return run_lldb(lldb, ["settings set plugin.process.gdb-remote.packet-timeout 60",
                                # without an Apple platform lldb reads the phone's signals as Linux's
                                "platform select remote-ios",
+                               # hundreds of system libraries come from the phone's memory
+                               f"settings set target.memory-module-load-level {args.libraries}",
                                f"command script import {shlex.quote(HELPER)}",
                                f"process connect connect://127.0.0.1:{port}",
                                f"vprogram {shlex.quote(images)} {shlex.quote(binary or '')}"], args)

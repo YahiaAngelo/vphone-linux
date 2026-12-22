@@ -638,6 +638,8 @@ def parser():
     p.add_argument("--off", action="store_true", help="kernel: close the port and let the phone go on")
     p.add_argument("--port", type=int, help="port on this PC (default: a free one)")
     p.add_argument("--symbols", help="a Mach-O with symbols to load first")
+    p.add_argument("--libraries", choices=("minimal", "partial", "complete"), default="partial",
+                   help="how much of each system library lldb reads from the phone: more names, much slower")
     p.add_argument("--lldb", help="the lldb to run (default: VPHONE_LLDB, or the one in PATH)")
     p.add_argument("--batch", action="store_true", help="run the -c commands and leave")
     p.add_argument("-c", "--command", dest="commands", action="append", default=[], help="an lldb command to run after attaching")
@@ -676,6 +678,13 @@ def parser():
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["frida"]:       # everything from the first word that is not ours is Frida's
+        n = 1
+        while n < len(argv) and argv[n] in ("--setup", "--json", "-h", "--help", "--vm", "--cid", "--port"):
+            n += 2 if argv[n] in ("--vm", "--cid", "--port") else 1
+        if argv[n:n + 1] != ["--"]:
+            argv.insert(n, "--")
     args = parser().parse_args(argv)
     try:
         return (args.fn(pick_guest(args), args) if args.guest else args.fn(args)) or 0
