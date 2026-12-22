@@ -13,10 +13,13 @@
 #   ./vphone logs [NAME]
 #   ./vphone install         # symlink into ~/.local/bin, so 'vphone' works anywhere
 #
+# The developer and research commands (run, shell, crash, clone, ... and the MCP server)
+# are in tools/vphone_dev.py and tools/vphone_mcp.py; this script hands them over.
+#
 # This is a thin wrapper around setup/start-vm.sh; its environment knobs (MEM,
 # SMP, TOOLBAR, ...) and options (--cid, --no-window, --trim, ...) still apply.
 # The vsock CID comes from the VM's "cid" file. It only adds VM discovery and a
-# short command vocabulary. Nothing here creates or modifies a VM.
+# short command vocabulary. Only clone, reset and delete create or change VM folders.
 set -Eeuo pipefail
 
 # Resolve symlinks so a link in ~/.local/bin still finds this checkout's setup scripts.
@@ -55,6 +58,28 @@ Commands:
   logs [VM]           Follow the VM's serial log (ctrl-C to stop)
   install             Link this CLI into ~/.local/bin (or $VPHONE_BIN_DIR)
   help                Show this help
+
+Apps (on the running VM):
+  run APP.ipa         Install, launch and follow the app's log; shows a crash
+  install-app, apps, launch, kill, uninstall
+  applog PROCESS      Follow a process's log
+  crash [PROCESS]     List crash reports, or read the newest one
+Screen:
+  shot [FILE]         Save a screenshot
+  ui, tap, wait, type, button
+Research:
+  shell               A terminal in the phone
+  exec, js, ps        Run a program or a script; list processes
+  push, pull          Copy files
+  forward PORT        Reach a TCP port of the phone from this PC
+  capture             Capture network packets
+Copies and automation:
+  clone VM NEW        Copy a stopped VM instantly
+  reset NAME          Put a copy back to its source's state
+  delete NAME         Delete a copy
+  mcp                 MCP server for coding agents
+  'vphone COMMAND --help' has each command's options; all take --json, and --vm
+  NAME when several VMs run.
 
 Options for start:
   --fast              Return as soon as QEMU is up; do not wait to unlock
@@ -256,6 +281,9 @@ case ${1:-} in
   list|ls)       shift; cmd_list "$@" ;;
   logs|log)      shift; cmd_logs "$@" ;;
   install)       shift; cmd_install "$@" ;;
+  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|ps|rpc|clone|reset|delete)
+                 exec python3 "$ROOT/tools/vphone_dev.py" "$@" ;;
+  mcp)           shift; exec python3 "$ROOT/tools/vphone_mcp.py" "$@" ;;
   help|-h|--help) usage ;;
   # All other options belong to start-vm.sh (--fast is handled in cmd_start).
   -*)            cmd_start "$@" ;;
