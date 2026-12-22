@@ -652,7 +652,7 @@ def parser():
     p = add("ssh", vphone_ssh.cmd_ssh, "SSH into the phone, or run a command there")
     p.add_argument("--setup", action="store_true", help="install the SSH server, bash and apt in the phone first")
     p.add_argument("--user", choices=("root", "mobile"), default="root")
-    p.add_argument("--config", action="store_true", help="print a ~/.ssh/config entry, for scp, rsync and editors")
+    p.add_argument("--config", action="store_true", help="print a ~/.ssh/config entry, for scp, sftp and editors")
     p.add_argument("args", nargs=argparse.REMAINDER, help="a command to run in the phone")
     add("tunnel", vphone_ssh.cmd_tunnel, "connect stdin and stdout to a TCP port of the phone").add_argument(
         "port", type=int)

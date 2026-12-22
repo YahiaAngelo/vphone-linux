@@ -228,6 +228,12 @@ fi
 [ -n "${LOG:-}" ] && args+=(-D "$LOG")
 [ -n "${DFLAGS:-}" ] && args+=(-d "$DFLAGS")
 [ -n "${TRACE:-}" ] && args+=(-trace "$TRACE")
+# A control socket for 'vphone trace' and 'vphone debug kernel', unless the caller has its own
+# ($$ becomes QEMU's pid; QEMU removes the socket when it ends).
+case " $* " in
+  *" -qmp "*) ;;
+  *) args+=(-qmp "unix:${XDG_RUNTIME_DIR:-/tmp}/vphone-$$.qmp,server=on,wait=off") ;;
+esac
 [ -n "${GDB:-}" ] && args+=(-gdb "tcp:127.0.0.1:$GDB" -S)
 
 detect_vcache_cpus() {

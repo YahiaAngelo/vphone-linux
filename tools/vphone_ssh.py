@@ -1,4 +1,4 @@
-"""`vphone ssh`: SSH, scp and rsync into the phone, over vphoned's own channel.
+"""`vphone ssh`: SSH and scp into the phone, over vphoned's own channel.
 
 --setup installs the RootHide package environment (vphoned's `bootstrap.install`, which
 fetches Irisin) and in it OwnGoal's `owngoal-bootstrap-vphone`: bash, apt, OpenSSH and the
@@ -6,6 +6,7 @@ usual tools. Nothing listens on this PC: each connection goes through `vphone tu
 """
 import os
 import plistlib
+import re
 import select
 import shlex
 import shutil
@@ -16,6 +17,7 @@ import threading
 from vphone_guest import GuestError, WebSocket
 
 PACKAGES = ["owngoal-bootstrap-vphone"]
+NETWORK = re.compile(r"timed out|connection (was )?(lost|reset)|NSURLErrorDomain|offline", re.I)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -49,7 +51,7 @@ def repositories(guest, root):
     """The package sources Irisin recommends for this iOS version (as vphoned picks them)."""
     app = f"{root}/Applications/irisin.app"
     arch = plistlib.loads(guest.download(f"{app}/Info.plist"))["IrisinCurrentArchitecture"]
-    major = int(str(guest.rpc("device.info").get("version", "0")).split(".")[0] or 0)
+    major = int(str(guest.rpc("device.info").get("ios_version", "0")).split(".")[0] or 0)
     for name in ("default-list-managed", f"default-list-{arch}"):
         path = f"{app}/{name}.plist"
         entries = plistlib.loads(guest.download(path)) if guest.exists(path) else []
@@ -62,6 +64,18 @@ def pick(entries, major):
     return [e["source"] for e in entries if e.get("source")
             and not (major and major < e.get("minimumSystemVersion", 0))
             and not (major and major > e.get("maximumSystemVersion", 1 << 30))]
+
+
+def retried(work, attempts=4):
+    """WORK again when a download in the phone timed out or was cut off."""
+    for left in range(attempts - 1, -1, -1):
+        try:
+            return work()
+        except GuestError as e:
+            if not left or not NETWORK.search(str(e)):
+                raise
+            say("  the download was interrupted; trying again")
+    return None
 
 
 def with_progress(guest, work):
@@ -93,7 +107,7 @@ def setup(guest):
     root = root_of(guest)
     if not root:
         say("installing the package environment (the phone downloads it)")
-        with_progress(guest, lambda: guest.rpc("bootstrap.install", 900, layout="roothide"))
+        retried(lambda: with_progress(guest, lambda: guest.rpc("bootstrap.install", 900, layout="roothide")))
         root = root_of(guest)
         if not root:
             raise GuestError("the package environment did not install")
@@ -106,11 +120,15 @@ def setup(guest):
         argv = [cli, "install", "-y", "--bootstrap-install"]
         for r in repositories(guest, root):
             argv += ["--repository", r]
-        r = guest.run(argv + PACKAGES, timeout=1800)
-        if r.get("status") != 0 or not sshd_of(guest, root):
-            tail = ((r.get("stdout") or "") + (r.get("stderr") or "")).strip().splitlines()[-8:]
-            raise GuestError("the packages did not install:\n  " + "\n  ".join(tail))
+        retried(lambda: install_packages(guest, root, argv + PACKAGES))
     return root
+
+
+def install_packages(guest, root, argv):
+    r = guest.run(argv, timeout=1800)
+    if r.get("status") != 0 or not sshd_of(guest, root):
+        tail = ((r.get("stdout") or "") + (r.get("stderr") or "")).strip().splitlines()[-8:]
+        raise GuestError("the packages did not install:\n  " + "\n  ".join(tail))
 
 
 def authorize(guest, root, public):
@@ -124,7 +142,7 @@ def authorize(guest, root, public):
         guest.upload((have.rstrip("\n") + "\n" if have else "").encode() + public.encode() + b"\n", path)
         for p, mode in ((f"{home}/.ssh", "700"), (path, "600")):
             guest.rpc("files.chmod", path=p, mode=mode)
-            guest.rpc("files.chown", path=p, uid=owner, gid=owner)
+            guest.rpc("files.chown", path=p, owner=f"{owner}:{owner}")
 
 
 def options(guest, base, key):
@@ -151,7 +169,7 @@ def cmd_ssh(guest, args):
               + "\n".join(f"  {k} {v}" for k, v in opts.items()))
         return 0
     if args.setup and not args.args:
-        say("SSH is ready: 'vphone ssh', or 'vphone ssh --config >> ~/.ssh/config' for ssh, scp and rsync")
+        say("SSH is ready: 'vphone ssh', or 'vphone ssh --config >> ~/.ssh/config' for ssh and scp")
         return 0
     rest = args.args[1:] if args.args[:1] == ["--"] else args.args
     argv = ["ssh"]

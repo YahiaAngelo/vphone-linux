@@ -17,13 +17,16 @@ JB = "/var/containers/Bundle/Application/.jbroot-1"
 
 
 class Phone:
-    cid = 7
+    cid, stalls = 7, 0
 
     def __init__(self, files=(), root=None):
         self.files, self.root, self.modes, self.ran = dict(files), root, {}, []
 
     def rpc(self, method, timeout=60, /, **p):
         if method == "bootstrap.install":
+            if self.stalls:
+                self.stalls -= 1
+                raise GuestError("NSURLErrorDomain Code=-1001 The request timed out.")
             self.root = JB
             app = f"{JB}/Applications/irisin.app"
             self.files |= {f"{JB}/usr/bin/irisin-cli": b"", f"{app}/Info.plist": plistlib.dumps(
@@ -31,7 +34,7 @@ class Phone:
                 plistlib.dumps([{"source": "https://a"}, {"source": "https://old", "maximumSystemVersion": 26}])}
         if method == "files.chmod":
             self.modes[p["path"]] = p["mode"]
-        return {"bootstrap.inspect": {"jbroot": self.root}, "device.info": {"version": "27.0"}}.get(method, {})
+        return {"bootstrap.inspect": {"jbroot": self.root}, "device.info": {"ios_version": "27.0"}}.get(method, {})
 
     def exists(self, path): return path in self.files
     def download(self, path): return self.files[path]
@@ -64,6 +67,7 @@ class Ssh(unittest.TestCase):
 
     def test_setup(self):
         g = Phone()
+        g.stalls = 2
         self.assertEqual(ssh.cmd_ssh(g, self.args(setup=True)), 0)
         self.assertEqual(g.ran, [[f"{JB}/usr/bin/irisin-cli", "install", "-y", "--bootstrap-install",
                                   "--repository", "https://a", "owngoal-bootstrap-vphone"]])

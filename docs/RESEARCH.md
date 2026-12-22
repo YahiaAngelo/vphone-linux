@@ -1,7 +1,7 @@
 # Research on the running phone
 
 `vphone` talks to the running VM: apps, daemons, the kernel and QEMU itself. Nothing here needs
-root on this PC, a jailbreak package or a network connection into the guest. Every command takes
+root on this PC or a network connection into the guest, and only SSH installs something in the phone. Every command takes
 `--json`, and `--vm NAME` when several VMs run; `vphone COMMAND --help` has the options.
 To build and run your own app, see [APP-DEVELOPMENT.md](APP-DEVELOPMENT.md).
 
@@ -56,6 +56,20 @@ vphone frida -n SpringBoard -l hook.js
 The server of the same version as your Frida tools is downloaded from Frida's release, checked
 against its SHA-256 and copied to the phone. It ends with the command. Without arguments the command
 only keeps the server up and prints the address for `-H`.
+
+## SSH, bash and apt
+
+```sh
+vphone ssh --setup                      # once per phone: installs the server, bash, apt and more
+vphone ssh                              # a root shell
+vphone ssh uname -a                     # one command; --user mobile for the other account
+vphone ssh --config >> ~/.ssh/config    # then: scp file vphone:, sftp, editors
+```
+
+A new phone has no shell at all. `--setup` installs vphone-cli's RootHide package environment
+(the Irisin package manager) and in it OwnGoal's `owngoal-bootstrap-vphone`. The phone needs internet
+access and it takes several minutes; to keep a phone without it, do this in a `vphone clone`. The connection goes through vphoned, so
+nothing listens on this PC. The key is `vphone`'s own, in `~/.local/share/vphone/ssh`.
 
 ## Trace the hardware
 
