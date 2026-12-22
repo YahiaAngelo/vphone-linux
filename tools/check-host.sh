@@ -27,8 +27,6 @@ elif command -v vulkaninfo >/dev/null; then
     warn "Vulkan GPU:$g lacks VK_EXT_external_memory_host, which reims-vgpu needs to map the guest's memory (a VM's virtio-gpu Venus has none: reims-vgpu stops at newBufferWithBytesNoCopy)"
   else pass "Vulkan GPU:$g"; fi
 else warn "vulkaninfo not installed (package vulkan-tools); can't check the GPU"; fi
-[ -r /dev/vhost-vsock ] && [ -w /dev/vhost-vsock ] && pass "/dev/vhost-vsock usable" \
-  || warn "/dev/vhost-vsock missing or not read/write for you (sudo modprobe vhost_vsock; see docs/SETUP.md)"
 m=$(cat /proc/sys/vm/max_map_count)
 [ "$m" -ge 1048576 ] && pass "vm.max_map_count = $m" || warn "vm.max_map_count = $m; set 1048576 or more (docs/SETUP.md)"
 command -v cargo >/dev/null && pass "Rust (cargo)" || warn "Rust not installed (https://rustup.rs)"

@@ -12,7 +12,7 @@
                                             ├─ vpiop mailbox (AP ⇄ SEP), VSTR SEP storage
                                             ├─ GICv3 + GICv2m MSI frame, PL011, RTC, cfg, bdif, AES
                                             ├─ PCIe: Apple virtio-blk (root), xHCI (kbd + hub → touchscreen),
-                                            │        vhost-vsock (vphoned, port 1339), virtio-net
+                                            │        vsock (vphoned, port 1339), virtio-net
                                             └─ apple-gfx-mmio ──C API──▶ libreims_vgpu.a (static)
                                                                           ├─ ParavirtualizedGraphics protocol
                                                                           ├─ per-task GPU processes

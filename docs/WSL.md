@@ -12,7 +12,7 @@ what is different and what to set up once.
 | Window (`WINDOW=1`) | X11/Wayland | WSLg (built into WSL on Windows 11) |
 | linux-apfs-rw | built against `linux-headers-$(uname -r)` | built against Microsoft's WSL kernel source, fetched and built once by `tools/wsl-kernel-tree.sh` (~10 min, ~6 GB) |
 | `usbip` | distro package | Ubuntu's `linux-tools-*` copy, linked to `/usr/local/bin/usbip` by `setup.sh` |
-| USB/IP, vhost-vsock, vhci-hcd | kernel modules | the same modules ship with the WSL kernel |
+| USB/IP, vhci-hcd | kernel modules | the same modules ship with the WSL kernel |
 | USB access during a restore | libirecovery's `uaccess` rule (needs a logind seat) | `setup/data/70-vphone-apple-usb.rules`, installed by `setup.sh` (WSL has no seat) |
 | CPU placement | `run-vphone.sh` pins QEMU to the P-cores (`/sys/devices/cpu_core`) | not possible: Windows schedules WSL's vCPUs |
 
@@ -43,10 +43,8 @@ guest. `run-vphone.sh` picks lavapipe on WSL and keeps it to 4 threads (`LP_NUM_
    ```
 
    Then `wsl --shutdown` and reopen.
-3. **Device access.** `./setup/setup.sh deps` installs, on WSL, the vhost-vsock rules from
-   docs/SETUP.md and a udev rule that opens the guest's DFU/recovery/restore USB device to your
-   user. A one-off `chmod 666 /dev/vhost-vsock` does not last: the next udev event on the device
-   resets it and QEMU fails with `vhost-vsock: failed to open vhost device: Permission denied`.
+3. **Device access.** `./setup/setup.sh deps` installs, on WSL, a udev rule that opens the
+   guest's DFU/recovery/restore USB device to your user.
 
 4. **Keep everything on the Linux filesystem** (`~`), not under `/mnt/c`. Windows drives are
    mounted over 9P, which is far too slow for `Disk.img` and the build trees.

@@ -141,17 +141,14 @@ Then:
   toolchain as the `libncurses.so.6` it expects.
 - **rcodesign**, which signs app bundles while the VM is created: `cargo install apple-codesign --locked`.
 
-Set two system options. They are permanent, so this is needed only once:
+Set one system option. It is permanent, so this is needed only once:
 
 ```sh
-echo vhost_vsock | sudo tee /etc/modules-load.d/vhost-vsock.conf
-echo 'KERNEL=="vhost-vsock", MODE="0666"' | sudo tee /etc/udev/rules.d/90-vhost-vsock.rules
-sudo modprobe vhost_vsock && sudo chmod 666 /dev/vhost-vsock
 echo 'vm.max_map_count = 1048576' | sudo tee /etc/sysctl.d/90-vphone.conf && sudo sysctl --system
 ```
 
-`vhost_vsock` is how the tools talk to the iPhone; `max_map_count` lets the GPU code map the guest's
-memory. Then get the code and check your PC:
+`max_map_count` lets the GPU code map the guest's memory. (The `vhost_vsock` module that older versions
+asked for is no longer needed: QEMU talks to the iPhone itself.) Then get the code and check your PC:
 
 ```sh
 git clone https://github.com/YahiaAngelo/vphone-linux.git
