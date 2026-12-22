@@ -143,7 +143,7 @@ class DebugServer:
     """debugserver in the phone, in a console session that ends with this object."""
 
     def __init__(self, guest, how):
-        path = next((p for p in DEBUGSERVERS if self.exists(guest, p)), None)
+        path = next((p for p in DEBUGSERVERS if guest.exists(p)), None)
         if not path:
             raise GuestError("this phone has no debugserver")
         self.port = 20000 + int(time.time() * 10) % 20000
@@ -166,11 +166,6 @@ class DebugServer:
             time.sleep(0.3)
         if b'"status":' in self.text:
             raise GuestError("debugserver ended: " + self.text.split(b'"status":')[-1][:300].decode(errors="replace"))
-
-    @staticmethod
-    def exists(guest, path):
-        r = guest.rpc("script.eval", 20, source=f"fs.stat({json.dumps(path)}) ? 1 : 0", timeout=10)
-        return bool(r.get("ok")) and str(r.get("result")) == "1"
 
     def read(self):
         try:

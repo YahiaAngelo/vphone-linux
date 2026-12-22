@@ -220,6 +220,27 @@ class Guest:
         s.settimeout(None)
         return WebSocket(s, rest)
 
+    def eval(self, source, timeout=30):
+        """The value of a script in vphoned's JavaScript session, as text."""
+        r = self.rpc("script.eval", timeout + 10, source=source, timeout=timeout)
+        if not r.get("ok"):
+            raise GuestError(f"script: {r.get('error')}")
+        return str(r.get("result"))
+
+    def exists(self, path):
+        try:
+            return self.eval(f"fs.stat({json.dumps(path)}) ? 1 : 0") == "1"
+        except GuestError:
+            return False
+
+    def mkdir(self, path):
+        """The directory and its missing parents."""
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts) + 1):
+            here = "/" + "/".join(parts[:n])
+            if not self.exists(here):
+                self.rpc("files.mkdir", path=here)
+
     def run(self, argv, stdin="", timeout=60):
         """Run one program in the guest: {status, signal, stdout, stderr}."""
         source = (f"JSON.stringify(proc.run({json.dumps(argv[0])}, {json.dumps(argv[1:])}, "

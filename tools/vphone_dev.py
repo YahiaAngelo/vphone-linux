@@ -28,6 +28,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vphone_debug
+import vphone_frida
 from vphone_guest import Guest, GuestError, WebSocket, running_vms  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -640,6 +641,11 @@ def parser():
     p.add_argument("--lldb", help="the lldb to run (default: VPHONE_LLDB, or the one in PATH)")
     p.add_argument("--batch", action="store_true", help="run the -c commands and leave")
     p.add_argument("-c", "--command", dest="commands", action="append", default=[], help="an lldb command to run after attaching")
+    p = add("frida", vphone_frida.cmd_frida, "run Frida's server in the phone and a Frida tool here")
+    p.add_argument("--setup", action="store_true", help="install the Frida tools for vphone if this PC has none")
+    p.add_argument("--port", type=int, help="port on this PC (default: a free one)")
+    p.add_argument("args", nargs=argparse.REMAINDER,
+                   help="a Frida command line without -H, e.g. 'frida-ps -a' or '-n SpringBoard -l hook.js'")
     p = add("trace", vphone_debug.cmd_trace, "log QEMU trace events of the running phone for a while")
     p.add_argument("events", nargs="*", help="event names or patterns, e.g. 'virtio*'")
     p.add_argument("--list", action="store_true", help="list the events (matching a pattern)")
