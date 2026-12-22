@@ -118,6 +118,15 @@ In **a second terminal** (it keeps running until Ctrl-C), from the same `vphone-
 sudo tools/usbip-autoattach.sh     # attaches the VM's USB device at each stage (DFU, iBEC, RestoreOS)
 ```
 
+*Experimental, without root:* `export VPHONE_USB_TRANSPORT=socket` instead of both helpers.
+`tools/dfu-up.sh` then starts `.build/vphone-usbsock` (built by `./setup.sh build`, or
+`tools/build-usbsock.sh`), which serves vphone-cli 3.x's own USB sockets in the VM directory,
+`vphone-usb.sock` (DFU and recovery, libirecovery) and `vphone-usbmuxd.sock` (restore OS and SSH
+ramdisk, a user-space usbmuxd). `vphone-cli recovery-probe` / `restore` use them by themselves; for
+`tools/ssh-ramdisk.sh` and `cfw install` set `USBMUXD_SOCKET=vms/myphone/vphone-usbmuxd.sock`
+(`setup/create-vm.sh` does all of this when `VPHONE_USB_TRANSPORT=socket` is set). No vhci module,
+udev rule or system usbmuxd is involved. The VM directory's path must stay under 80 bytes.
+
 Keep working in your main shell: the `VC` variable above and the `vms/myphone` paths are set up
 there. Running the attacher in the main shell would block it, and a new shell would not have `VC`
 (set it again there if you do switch).

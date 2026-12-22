@@ -233,7 +233,7 @@ vphone-linux/
 ├── docs/
 ├── qemu/                  submodule: qemu-vphone, branch vphone-kvm
 ├── reims-vgpu/            submodule: reims-vgpu fork, branch vphone-kvm-up
-├── metal2vulkan/          submodule: metal2vulkan fork, branch vphone-kvm-up2
+├── metal2vulkan/          submodule: metal2vulkan fork, branch vphone-kvm-up3
 ├── vms/                   your VM bundles (ignored by git)
 └── runs/                  test-run output (ignored by git)
 ```

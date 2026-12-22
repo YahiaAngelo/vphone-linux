@@ -20,6 +20,10 @@ import sys
 import time
 
 SOCKET_PATH = os.environ.get("USBMUXD_SOCKET", "/var/run/usbmuxd")
+# libusbmuxd, used below when installed, reads USBMUXD_SOCKET_ADDRESS (UNIX:<path>), not
+# USBMUXD_SOCKET: give it the same socket (a VM's own vphone-usbmuxd.sock, for one).
+if "USBMUXD_SOCKET" in os.environ and "USBMUXD_SOCKET_ADDRESS" not in os.environ:
+    os.environ["USBMUXD_SOCKET_ADDRESS"] = "UNIX:" + SOCKET_PATH
 _NO_ECID = object()
 
 MSG_LISTEN = 3

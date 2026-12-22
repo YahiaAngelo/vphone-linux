@@ -12,4 +12,4 @@
 [submodule "metal2vulkan"]
 	path = metal2vulkan
 	url = https://github.com/YahiaAngelo/metal2vulkan.git
-	branch = vphone-kvm-up2
+	branch = vphone-kvm-up3
