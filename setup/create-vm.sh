@@ -413,7 +413,7 @@ do_patch() {
 # /run so a re-run does not start a second one.
 AUTOATTACH_PID=/run/vphone-usbip-autoattach.pid
 usb_helpers() {
-  if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
+  if [ "${VPHONE_USB_TRANSPORT:-usbip}" = socket ]; then
     # tools/dfu-up.sh starts vphone-usbsock with each DFU VM; vphone-cli finds its sockets.
     if [ "$DRY" = 1 ] || [ ! -x "$VSETUP_SRC/.build/vphone-usbsock" ]; then
       dry "$T/build-usbsock.sh"
@@ -449,7 +449,7 @@ usb_helpers() {
 # VPHONE_USB_TRANSPORT=socket: recovery-probe takes no VM directory, so its libirecovery is
 # pointed at the VM's VPUS socket (restore finds the VM's sockets by itself too).
 socket_env() {
-  [ "$VPHONE_USB_TRANSPORT" = socket ] || return 0
+  [ "${VPHONE_USB_TRANSPORT:-usbip}" = socket ] || return 0
   export VPHONE_USB_SOCKET=$VM/vphone-usb.sock
 }
 
@@ -493,7 +493,7 @@ true'
 sshrd_status() {
   local apple mux
   mux=$(timeout 10 python3 "$T/usbmux-connect.py" list 2>&1 | sed 's/^/      /' || true)
-  if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
+  if [ "${VPHONE_USB_TRANSPORT:-usbip}" = socket ]; then
     warn "SSH ramdisk not answering yet."
     printf '   usbmuxd devices from %s (05ac:12a8 = the booted ramdisk):\n%s\n' "$USBMUXD_SOCKET" \
       "${mux:-      (none: see $VM/.runs-sshrd/usbsock.log)}" >&2
@@ -511,7 +511,7 @@ do_cfw() {
   local cfw_work_parent=${VPHONE_CFW_WORK_PARENT:-/var/tmp}
   local sudo_usb=()
   usb_helpers
-  if [ "$VPHONE_USB_TRANSPORT" = socket ]; then
+  if [ "${VPHONE_USB_TRANSPORT:-usbip}" = socket ]; then
     # tools/usbmux-connect.py (ssh-ramdisk.sh, cfw install) talks to the VM's own usbmuxd socket.
     # USBMUXD_SOCKET_ADDRESS too, for libusbmuxd (which usbmux-connect.py uses when installed).
     export USBMUXD_SOCKET=$VM/vphone-usbmuxd.sock USBMUXD_SOCKET_ADDRESS=UNIX:$VM/vphone-usbmuxd.sock
