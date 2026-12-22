@@ -1,0 +1,84 @@
+# Research on the running phone
+
+`vphone` talks to the running VM: apps, daemons, the kernel and QEMU itself. Nothing here needs
+root on this PC, a jailbreak package or a network connection into the guest. Every command takes
+`--json`, and `--vm NAME` when several VMs run; `vphone COMMAND --help` has the options.
+To build and run your own app, see [APP-DEVELOPMENT.md](APP-DEVELOPMENT.md).
+
+## Work on a copy
+
+```sh
+vphone clone my-vm lab        # instant on btrfs and XFS; the VM must be stopped
+vphone start lab
+vphone reset lab              # back to my-vm's state
+vphone delete lab
+```
+
+`reset` and `delete` only accept copies made by `clone`.
+
+## Debug an app or a daemon
+
+```sh
+vphone debug com.apple.Preferences      # a bundle id (launched if needed), a process name or a pid
+```
+
+This runs Apple's `debugserver` in the phone, tunnels its port and starts lldb on the process's own
+binary. Your symbols, breakpoints and expressions work as usual. Three more lldb commands know the
+system's libraries, which this PC has no files for:
+
+| Command | Shows |
+|---|---|
+| `vbt [all]` | the backtrace, with library + offset where there is no symbol |
+| `vimages [TEXT]` | the loaded libraries and their addresses |
+| `vwhere ADDRESS` | the library and offset of an address |
+
+`--symbols FILE` loads a Mach-O with symbols, `-c COMMAND --batch` runs commands and leaves, and
+`--server` only opens the port for a debugger of your own. Set `VPHONE_LLDB` if lldb is not in `PATH`.
+
+## Debug the kernel
+
+```sh
+vphone debug kernel
+```
+
+It opens QEMU's gdb stub on the phone that is already running and attaches lldb. Every CPU stands
+still until you `continue` or leave; then the phone goes on. To stop at the very first instruction
+instead, boot with `GDB=PORT` (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md)).
+
+## Frida
+
+```sh
+vphone frida --setup                    # once, if this PC has no Frida tools
+vphone frida frida-ps -a
+vphone frida -n SpringBoard -l hook.js
+```
+
+The server of the same version as your Frida tools is downloaded from Frida's release, checked
+against its SHA-256 and copied to the phone. It ends with the command. Without arguments the command
+only keeps the server up and prints the address for `-H`.
+
+## Trace the hardware
+
+```sh
+vphone trace --list 'virtio*'
+vphone trace 'apple_*' --seconds 3 -o trace.log
+vphone trace --log int,unimp --seconds 1        # QEMU's -d items: exceptions, unimplemented accesses
+```
+
+## Scripts, files and network
+
+```sh
+vphone shell                            # a terminal: the bootstrap's shell, or vphoned's JavaScript console
+vphone js "fs.ls('/var/mobile')"        # ObjC, api, fs and proc are available
+vphone exec /bin/ps aux
+vphone pull /var/mobile/Library/Preferences/com.apple.springboard.plist .
+vphone push payload.bin /var/root/
+vphone forward 8080:80                  # a TCP port of the phone on this PC
+vphone capture --seconds 10
+vphone crash                            # crash reports and panics; name one to read it
+```
+
+## From a coding agent
+
+`vphone mcp` is an MCP server on stdin and stdout with the same operations: install, launch, look at
+the screen, tap, read logs and crashes.

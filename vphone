@@ -73,6 +73,9 @@ Research:
   push, pull          Copy files
   forward PORT        Reach a TCP port of the phone from this PC
   capture             Capture network packets
+  debug APP|kernel    lldb on an app, a daemon or the kernel
+  frida [ARGS]        Run Frida on the phone
+  trace EVENTS        Log QEMU's trace events for a while
 Copies and automation:
   clone VM NEW        Copy a stopped VM instantly
   reset NAME          Put a copy back to its source's state

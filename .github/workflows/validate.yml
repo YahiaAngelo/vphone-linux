@@ -72,6 +72,8 @@ jobs:
         run: bash setup/test/cli-source-ref.sh
       - name: vphone launcher CLI
         run: bash setup/test/vphone-cli.sh
+      - name: vphone developer commands
+        run: python3 -m unittest discover -s tests -p 'test_vphone_dev.py' -v
       - name: Explicit ECID selection regressions
         run: python3 -m unittest discover -s tests -p 'test_usbmux_connect.py' -v
       - name: DISK_GIB sizing and validation regressions

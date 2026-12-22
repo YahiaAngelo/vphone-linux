@@ -25,6 +25,11 @@ Common arguments:
 
 `../build.sh` builds the submodules and QEMU (see [SETUP.md](SETUP.md#3-build)).
 
+The commands for a running phone (`run`, `applog`, `crash`, `shot`, `ui`, `tap`, `shell`, `debug`, `frida`,
+`trace`, `clone`, `mcp`, ...) are in `tools/vphone_*.py`; see [RESEARCH.md](RESEARCH.md),
+[APP-DEVELOPMENT.md](APP-DEVELOPMENT.md) and `vphone help`. `tools/vphone_vsock.py` is the one place that
+connects to a guest port.
+
 ## Running VMs for tests
 
 | Tool | Usage | What it does |
@@ -41,7 +46,7 @@ Common arguments:
 | `app-logs.py` | `tools/app-logs.py PROCESS [--subsystem S] [--seconds N] [--cid CID] [--json]` | Prints an app's log lines from the running guest (vphoned `logs.syslog`), one per line; `--subsystem` keeps only the app's own `os.Logger` lines. See [APP-DEVELOPMENT.md](APP-DEVELOPMENT.md). |
 | `vphoned.sh` | `tools/vphoned.sh [-c CID] METHOD PATH [JSON]` | One HTTP request to vphoned, e.g. `GET /v1/health`, or `POST /v1/rpc '{"method":"screen.unlock","params":{},"id":1}'`. Uses AF_VSOCK with a 4 MiB socket buffer, or the `uds` socket when `$VSOCK_DIR/$CID.sock` exists. Keeps its write side open, as vphoned requires. `VPHONED_TIMEOUT` (default 300 s). |
 | `vphoned-update.sh` | `tools/vphoned-update.sh [-c CID] BINARY` | Replaces the guest's vphoned through its self-update: uploads to `/var/root/Library/Caches/vphoned.next`, then `agent.apply_update` with the SHA-256. The binary must be signed the way vphone-cli's `StageBundle.sh` signs it. Changes the VM's disk. |
-| `guest-get.py` | `tools/guest-get.py CID GUEST_PATH LOCAL_PATH` | Downloads a file with `GET /v1/files/content`, streaming. On vhost-vsock this stops after 64 KiB; it works on a `VSOCK=uds` VM. |
+| `guest-get.py` | `tools/guest-get.py CID GUEST_PATH LOCAL_PATH` | Downloads a file with `GET /v1/files/content`, streaming. On `VSOCK=vhost` this stops after 64 KiB. |
 | `guest-read.py` | `tools/guest-read.py CID GUEST_PATH LOCAL_PATH [SIZE]` | Downloads a file with the `files.read` RPC (base64 in JSON). Works on vhost-vsock. Default limit 512 MiB. |
 
 ## Input and screen (QMP)
