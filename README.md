@@ -15,12 +15,12 @@
 Run [vphone-cli](https://github.com/Lakr233/vphone-cli)'s virtual iPhone on a **Linux x86_64 host**, on an **Apple Silicon Mac running Linux** with KVM ([docs/KVM.md](docs/KVM.md)), or on Windows 11 under WSL2 ([docs/WSL.md](docs/WSL.md)).
 
 <p align="center">
-  <img src="docs/screenshots/lock-screen.png" width="200" alt="Lock screen">
-  <img src="docs/screenshots/home-screen.png" width="200" alt="Home screen with widgets">
-  <img src="docs/screenshots/maps.png" width="200" alt="Maps">
-  <img src="docs/screenshots/calendar.png" width="200" alt="Calendar">
+  <img src="docs/screenshots/duo-lock.jpg" width="200" alt="Lock screen">
+  <img src="docs/screenshots/duo-home.jpg" width="200" alt="Home screen with widgets">
+  <img src="docs/screenshots/duo-safari.jpg" width="200" alt="Safari">
+  <img src="docs/screenshots/duo-weather.jpg" width="200" alt="Weather">
 </p>
-<p align="center"><i>iOS 27.0.1 (iPhone 16 Pro, at 2x) running on a Linux PC (Fedora, NVIDIA GPU) in vphone-linux, created with <code>setup/create-vm.sh</code>.</i></p>
+<p align="center"><i>iOS 27.1 (iPhone Duo) running on a Linux PC (NVIDIA GPU) in vphone-linux, created with <code>setup/create-vm.sh</code>.</i></p>
 
 vphone-cli runs iOS on an Apple Silicon Mac with Apple's Virtualization.framework, on the
 `vresearch101` virtual platform that Apple's Private Cloud Compute (PCC) research VMs use. vphone-linux
@@ -89,8 +89,8 @@ Tested guest pairings on Linux:
   is open.
 
 <p align="center">
-  <img src="docs/screenshots/window-duo-closed.jpg" height="300" alt="iPhone Duo closed, with the window's button bar">
-  <img src="docs/screenshots/window-duo-open.jpg" height="300" alt="iPhone Duo unfolded, the window turned landscape">
+  <img src="docs/screenshots/duo-maps.jpg" height="300" alt="Maps on the iPhone Duo's cover display">
+  <img src="docs/screenshots/duo-open-maps.jpg" height="300" alt="Maps on the unfolded inner display">
 </p>
 - vphoned, vphone-cli's guest daemon, over vsock (port 1339): health, `screen.unlock`, `apps.launch`,
   services, file upload, self-update (`tools/vphoned.sh`, `tools/vphoned-update.sh`).
