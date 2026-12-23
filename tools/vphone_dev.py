@@ -703,6 +703,7 @@ def parser():
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--full", action="store_true")
     p.add_argument("--timeout", type=float, default=300, help="seconds QEMU may take")
+    p.add_argument("--now", action="store_true", help="end the running phone at once, losing what it did since")
     p = add("saves", snapshot("cmd_saves"), "list a VM's saved states", guest=False)
     p.add_argument("source", metavar="VM")
     p.add_argument("--delete", metavar="NAME")

@@ -12,6 +12,7 @@ only on that VM. Standard library only.
 import argparse
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -126,6 +127,31 @@ def t_read_file(g, a):
     return text(g.download(a["path"], limit=1 << 20).decode(errors="replace"))
 
 
+def vphone(a, *command):
+    """`vphone COMMAND`, in a process of its own: this one's stdout is the protocol's."""
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "vphone_dev.py"),
+                        *command], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1200)
+    if r.returncode:
+        raise GuestError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else f"exit {r.returncode}")
+    return text(r.stdout.strip())
+
+
+def this_vm(g):
+    return next(v["vm"] for v in running_vms() if v["cid"] == g.cid)
+
+
+def t_save(g, a):
+    return vphone(a, "save", a["name"], "--vm", this_vm(g), *(["--replace"] if a.get("replace") else []))
+
+
+def t_go_back(g, a):
+    return vphone(a, "resume", this_vm(g), a["name"], "--now")
+
+
+def t_saves(g, a):
+    return vphone(a, "saves", this_vm(g), "--json")
+
+
 # name: (function, description, properties, required, changes the phone)
 TOOLS = {
     "status": (t_status, "The running VMs and whether iOS answers.", {}, [], False),
@@ -159,6 +185,12 @@ TOOLS = {
                    {"source": S("the script")}, ["source"], True),
     "read_file": (t_read_file, "Read a text file of the phone (up to 1 MiB).", {"path": S("path in the phone")},
                   ["path"], False),
+    "save_phone": (t_save, "Save the whole running phone (memory, open apps, disks), to go back to it later. Do this "
+                   "before something risky. It pauses for some seconds; the call takes 1 to 3 minutes.",
+                   {"name": S("letters, digits, '.', '_' and '-'"), "replace": {"type": "boolean"}}, ["name"], False),
+    "saved_phones": (t_saves, "List the saved states of this phone.", {}, [], False),
+    "go_back": (t_go_back, "Go back to a saved state, in seconds. Everything the phone did since then is lost.",
+                {"name": S("the saved state")}, ["name"], True),
 }
 
 

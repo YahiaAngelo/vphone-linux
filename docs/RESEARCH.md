@@ -20,12 +20,12 @@ vphone delete lab
 
 ```sh
 vphone save before-test             # the whole phone: memory, open apps, disks (add --stop to end it)
-vphone stop my-vm
-vphone resume my-vm before-test     # runs again from that moment, without booting
+vphone resume my-vm before-test --now   # back to that moment in seconds, whatever happened since
 vphone saves my-vm                  # list them; --delete NAME removes one
 ```
 
-The phone pauses while it is saved. Going back replaces the VM's disks with the saved ones, so
+The phone pauses for some seconds while it is saved, then runs on while the 2 to 3 GB go to the disk.
+Without `--now`, `resume` only takes a VM that is not running. Going back replaces the VM's disks with the saved ones, so
 whatever happened after the save is gone. The state holds the phone's memory in the clear: treat it
 like the phone. It works on x86 PCs, needs the same QEMU build and the same options (`MEM`, `SMP`, ...),
 and takes instant disk copies (btrfs, XFS; `--full` elsewhere). Connections from the PC (`shell`, `ssh`,
@@ -110,4 +110,4 @@ vphone crash                            # crash reports and panics; name one to 
 ## From a coding agent
 
 `vphone mcp` is an MCP server on stdin and stdout with the same operations: install, launch, look at
-the screen, tap, read logs and crashes.
+the screen, tap, read logs and crashes, and save the phone and go back to it.

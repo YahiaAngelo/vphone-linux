@@ -176,6 +176,22 @@ def cmd_save(args):
              f"go back to it: vphone resume {os.path.basename(vm)} {args.name}")
 
 
+def end_now(vm):
+    """End VM's QEMU at once: its disks are about to be replaced, so iOS need not shut down."""
+    for v in running_vms():
+        if os.path.realpath(v["vm"]) == vm:
+            monitor = Monitor(v["pid"])
+            try:
+                monitor.call("quit")
+            except (GuestError, OSError):
+                pass                    # it may go before it answers
+    deadline = time.time() + 30
+    while dev.is_running(vm):
+        if time.time() > deadline:
+            raise GuestError("the running VM did not end")
+        time.sleep(0.1)
+
+
 def cmd_resume(args):
     vm = dev.vm_path(args.source)
     found = saves(vm)
@@ -187,12 +203,14 @@ def cmd_resume(args):
             how = json.load(f)
     except OSError:
         raise GuestError(f"no saved state {args.name} (see: vphone saves {args.source})") from None
-    if dev.is_running(vm):
-        raise GuestError(f"{args.source} is running: stop it first (vphone stop {args.source}). "
-                         "Going back replaces its disks with the saved ones")
+    if dev.is_running(vm) and not args.now:
+        raise GuestError(f"{args.source} is running: add --now to end it and lose what it did since the save, "
+                         f"or stop it first (vphone stop {args.source})")
     qemu = how["argv"][0]
     if not os.access(qemu, os.X_OK):
         raise GuestError(f"the QEMU it was saved with is gone: {qemu}")
+    if dev.is_running(vm):
+        end_now(vm)
     started = time.time()
     for name in dev.MUTABLE:
         a, b = os.path.join(src, name), os.path.join(vm, name)
