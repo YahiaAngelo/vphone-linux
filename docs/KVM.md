@@ -116,7 +116,7 @@ These settings take effect at every boot.
 enables KVM by itself (`--enable-kvm` makes it explicit). Then run:
 
 ```sh
-ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/<name>
+ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 CID=3 ./run-vphone.sh vms/<name>
 ```
 
 - `SMP=6` uses six of the M1 Pro's eight cores and leaves two for QEMU's own threads and the GPU.
