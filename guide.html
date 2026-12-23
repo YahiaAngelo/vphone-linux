@@ -201,6 +201,20 @@ vphone resume my-vm before-test --now</code></pre></div>
           <tr><td><code>vphone mcp</code></td><td>An MCP server, so a coding agent can use the phone</td></tr>
         </tbody>
       </table></div>
+      <h3>Use it in scripts</h3>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>set -e
+vphone launch com.apple.Preferences
+vphone wait General --timeout 20
+vphone tap General
+vphone shot settings.jpg</code></pre></div>
+      <p>Every command fails with status 1 when something is missing, so a script like this is already a UI test.</p>
+      <h3>Give it to a coding agent</h3>
+      <p>Start the VM, then add the server to your agent. Other MCP clients take the same command, <code>vphone mcp</code>.</p>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./vphone install
+claude mcp add vphone -- vphone mcp   <span class="cm"># Claude Code</span>
+codex mcp add vphone -- vphone mcp    <span class="cm"># Codex</span></code></pre></div>
+      <p>The agent can then install your app, look at the screen, tap by text, read logs and crashes, and on x86 save the phone and go back. For example: <em>“Install the app, tap ‘Tap me’ and check that the counter goes up. If it crashes, read the report and fix it.”</em></p>
+      <p>The agent is root in the phone, so don’t use one that holds your accounts. With <code>vphone clone my-vm agent</code> it works on a copy, and <code>vphone reset agent</code> undoes everything.</p>
       <p>A phone created with an older vphone-cli needs a newer vphoned for <code>shell</code>, <code>js</code>, <code>exec</code> and <code>ssh</code>. See <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/RESEARCH.md">docs/RESEARCH.md</a>.</p>
     </section>
 
