@@ -76,6 +76,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_vphone_d*.py' -v
           python3 -m unittest discover -s tests -p 'test_panic_record.py' -v
+          python3 -m unittest discover -s tests -p 'test_get_firmware.py' -v
       - name: Explicit ECID selection regressions
         run: python3 -m unittest discover -s tests -p 'test_usbmux_connect.py' -v
       - name: DISK_GIB sizing and validation regressions

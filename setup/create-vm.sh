@@ -145,6 +145,9 @@ esac
 reprepare_dry_run=0
 done_step() {
   if [ "$1" = prepare ] && [ "$reprepare_dry_run" = 1 ]; then return 1; fi
+  # The images can be others than those an earlier run fetched, or gone: until prepare has used them, look again.
+  if [ "$1" = firmware ] && ! grep -qxs prepare "$STATE" &&
+     { [ ! -s "$IOS_LOCAL" ] || { [ -n "$CLOUDOS_LOCAL" ] && [ ! -s "$CLOUDOS_LOCAL" ]; }; }; then return 1; fi
   grep -qxs "$1" "$STATE"
 }
 # Run a command, or only print it in a dry run.

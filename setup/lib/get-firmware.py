@@ -7,17 +7,14 @@ Prints one line per image as:  <name>\t<url>\t<size, where known>
   name = the file to cache it as (the .ipsw basename, or a stable
          cloudOS-<build>.ipsw built from the catalog's own cloudOS name)
 
-CLOUDOS_LABEL (e.g. 26.6-23G71) selects the release's OWn cloudOS instead
-of the recommended one when the label names a different build. Exit 1 when
-the pairing is not in the catalog."""
+CLOUDOS_LABEL (e.g. 26.6-23G71, from compatibility.json) names the cloudOS image; without it
+the catalog's recommendation is used. Exit 1 when the catalog has no such restore or image."""
 import json
 import re
 import subprocess
 import sys
 
-# Restores the catalog does not list (vphone-cli's catalog is iPhone17,3's alone): the device and
-# iOS version -> the restore's name, URL and size. Their cloudOS is the catalog's for the same
-# iOS major (cloudOS images serve every device).
+# Restores that an older catalog does not list: the device and iOS version -> name, URL and size.
 KNOWN_IOS = {
     ("iPhone19,4", "27.1"): {
         "name": "iOS 27.1",
@@ -31,52 +28,56 @@ KNOWN_IOS = {
 def catalog(vc, device):
     raw = subprocess.run([vc, "fw", "catalog", "--json", "--device", device],
                          capture_output=True, text=True, timeout=180, check=True).stdout
-    import json as _j
-    data = _j.loads(raw[raw.index("{"):])
-    import sys as _s
-    if (data.get("device") and data["device"] != device and data.get("pairings")
-            and not any(k[0] == device for k in KNOWN_IOS)):
-        print(f"note: the fw catalog lists {data['device']}'s restores only; "
-              f"resolving {device} from that list", file=_s.stderr)
-    return data.get("pairings")
+    return json.loads(raw[raw.index("{"):])
+
+
+def device_pairings(data, device):
+    """The device's own pairings. `pairings` at the top is one device's (`device`), whatever was asked
+    for; `devices` has a list for each."""
+    for d in data.get("devices") or []:
+        if d.get("productType") == device:
+            return d.get("pairings") or []
+    return data.get("pairings") or [] if data.get("device") in (None, device) else []
+
+
+def cloudos_images(data):
+    """Every cloudOS image of the catalog, by name. They serve every device."""
+    lists = [data.get("pairings") or []] + [d.get("pairings") or [] for d in data.get("devices") or []]
+    return {c["name"].strip(): c for pairings in lists for p in pairings
+            for c in (p.get("recommendedCloudOS"), p.get("matchingCloudOS")) if c and c.get("url")}
+
+
+def find_cloudos(images, label):
+    """The image a label such as 26.6-23G71 names, or None. The catalog calls it "cloudOS 26.6 (23G71)", or
+    only "cloudOS 26.4" for the releases it has no build for (26.4-23E5207q)."""
+    version, _, build = label.partition("-")
+    named = images.get(f"cloudOS {version} ({build})") if build else None
+    return named or images.get(f"cloudOS {version}")
+
+
+def find_ios(pairings, version):
+    """The pairing of this iOS version, or None."""
+    for p in pairings:
+        m = re.match(r"^(?:iOS|iPadOS|watchOS|tvOS|HomePod Software) +(\S+)$", (p.get("ios") or {}).get("name", ""))
+        if m and m.group(1) == version:
+            return p
+    return None
 
 
 def main() -> int:
     vc, device, ver = sys.argv[1], sys.argv[2], sys.argv[3]
-    cloudos_label = sys.argv[4] if len(sys.argv) > 4 else ""
-    data = catalog(vc, device)   # the list of pairings for the device
-    if not data:
+    label = sys.argv[4] if len(sys.argv) > 4 else ""
+    data = catalog(vc, device)
+    pairing = find_ios(device_pairings(data, device), ver) or {}
+    ios = pairing.get("ios") or KNOWN_IOS.get((device, ver))
+    if not ios:
+        print(f"the fw catalog has no {device} restore of {ver}", file=sys.stderr)
         return 1
-    pairings = data
-
-    ios = cloud = None
-    for it in pairings:
-        name = (it.get("ios") or {}).get("name", "")
-        m = re.match(r"^(?:iOS|iPadOS|watchOS|tvOS|HomePod Software) +(\S+)$", name)
-        if m and m.group(1) == ver:
-            ios = it["ios"]
-            rec = it.get("recommendedCloudOS") or {}
-            mat = it.get("matchingCloudOS") or {}
-            label_build = cloudos_label.rsplit("-", 1)[-1]
-            cloud = mat if label_build and label_build in mat.get("name", "") else rec
-
-    # A restore the catalog does not list: its known URL, and the cloudOS of the catalog's newest
-    # pairing of the same iOS major (the one whose cloudOS build the label names, if any).
-    if not ios and (device, ver) in KNOWN_IOS:
-        ios = KNOWN_IOS[(device, ver)]
-        major = ver.split(".")[0]
-        label_build = cloudos_label.rsplit("-", 1)[-1]
-        for it in pairings:
-            name = (it.get("ios") or {}).get("name", "")
-            if not re.match(rf"^iOS {major}(\.|$| )", name):
-                continue
-            rec = it.get("recommendedCloudOS") or {}
-            mat = it.get("matchingCloudOS") or {}
-            cloud = mat if label_build and label_build in mat.get("name", "") else rec
-
-    if not ios or not cloud or not cloud.get("url"):
-        print(f"no catalog pairing for {device} {ver} "
-              f"(cloudOS {cloudos_label or 'recommended'})", file=sys.stderr)
+    # The label decides. vphone-cli's own recommendation can be another release, and it changes
+    # between its versions (3.1.1 recommends 27.2 for iOS 27.0), so never fall back to it silently.
+    cloud = find_cloudos(cloudos_images(data), label) if label else pairing.get("recommendedCloudOS")
+    if not cloud or not cloud.get("url"):
+        print(f"the fw catalog has no cloudOS {label or 'for ' + device + ' ' + ver}", file=sys.stderr)
         return 1
 
     out = []
