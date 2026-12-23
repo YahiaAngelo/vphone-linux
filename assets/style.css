@@ -494,3 +494,4 @@ code.ic { font-family: var(--mono); font-size: .88em; padding: 1px 6px; border-r
 .duo-open { min-width: 0; margin-left: -48px; } .duo-stage { padding-right: 8px; }
 .duo-wide { margin: 56px auto 0; max-width: 860px; padding: 12px; border-radius: 40px; background: linear-gradient(145deg, #2a2d34, #0d0e11 40%, #1d2026); box-shadow: 0 0 0 1px rgba(255,255,255,.10) inset, 0 0 0 2px #050608, 0 50px 120px -40px rgba(180,140,255,.35); }
 .duo-wide img { display: block; width: 100%; border-radius: 30px; }
+@media (max-width: 900px) { .duo-open { margin-left: 0; } .duo-stage { padding-right: 0; } }
