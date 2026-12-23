@@ -1,5 +1,5 @@
 diff --git i/arch/arm64/include/asm/kvm_host.h w/arch/arm64/include/asm/kvm_host.h
-index 7f94635e6..cbeb69843 100644
+index a4435f314..e7f2803fe 100644
 --- i/arch/arm64/include/asm/kvm_host.h
 +++ w/arch/arm64/include/asm/kvm_host.h
 @@ -309,6 +309,13 @@ enum fgt_group_id {
@@ -33,7 +33,7 @@ index 7f94635e6..cbeb69843 100644
  	unsigned long flags;
  
  	/* VM-wide vCPU feature set */
-@@ -942,6 +959,15 @@ struct kvm_vcpu_arch {
+@@ -957,6 +974,15 @@ struct kvm_vcpu_arch {
  
  	/* Hyp-readable copy of kvm_vcpu::pid */
  	pid_t pid;
@@ -49,7 +49,7 @@ index 7f94635e6..cbeb69843 100644
  };
  
  /*
-@@ -1303,6 +1329,8 @@ int kvm_handle_cp14_64(struct kvm_vcpu *vcpu);
+@@ -1320,6 +1346,8 @@ int kvm_handle_cp14_64(struct kvm_vcpu *vcpu);
  int kvm_handle_cp15_32(struct kvm_vcpu *vcpu);
  int kvm_handle_cp15_64(struct kvm_vcpu *vcpu);
  int kvm_handle_sys_reg(struct kvm_vcpu *vcpu);
@@ -58,7 +58,7 @@ index 7f94635e6..cbeb69843 100644
  int kvm_handle_cp10_id(struct kvm_vcpu *vcpu);
  
  void kvm_sys_regs_create_debugfs(struct kvm *kvm);
-@@ -1504,6 +1532,11 @@ bool kvm_arm_vcpu_is_finalized(struct kvm_vcpu *vcpu);
+@@ -1521,6 +1549,11 @@ bool kvm_arm_vcpu_is_finalized(struct kvm_vcpu *vcpu);
  
  #define kvm_arm_vcpu_sve_finalized(vcpu) vcpu_get_flag(vcpu, VCPU_SVE_FINALIZED)
  
@@ -71,7 +71,7 @@ index 7f94635e6..cbeb69843 100644
  	(system_supports_mte() &&				\
  	 test_bit(KVM_ARCH_FLAG_MTE_ENABLED, &(kvm)->arch.flags))
 diff --git i/arch/arm64/include/asm/kvm_mmu.h w/arch/arm64/include/asm/kvm_mmu.h
-index 6eae7e7e2..00fd68c67 100644
+index 35a43db5e..77ff3e8d3 100644
 --- i/arch/arm64/include/asm/kvm_mmu.h
 +++ w/arch/arm64/include/asm/kvm_mmu.h
 @@ -169,6 +169,7 @@ int create_hyp_exec_mappings(phys_addr_t phys_addr, size_t size,
@@ -83,10 +83,10 @@ index 6eae7e7e2..00fd68c67 100644
  			    u64 size, bool may_block);
  void kvm_stage2_flush_range(struct kvm_s2_mmu *mmu, phys_addr_t addr, phys_addr_t end);
 diff --git i/arch/arm64/include/uapi/asm/kvm.h w/arch/arm64/include/uapi/asm/kvm.h
-index 1c13bfa2d..5f5c27d5f 100644
+index c7bb58cdc..ff264f10a 100644
 --- i/arch/arm64/include/uapi/asm/kvm.h
 +++ w/arch/arm64/include/uapi/asm/kvm.h
-@@ -158,6 +158,185 @@ struct kvm_sync_regs {
+@@ -159,6 +159,185 @@ struct kvm_sync_regs {
  	__u64 device_irq_level;
  };
  
@@ -272,7 +272,7 @@ index 1c13bfa2d..5f5c27d5f 100644
  /* Bits for run->s.regs.device_irq_level */
  #define KVM_ARM_DEV_EL1_VTIMER		(1 << 0)
  #define KVM_ARM_DEV_EL1_PTIMER		(1 << 1)
-@@ -208,6 +387,19 @@ struct kvm_arm_counter_offset {
+@@ -209,6 +388,19 @@ struct kvm_arm_counter_offset {
  	__u64 reserved;
  };
  
@@ -293,10 +293,10 @@ index 1c13bfa2d..5f5c27d5f 100644
  #define KVM_ARM_TAGS_FROM_GUEST		1
  
 diff --git i/arch/arm64/kvm/arch_timer.c w/arch/arm64/kvm/arch_timer.c
-index 4155fe89b..ddb206448 100644
+index 0773f1c12..820abce0e 100644
 --- i/arch/arm64/kvm/arch_timer.c
 +++ w/arch/arm64/kvm/arch_timer.c
-@@ -193,7 +193,7 @@ void get_timer_map(struct kvm_vcpu *vcpu, struct timer_map *map)
+@@ -194,7 +194,7 @@ void get_timer_map(struct kvm_vcpu *vcpu, struct timer_map *map)
  
  static inline bool userspace_irqchip(struct kvm *kvm)
  {
@@ -305,7 +305,7 @@ index 4155fe89b..ddb206448 100644
  }
  
  static void soft_timer_start(struct hrtimer *hrt, u64 ns)
-@@ -697,7 +697,7 @@ static void kvm_timer_vcpu_load_gic(struct arch_timer_context *ctx)
+@@ -698,7 +698,7 @@ static void kvm_timer_vcpu_load_gic(struct arch_timer_context *ctx)
  	 */
  	kvm_timer_update_irq(vcpu, pending, ctx);
  
@@ -314,7 +314,7 @@ index 4155fe89b..ddb206448 100644
  		phys_active = kvm_vgic_map_is_active(vcpu, timer_irq(ctx));
  
  	phys_active |= pending;
-@@ -1016,7 +1016,7 @@ void kvm_timer_sync_user(struct kvm_vcpu *vcpu)
+@@ -1023,7 +1023,7 @@ void kvm_timer_sync_user(struct kvm_vcpu *vcpu)
  	if (unlikely(!timer->enabled))
  		return;
  
@@ -323,7 +323,7 @@ index 4155fe89b..ddb206448 100644
  		unmask_vtimer_irq_user(vcpu);
  }
  
-@@ -1053,7 +1053,7 @@ void kvm_timer_vcpu_reset(struct kvm_vcpu *vcpu)
+@@ -1060,7 +1060,7 @@ void kvm_timer_vcpu_reset(struct kvm_vcpu *vcpu)
  			kvm_timer_update_irq(vcpu, false,
  					     vcpu_get_timer(vcpu, i));
  
@@ -332,7 +332,7 @@ index 4155fe89b..ddb206448 100644
  			kvm_vgic_reset_mapped_irq(vcpu, timer_irq(map.direct_vtimer));
  			if (map.direct_ptimer)
  				kvm_vgic_reset_mapped_irq(vcpu, timer_irq(map.direct_ptimer));
-@@ -1588,7 +1588,7 @@ int kvm_timer_enable(struct kvm_vcpu *vcpu)
+@@ -1649,7 +1649,7 @@ int kvm_timer_enable(struct kvm_vcpu *vcpu)
  		return 0;
  
  	/* Without a VGIC we do not map virtual IRQs to physical IRQs */
@@ -342,10 +342,10 @@ index 4155fe89b..ddb206448 100644
  
  	/*
 diff --git i/arch/arm64/kvm/arm.c w/arch/arm64/kvm/arm.c
-index ad04ef4bb..78c3d4241 100644
+index d29a20067..3ec5e6063 100644
 --- i/arch/arm64/kvm/arm.c
 +++ w/arch/arm64/kvm/arm.c
-@@ -202,6 +202,36 @@ int kvm_vm_ioctl_enable_cap(struct kvm *kvm,
+@@ -203,6 +203,36 @@ int kvm_vm_ioctl_enable_cap(struct kvm *kvm,
  		r = 0;
  		set_bit(KVM_ARCH_FLAG_EXIT_SEA, &kvm->arch.flags);
  		break;
@@ -382,7 +382,7 @@ index ad04ef4bb..78c3d4241 100644
  	default:
  		break;
  	}
-@@ -227,6 +257,7 @@ int kvm_arch_init_vm(struct kvm *kvm, unsigned long type)
+@@ -228,6 +258,7 @@ int kvm_arch_init_vm(struct kvm *kvm, unsigned long type)
  		return -EINVAL;
  
  	mutex_init(&kvm->arch.config_lock);
@@ -390,7 +390,7 @@ index ad04ef4bb..78c3d4241 100644
  
  #ifdef CONFIG_LOCKDEP
  	/* Clue in lockdep that the config_lock must be taken inside kvm->lock */
-@@ -333,6 +364,7 @@ void kvm_arch_destroy_vm(struct kvm *kvm)
+@@ -334,6 +365,7 @@ void kvm_arch_destroy_vm(struct kvm *kvm)
  		pkvm_destroy_hyp_vm(kvm);
  
  	kvm_uninit_stage2_mmu(kvm);
@@ -398,7 +398,7 @@ index ad04ef4bb..78c3d4241 100644
  	kvm_destroy_mpidr_data(kvm);
  
  	kfree(kvm->arch.sysreg_masks);
-@@ -401,6 +433,11 @@ int kvm_vm_ioctl_check_extension(struct kvm *kvm, long ext)
+@@ -402,6 +434,11 @@ int kvm_vm_ioctl_check_extension(struct kvm *kvm, long ext)
  	case KVM_CAP_VCPU_EVENTS:
  	case KVM_CAP_ARM_IRQ_LINE_LAYOUT_2:
  	case KVM_CAP_ARM_NISV_TO_USER:
@@ -410,7 +410,7 @@ index ad04ef4bb..78c3d4241 100644
  	case KVM_CAP_ARM_INJECT_EXT_DABT:
  	case KVM_CAP_SET_GUEST_DEBUG:
  	case KVM_CAP_VCPU_ATTRIBUTES:
-@@ -412,6 +449,9 @@ int kvm_vm_ioctl_check_extension(struct kvm *kvm, long ext)
+@@ -413,6 +450,9 @@ int kvm_vm_ioctl_check_extension(struct kvm *kvm, long ext)
  	case KVM_CAP_ARM_SEA_TO_USER:
  		r = 1;
  		break;
@@ -420,7 +420,7 @@ index ad04ef4bb..78c3d4241 100644
  	case KVM_CAP_SET_GUEST_DEBUG2:
  		return KVM_GUESTDBG_VALID_MASK;
  	case KVM_CAP_ARM_SET_DEVICE_ADDR:
-@@ -845,7 +885,7 @@ int kvm_arch_vcpu_runnable(struct kvm_vcpu *v)
+@@ -865,7 +905,7 @@ int kvm_arch_vcpu_runnable(struct kvm_vcpu *v)
  {
  	bool irq_lines = *vcpu_hcr(v) & (HCR_VI | HCR_VF | HCR_VSE);
  
@@ -429,7 +429,7 @@ index ad04ef4bb..78c3d4241 100644
  		      (kvm_timer_should_notify_user(v) ||
  		       kvm_pmu_should_notify_user(v)));
  
-@@ -1217,7 +1257,7 @@ static bool kvm_vcpu_exit_request(struct kvm_vcpu *vcpu, int *ret)
+@@ -1237,7 +1277,7 @@ static bool kvm_vcpu_exit_request(struct kvm_vcpu *vcpu, int *ret)
  	 * changes and if so, exit to userspace while updating the run
  	 * state.
  	 */
@@ -438,16 +438,16 @@ index ad04ef4bb..78c3d4241 100644
  		if (unlikely(kvm_irq_update_run(vcpu))) {
  			*ret = -EINTR;
  			run->exit_reason = KVM_EXIT_INTR;
-@@ -1330,7 +1370,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
- 			isb(); /* Ensure work in x_flush_hwstate is committed */
- 			if (kvm_vcpu_has_pmu(vcpu))
- 				kvm_pmu_sync_hwstate(vcpu);
+@@ -1347,7 +1387,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
+ 		smp_store_mb(vcpu->mode, IN_GUEST_MODE);
+ 
+ 		if (ret <= 0 || kvm_vcpu_exit_request(vcpu, &ret)) {
 -			if (unlikely(!irqchip_in_kernel(vcpu->kvm)))
 +			if (unlikely(kvm_arm_timer_to_user(vcpu->kvm)))
  				kvm_timer_sync_user(vcpu);
- 			kvm_vgic_sync_hwstate(vcpu);
+ 			smp_store_release(&vcpu->mode, OUTSIDE_GUEST_MODE);
  			local_irq_enable();
-@@ -1374,7 +1414,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
+@@ -1395,7 +1435,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
  		 * we don't want vtimer interrupts to race with syncing the
  		 * timer virtual interrupt state.
  		 */
@@ -456,7 +456,7 @@ index ad04ef4bb..78c3d4241 100644
  			kvm_timer_sync_user(vcpu);
  
  		if (is_hyp_ctxt(vcpu))
-@@ -1433,7 +1473,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
+@@ -1461,7 +1501,7 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
  		ret = handle_exit(vcpu, ret);
  	}
  
@@ -465,7 +465,7 @@ index ad04ef4bb..78c3d4241 100644
  		kvm_irq_update_run(vcpu);
  
  	kvm_sigset_deactivate(vcpu);
-@@ -1451,6 +1491,8 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
+@@ -1479,6 +1519,8 @@ int kvm_arch_vcpu_ioctl_run(struct kvm_vcpu *vcpu)
  		kvm_call_hyp(__kvm_adjust_pc, vcpu);
  
  	vcpu_put(vcpu);
@@ -474,7 +474,7 @@ index ad04ef4bb..78c3d4241 100644
  	return ret;
  }
  
-@@ -2060,6 +2102,13 @@ int kvm_arch_vm_ioctl(struct file *filp, unsigned int ioctl, unsigned long arg)
+@@ -2098,6 +2140,13 @@ int kvm_arch_vm_ioctl(struct file *filp, unsigned int ioctl, unsigned long arg)
  			return -EFAULT;
  		return kvm_vm_ioctl_mte_copy_tags(kvm, &copy_tags);
  	}
@@ -489,7 +489,7 @@ index ad04ef4bb..78c3d4241 100644
  		struct kvm_arm_counter_offset offset;
  
 diff --git i/arch/arm64/kvm/handle_exit.c w/arch/arm64/kvm/handle_exit.c
-index 54aedf93c..f5af23ecd 100644
+index db37678dc..dc3c5fae1 100644
 --- i/arch/arm64/kvm/handle_exit.c
 +++ w/arch/arm64/kvm/handle_exit.c
 @@ -41,6 +41,18 @@ static int handle_hvc(struct kvm_vcpu *vcpu)
@@ -512,10 +512,10 @@ index 54aedf93c..f5af23ecd 100644
  	if (vcpu_has_nv(vcpu)) {
  		if (vcpu_read_sys_reg(vcpu, HCR_EL2) & HCR_HCD)
 diff --git i/arch/arm64/kvm/mmu.c w/arch/arm64/kvm/mmu.c
-index 6dd5bfc32..f1d55bcf5 100644
+index 3f161b10a..ce2de5c3c 100644
 --- i/arch/arm64/kvm/mmu.c
 +++ w/arch/arm64/kvm/mmu.c
-@@ -1762,13 +1762,20 @@ static int pkvm_mem_abort(const struct kvm_s2_fault_desc *s2fd)
+@@ -1878,13 +1878,20 @@ static int pkvm_mem_abort(const struct kvm_s2_fault_desc *s2fd)
  	return ret;
  }
  
@@ -537,7 +537,7 @@ index 6dd5bfc32..f1d55bcf5 100644
  		s2vi->max_map_size = PAGE_SIZE;
  		vma_shift = PAGE_SHIFT;
  	} else {
-@@ -2018,6 +2025,12 @@ static int kvm_s2_fault_map(const struct kvm_s2_fault_desc *s2fd,
+@@ -2147,6 +2154,12 @@ static int kvm_s2_fault_map(const struct kvm_s2_fault_desc *s2fd,
  	pfn = s2vi->pfn;
  	gfn = s2vi->gfn;
  
@@ -550,7 +550,7 @@ index 6dd5bfc32..f1d55bcf5 100644
  	/*
  	 * If we are not forced to use page mapping, check if we are
  	 * backed by a huge stage-1 mapping and thus use block mapping if
-@@ -2321,6 +2334,34 @@ int kvm_handle_guest_abort(struct kvm_vcpu *vcpu)
+@@ -2454,6 +2467,34 @@ int kvm_handle_guest_abort(struct kvm_vcpu *vcpu)
  	memslot = gfn_to_memslot(vcpu->kvm, gfn);
  	hva = gfn_to_hva_memslot_prot(memslot, gfn, &writable);
  	write_fault = kvm_is_write_fault(vcpu);
@@ -585,7 +585,7 @@ index 6dd5bfc32..f1d55bcf5 100644
  	if (kvm_is_error_hva(hva) || (write_fault && !writable)) {
  		/*
  		 * The guest has put either its instructions or its page-tables
-@@ -2405,6 +2446,61 @@ int kvm_handle_guest_abort(struct kvm_vcpu *vcpu)
+@@ -2538,6 +2579,61 @@ int kvm_handle_guest_abort(struct kvm_vcpu *vcpu)
  	return ret;
  }
  
@@ -648,10 +648,10 @@ index 6dd5bfc32..f1d55bcf5 100644
  {
  	if (!kvm->arch.mmu.pgt || kvm_vm_is_protected(kvm))
 diff --git i/arch/arm64/kvm/sys_regs.c w/arch/arm64/kvm/sys_regs.c
-index e566bbce7..e02f9eb16 100644
+index df4d4a3b4..0a8060f5b 100644
 --- i/arch/arm64/kvm/sys_regs.c
 +++ w/arch/arm64/kvm/sys_regs.c
-@@ -5299,6 +5299,721 @@ void kvm_reset_sys_regs(struct kvm_vcpu *vcpu)
+@@ -5560,6 +5560,721 @@ void kvm_reset_sys_regs(struct kvm_vcpu *vcpu)
  		kvm_make_request(KVM_REQ_RELOAD_PMU, vcpu);
  }
  
@@ -1052,7 +1052,7 @@ index e566bbce7..e02f9eb16 100644
 +	struct kvm_arm_apple_fast *f =
 +		(void *)vcpu->run->s.padding + KVM_ARM_APPLE_FAST_OFFSET;
 +	struct kvm_arm_apple_pt_slot slot;
-+	struct kvm_host_map map;
++	struct kvm_host_map map = {};
 +	u64 cpsr = *vcpu_cpsr(vcpu), page = ipa & PAGE_MASK, leaf[8][16];
 +	u64 pc = *vcpu_pc(vcpu), base, va, cmp = 0, val, cur, sh, h, slots;
 +	u32 insn, rn, rt, rs = 31, seq, i, k, probe;
@@ -1373,7 +1373,7 @@ index e566bbce7..e02f9eb16 100644
  /**
   * kvm_handle_sys_reg -- handles a system instruction or mrs/msr instruction
   *			 trap on a guest execution
-@@ -5314,6 +6029,39 @@ int kvm_handle_sys_reg(struct kvm_vcpu *vcpu)
+@@ -5575,6 +6290,39 @@ int kvm_handle_sys_reg(struct kvm_vcpu *vcpu)
  
  	trace_kvm_handle_sys_reg(esr);
  
@@ -1413,7 +1413,7 @@ index e566bbce7..e02f9eb16 100644
  	if (triage_sysreg_trap(vcpu, &sr_idx))
  		return 1;
  
-@@ -5793,7 +6541,8 @@ int kvm_finalize_sys_regs(struct kvm_vcpu *vcpu)
+@@ -6054,7 +6802,8 @@ int kvm_finalize_sys_regs(struct kvm_vcpu *vcpu)
  	 * This hacks into the ID registers, so only perform it when the
  	 * first vcpu runs, or the kvm_set_vm_id_reg() helper will scream.
  	 */
@@ -1423,7 +1423,7 @@ index e566bbce7..e02f9eb16 100644
  		u64 val;
  
  		val = kvm_read_vm_id_reg(kvm, SYS_ID_AA64PFR0_EL1) & ~ID_AA64PFR0_EL1_GIC;
-@@ -5802,7 +6551,7 @@ int kvm_finalize_sys_regs(struct kvm_vcpu *vcpu)
+@@ -6063,7 +6812,7 @@ int kvm_finalize_sys_regs(struct kvm_vcpu *vcpu)
  		kvm_set_vm_id_reg(kvm, SYS_ID_AA64PFR2_EL1, val);
  		val = kvm_read_vm_id_reg(kvm, SYS_ID_PFR1_EL1) & ~ID_PFR1_EL1_GIC;
  		kvm_set_vm_id_reg(kvm, SYS_ID_PFR1_EL1, val);
@@ -1433,7 +1433,7 @@ index e566bbce7..e02f9eb16 100644
  		 * Certain userspace software - QEMU - samples the system
  		 * register state without creating an irqchip, then blindly
 diff --git i/include/uapi/linux/kvm.h w/include/uapi/linux/kvm.h
-index 419011097..ef7aae95e 100644
+index ac2d77d14..0af7ece70 100644
 --- i/include/uapi/linux/kvm.h
 +++ w/include/uapi/linux/kvm.h
 @@ -193,6 +193,8 @@ struct kvm_exit_snp_req_certs {
@@ -1464,10 +1464,10 @@ index 419011097..ef7aae95e 100644
  		/* KVM_EXIT_SNP_REQ_CERTS */
  		struct kvm_exit_snp_req_certs snp_req_certs;
  		/* Fix the size of the union. */
-@@ -997,6 +1011,12 @@ struct kvm_enable_cap {
- #define KVM_CAP_S390_KEYOP 247
- #define KVM_CAP_S390_VSIE_ESAMODE 248
+@@ -999,6 +1013,12 @@ struct kvm_enable_cap {
  #define KVM_CAP_S390_HPAGE_2G 249
+ #define KVM_CAP_PPC_COMPAT_CAPS 250
+ #define KVM_CAP_ARM_PMU_V3_STRICT 251
 +#define KVM_CAP_ARM_HVC_TO_USER 253
 +#define KVM_CAP_ARM_IMPDEF_SYSREG_TO_USER 254
 +#define KVM_CAP_ARM_FAULT_TO_USER 255
@@ -1477,10 +1477,10 @@ index 419011097..ef7aae95e 100644
  
  struct kvm_irq_routing_irqchip {
  	__u32 irqchip;
-@@ -1341,6 +1361,8 @@ struct kvm_s390_keyop {
- /* Available with KVM_CAP_COUNTER_OFFSET */
- #define KVM_ARM_SET_COUNTER_OFFSET _IOW(KVMIO,  0xb5, struct kvm_arm_counter_offset)
+@@ -1345,6 +1365,8 @@ struct kvm_s390_keyop {
  #define KVM_ARM_GET_REG_WRITABLE_MASKS _IOR(KVMIO,  0xb6, struct reg_mask_range)
+ /* Available with KVM_CAP_PPC_COMPAT_CAPS */
+ #define KVM_PPC_GET_COMPAT_CAPS	_IO(KVMIO,  0xb8)
 +/* Available with KVM_CAP_ARM_FAULT_TO_USER */
 +#define KVM_ARM_SET_WRITE_PROTECT _IOW(KVMIO,  0xd6, struct kvm_arm_write_protect)
  
