@@ -211,7 +211,7 @@ def handle(args, m):
     if method == "initialize":
         asked = params.get("protocolVersion")
         result = {"protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
-                  "capabilities": {"tools": {}}, "serverInfo": {"name": "vphone", "version": "0.9"}}
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "vphone", "version": "0.9.1"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
