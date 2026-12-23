@@ -253,6 +253,8 @@ class GuestScaleTests(unittest.TestCase):
         status = 0
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(sys, "argv", argv))
+            # As when it is started by its path, which run_path does not do.
+            stack.enter_context(patch.object(sys, "path", [str(self.tool.parent), *sys.path]))
             stack.enter_context(patch.object(socket, "socket", guest.connection))
             if guest.clock is not None:
                 stack.enter_context(
