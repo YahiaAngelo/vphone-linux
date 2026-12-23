@@ -183,7 +183,7 @@ vphone crash HelloVPhone</code></pre></div>
 
     <section id="tools">
       <h2><span class="n">07</span>Developer and research tools</h2>
-      <p>The <code>vphone</code> command works on the running phone. Add <code>--json</code> for output that scripts can read, and <code>vphone COMMAND --help</code> for the options.</p>
+      <p>The <code>vphone</code> command works on the running phone. Add <code>--json</code> for output that scripts can read, and <code>vphone COMMAND --help</code> for the options. Every command is in <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/COMMANDS.md">docs/COMMANDS.md</a>.</p>
       <h3>Save the phone and go back to it</h3>
       <div class="code"><button class="copy" data-copy>Copy</button><pre><code>vphone save before-test
 vphone resume my-vm before-test --now</code></pre></div>
@@ -214,7 +214,7 @@ vphone shot settings.jpg</code></pre></div>
 claude mcp add vphone -- vphone mcp   <span class="cm"># Claude Code</span>
 codex mcp add vphone -- vphone mcp    <span class="cm"># Codex</span></code></pre></div>
       <p>The agent can then install your app, look at the screen, tap by text, read logs and crashes, and on x86 save the phone and go back. For example: <em>“Install the app, tap ‘Tap me’ and check that the counter goes up. If it crashes, read the report and fix it.”</em></p>
-      <p>The agent is root in the phone, so don’t use one that holds your accounts. With <code>vphone clone my-vm agent</code> it works on a copy, and <code>vphone reset agent</code> undoes everything.</p>
+      <p>The agent is root in the phone, so don’t use one that holds your accounts. With <code>vphone clone my-vm agent</code> it works on a copy, and <code>vphone reset agent</code> undoes everything. All tools and more examples are in <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/MCP.md">docs/MCP.md</a>.</p>
       <p>A phone created with an older vphone-cli needs a newer vphoned for <code>shell</code>, <code>js</code>, <code>exec</code> and <code>ssh</code>. See <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/RESEARCH.md">docs/RESEARCH.md</a>.</p>
     </section>
 
