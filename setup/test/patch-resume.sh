@@ -55,6 +55,10 @@ fixture() {
   printf '1234\n' > "$vm/ecid"
   printf '%s\n' sanity bundle firmware gpu-driver restore cfw booted > "$state"
   : > "$CALLS"
+  # The images that the recorded firmware step left in the cache.
+  mkdir -p "$VSETUP_CACHE"
+  echo ios > "$VSETUP_CACHE/ios.ipsw"
+  echo cloud > "$VSETUP_CACHE/cloud.ipsw"
 }
 
 create() {
@@ -73,6 +77,15 @@ fixture first-run
 create || { cat "$output"; exit 1; }
 assert_success
 echo 'OK: first run prepares and patches once and clears the marker'
+
+# An earlier run fetched another cloudOS than the one needed now (#104).
+fixture other-image
+mkdir -p "$temporary/server"
+echo right > "$temporary/server/right.ipsw"
+CLOUDOS_IPSW_URL="file://$temporary/server/right.ipsw" IPSW_URL="file://$VSETUP_CACHE/ios.ipsw" create || { cat "$output"; exit 1; }
+cmp "$temporary/server/right.ipsw" "$VSETUP_CACHE/right.ipsw"
+assert_success
+echo 'OK: a re-run fetches the image it needs although the firmware step is recorded'
 
 fixture failed-patch
 status=0
