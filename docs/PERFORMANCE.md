@@ -184,7 +184,7 @@ Environment variables read by `run-vphone.sh`:
 | `QEMU` | `./qemu/build/qemu-system-aarch64` | QEMU binary |
 | `SMP` | `8` | AP vCPUs. The launcher passes `maxcpus=SMP+1` for the SEP core |
 | `MEM` | `8G` | Guest RAM |
-| `TB_SIZE` | `2048` | TCG code cache in MiB (`-accel tcg,tb-size=`). 2048 is x86-64's maximum; QEMU's default 1 GiB flushed every few minutes |
+| `TB_SIZE` | by RAM | TCG code cache in MiB (`-accel tcg,tb-size=`): 8192 from 60 GiB of RAM, 4096 from 30, else 2048. A QEMU before v0.9 stops at 2048 |
 | `GFX` | `0` | `1` attaches the paravirtual GPU (`apple-gfx-mmio` on reims-vgpu) |
 | `WINDOW` | `0` | `1` opens reims-vgpu's window (sets `REIMS_VGPU_WINDOW`) |
 | `GFX_RES` | the VM's `gfx-res` file, else `1290x2796` | Framebuffer size (`apple-gfx-mmio.resolution`). At 1x `430x932` (`448x932` with the width a multiple of 32: fewer GPU copies, generic layout) |
@@ -197,11 +197,12 @@ Environment variables read by `run-vphone.sh`:
 | `VPHONE_TARGET_PAGE_BITS` | `14` | QEMU's target page size, 12..16. 14 = 16 KiB, iOS's granule |
 | `VPHONE_TLB_RANGE_PAGES` | `1` | Range flushes compare page count with TLB entry count. `0` = upstream |
 | `VPHONE_XPAGE_LINKS` | `1` | Checked cross-page direct-branch links |
-| `VPHONE_RET_PREFETCH` | `2` | Return-address jump cache prefetch at calls: `2` inline, `1` through a helper, `0` off |
+| `VPHONE_RET_PREFETCH` | `0` | Return-address jump cache prefetch at calls: `2` inline, `1` through a helper, `0` off |
+| `VPHONE_LONG_TB` | `0` | `3`: blocks go on past forward branches. Fewer, longer blocks, but no faster app launches measured here |
 | `VPHONE_XHCI_NONREMOVABLE` | `0x1fe` | Bit n marks xHCI root port n non-removable. Needed for touch |
 | `VPHONE_CPUS` | `/sys/devices/cpu_core/cpus` (Intel P-cores), else the largest-L3 CCD on asymmetric AMD 3D V-Cache hosts, if present | `taskset` CPU list for QEMU. Empty = no pinning. Falls back to unpinned with a warning if `taskset` cannot apply the CPU list (for example inside a restricted container cpuset) |
 | `CID` | `3` | vsock guest CID, unique per running VM. `0` = no vsock |
-| `VSOCK` | `vhost` | `vhost` (kernel vhost-vsock), `uds` (`virtio-vsock-uds-pci`, branch `vsock-uds`), `auto` |
+| `VSOCK` | `auto` | `uds` (QEMU's `virtio-vsock-uds-pci`), `vhost` (the kernel's vhost-vsock), `auto`: `uds` when this QEMU has it |
 | `VSOCK_DIR` | `/tmp/vphone-vsock` | Directory of the `uds` sockets (`$CID.sock`) |
 | `LOG` | | QEMU log file (`-D`) |
 | `DFLAGS` | | QEMU log items (`-d`), e.g. `guest_errors,unimp` |
@@ -232,7 +233,7 @@ the launcher overrides some of them (above).
 | `QEMU_TLB_UNSYNCED` | 2 (launcher) | How a broadcast TLB flush synchronizes: 0 an exclusive section per flush (QEMU's), 2 a barrier that falls back on one when a vCPU is late, 1 unsynchronized (not safe) |
 | `QEMU_TLB_UNSYNCED` | 0 | Broadcast TLB flush mode: 0 synced (upstream), 1 fully async, 2 barrier (flush, then wait up to 1 ms for the others). Relaxed modes are experimental | `accel/tcg/cputlb.c` |
 | `VPHONE_XPAGE_LINKS` | off | Checked cross-page links | `target/arm/tcg/translate-a64.c` |
-| `VPHONE_RET_PREFETCH` | off | Return-address prefetch at calls: `2` inline, `1` through a helper, `0` off (the launcher sets 2) | `target/arm/tcg/translate-a64.c` |
+| `VPHONE_RET_PREFETCH` | off | Return-address prefetch at calls: `2` inline, `1` through a helper, `0` off  | `target/arm/tcg/translate-a64.c` |
 | `VPHONE_RAS` | on | Return-address stack checked at `RET`/`RETAA`/`RETAB`; `0` = the jump cache lookup for every return. `VPHONE_RAS_STATS=1` (with `-d guest_errors`) logs hits and miss causes | `target/arm/tcg/translate-a64.c`, `accel/tcg/tb-jmp-cache.h` |
 | `VPHONE_XPAGE_REFILL` | on | Cross-page link slow way refills the code TLB entry; `0` = old slow way | `accel/tcg/cpu-exec.c`, `accel/tcg/cputlb.c`, `target/arm/tcg/translate-a64.c` |
 | `VPHONE_IBC` | on | Per-site indirect-branch cache; `0` = jump cache lookup. `VPHONE_IBC_REPLACE` sets how many other-target misses replace a valid slot (default 8) | `target/arm/tcg/translate-a64.c`, `accel/tcg/cpu-exec.c` |
@@ -249,7 +250,7 @@ the launcher overrides some of them (above).
 | `VPHONE_XHCI_NONREMOVABLE` | 0 | Non-removable root ports (bit mask) | `hw/usb/hcd-xhci.c` |
 | `VPHONE_TOUCH_HOME` | on | Bottom-edge swipe or middle click sends Cmd+H. `0` disables | `hw/usb/dev-hid.c` |
 | `VPHONE_TOUCH_TRACE` | off | Diagnostic: each touch report with a `CLOCK_BOOTTIME` stamp on stderr (temporary) | `hw/usb/dev-hid.c` |
-| `VPHONE_VSOCK_DEBUG` | off | Branch `vsock-uds` only: `1` logs vsock control packets, `2` also data packets | `hw/virtio/virtio-vsock-uds.c` |
+| `VPHONE_VSOCK_DEBUG` | off | `1` logs vsock control packets, `2` also data packets | `hw/virtio/virtio-vsock-uds.c` |
 
 Compile-time change: `CPU_TLB_DYN_MIN_BITS` is 10 instead of QEMU's 6, so a vCPU's softmmu TLB never
 shrinks below 1024 entries.

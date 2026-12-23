@@ -12,7 +12,7 @@
                                             ├─ vpiop mailbox (AP ⇄ SEP), VSTR SEP storage
                                             ├─ GICv3 + GICv2m MSI frame, PL011, RTC, cfg, bdif, AES
                                             ├─ PCIe: Apple virtio-blk (root), xHCI (kbd + hub → touchscreen),
-                                            │        vhost-vsock (vphoned, port 1339), virtio-net
+                                            │        vsock (vphoned, port 1339), virtio-net
                                             └─ apple-gfx-mmio ──C API──▶ libreims_vgpu.a (static)
                                                                           ├─ ParavirtualizedGraphics protocol
                                                                           ├─ per-task GPU processes
@@ -107,18 +107,17 @@ Virtualization.framework's `VZVirtioSocketDevice` is virtio-vsock. vphone-cli's 
 **vphoned**, listens on vsock port 1339 and speaks HTTP (`GET /v1/health`, `POST /v1/rpc`, file
 transfer). See vphone-cli's `Research/vphoned_http_api.md`.
 
-- **Default datapath: `vhost-vsock-pci`** (the kernel's vhost-vsock). The host side is plain
-  `AF_VSOCK` (`socat - VSOCK-CONNECT:3:1339`). QEMU's vhost-vsock queues are 256 entries
-  (`include/hw/virtio/vhost-vsock-common.h`). The iOS virtio driver assumes page-aligned rings, so
+- **Default datapath: `virtio-vsock-uds-pci`**, QEMU's own (`hw/virtio/virtio-vsock-uds.c`). The host
+  side is a Unix socket (`$VSOCK_DIR/$CID.sock`, Firecracker-style `CONNECT <port>\n` / `OK <n>\n`). It
+  never caps credit, asks the guest for credit updates and needs no kernel module.
+- `VSOCK=vhost` selects `vhost-vsock-pci`, the kernel's; the host side is plain `AF_VSOCK`
+  (`socat - VSOCK-CONNECT:3:1339`). The kernel drops every packet over 64 KiB, which iOS sends, and never
+  returns its buffer: large replies lose bytes, and after enough of them no connection works. Its queues
+  are 256 entries (`include/hw/virtio/vhost-vsock-common.h`). The iOS virtio driver assumes page-aligned rings, so
   with smaller tables the avail and used rings sometimes overlapped and every connection timed out.
-- Host-to-guest streams need a host socket buffer of at least 512 KiB (`SO_VM_SOCKETS_BUFFER_SIZE`).
+- With `VSOCK=vhost`, host-to-guest streams need a host socket buffer of at least 512 KiB (`SO_VM_SOCKETS_BUFFER_SIZE`).
   Linux caps the send credit at that buffer, while iOS only sends a credit update when its 512 KiB
   window is nearly full.
-- **Optional `virtio-vsock-uds-pci`** (QEMU branch `vsock-uds`, not merged into
-  `vphone`): the vsock datapath runs inside QEMU, and the host side is a Unix socket
-  (`$VSOCK_DIR/$CID.sock`, Firecracker-style `CONNECT <port>\n` / `OK <n>\n`). It never caps
-  credit, and it asks the guest for credit updates. `VSOCK=uds` or `VSOCK=auto` selects it. The
-  branch is based on an older `vphone` commit and needs a rebase.
 
 ## GPU: apple-gfx-mmio, reims-vgpu, metal2vulkan
 

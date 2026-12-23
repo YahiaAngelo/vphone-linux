@@ -243,6 +243,7 @@ class GuestScaleTests(unittest.TestCase):
         self.tool = self.root / "tools/guest-dt-scale.py"
         self.tool.parent.mkdir()
         shutil.copy2(SOURCE, self.tool)
+        shutil.copy2(SOURCE.with_name("vphone_vsock.py"), self.tool.parent)
 
     def run_helper(self, guest, *, machine=True, wait_screen=None):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -252,6 +253,8 @@ class GuestScaleTests(unittest.TestCase):
         status = 0
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(sys, "argv", argv))
+            # As when it is started by its path, which run_path does not do.
+            stack.enter_context(patch.object(sys, "path", [str(self.tool.parent), *sys.path]))
             stack.enter_context(patch.object(socket, "socket", guest.connection))
             if guest.clock is not None:
                 stack.enter_context(

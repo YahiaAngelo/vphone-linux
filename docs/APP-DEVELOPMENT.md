@@ -74,25 +74,17 @@ This makes a SwiftPM project: `Package.swift`, your code in `Sources/HelloVPhone
 With the VM running (its vsock CID is 3 unless you chose another, e.g. `create-vm.sh --cid 5`):
 
 ```sh
-xtool dev build --ipa                                    # -> xtool/HelloVPhone.ipa (unsigned)
-/path/to/vphone-linux/tools/install-ipa.py xtool/HelloVPhone.ipa \
-    --launch com.example.HelloVPhone --cid 3
+xtool dev build --ipa                   # -> xtool/HelloVPhone.ipa (unsigned)
+vphone run xtool/HelloVPhone.ipa        # installs it, opens it and follows its log; ctrl-C stops
 ```
 
-`install-ipa.py` uploads the `.ipa` over vsock, installs it with vphoned (which signs it in the
-guest) and opens it in the window. Use `xtool dev build --ipa`, not `xtool dev run`: `dev run`
-installs on a USB-connected device, and the VM is not one.
+(`vphone` is this repository's `./vphone`; `vphone install` puts it on your `PATH`.) vphoned signs the
+app in the guest. Use `xtool dev build --ipa`, not `xtool dev run`: `dev run` installs on a
+USB-connected device, and the VM is not one.
 
 **The edit–build–run loop.** Installing over an installed app replaces it and relaunches it, so
-one command does the whole loop:
-
-```sh
-vrun() {
-  xtool dev build --ipa &&
-    /path/to/vphone-linux/tools/install-ipa.py "xtool/$1.ipa" --launch "$2" --cid "${CID:-3}"
-}
-vrun HelloVPhone com.example.HelloVPhone
-```
+`xtool dev build --ipa && vphone run xtool/HelloVPhone.ipa` does the whole loop. If the app crashes,
+`run` prints the crash report. To stop in the debugger instead: `vphone debug com.example.HelloVPhone`.
 
 ## 5. Read your app's log
 
@@ -109,7 +101,7 @@ log.notice("tapped \(taps, privacy: .public) times")
 Then, while you use the app:
 
 ```sh
-tools/app-logs.py HelloVPhone --subsystem com.example.HelloVPhone --seconds 15 --cid 3
+vphone applog HelloVPhone --subsystem com.example.HelloVPhone --seconds 15
 ```
 
 ```text
@@ -120,11 +112,11 @@ tools/app-logs.py HelloVPhone --subsystem com.example.HelloVPhone --seconds 15 -
 Without `--subsystem` you also get the lines UIKit and the frameworks log for your process. `--json`
 prints the raw entries.
 
-**Crashes.** iOS writes a crash report as on a phone. List and read them through vphoned:
+**Crashes.** iOS writes a crash report as on a phone:
 
 ```sh
-tools/vphoned.sh POST /v1/rpc '{"method":"logs.crashes","params":{"bundle_id":"com.example.HelloVPhone"},"id":1}'
-tools/vphoned.sh POST /v1/rpc '{"method":"logs.crash","params":{"path":"<a path from the list>"},"id":1}'
+vphone crash                 # the list
+vphone crash HelloVPhone     # the newest one of this process
 ```
 
 If the app dies a few seconds after launching with `scene-create watchdog transgression`, see

@@ -14,6 +14,8 @@ entitlements merged in (vphone-cli sign --merge; the old copy is kept as .vphone
 installs it in the guest (tools/vphoned-update.sh) and tries again. Env: VC (vphone-cli)."""
 import base64, hashlib, json, os, plistlib, shutil, socket, subprocess, sys, tempfile, time
 
+import vphone_vsock
+
 NEVER = 2**31 - 1
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VC = os.environ.get("VC", f"{ROOT}/linux-create/vphone-cli")
@@ -53,9 +55,7 @@ def response(s):
 
 def rpc(method, timeout=120, **params):
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect((cid, 1339))
+    s = vphone_vsock.connect(cid, timeout)
     s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
               b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
     r = json.loads(response(s))
@@ -72,9 +72,7 @@ def set_never():
 
 
 def health(timeout=10):
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
-    s.settimeout(timeout)
-    s.connect((cid, 1339))
+    s = vphone_vsock.connect(cid, timeout)
     s.sendall(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
     return json.loads(response(s))
 

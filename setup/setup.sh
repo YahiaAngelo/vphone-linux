@@ -108,25 +108,15 @@ pkg_feeds() {
   esac
 }
 
-# Persistent host settings (docs/SETUP.md §2), each written only when missing: vhost_vsock
-# loaded at boot and usable by the user, and vm.max_map_count high enough for reims-vgpu's
-# guest-memory mappings (Arch already ships 1048576).
+# Persistent host setting (docs/SETUP.md §2), written only when too low: vm.max_map_count high
+# enough for reims-vgpu's guest-memory mappings (Arch already ships 1048576).
 host_settings() {
-  sudo mkdir -p /etc/sysctl.d /etc/modules-load.d /etc/udev/rules.d
+  sudo mkdir -p /etc/sysctl.d
   if [ "$(cat /proc/sys/vm/max_map_count)" -lt 1048576 ]; then
     log " Setting vm.max_map_count = 1048576 (/etc/sysctl.d/90-vphone.conf)"
     echo 'vm.max_map_count = 1048576' | sudo tee /etc/sysctl.d/90-vphone.conf >/dev/null
     sudo sysctl -q --system
   fi
-  if ! grep -qsx vhost_vsock /etc/modules-load.d/*.conf; then
-    log " Loading vhost_vsock at boot (/etc/modules-load.d/vhost-vsock.conf)"
-    echo vhost_vsock | sudo tee /etc/modules-load.d/vhost-vsock.conf >/dev/null
-  fi
-  if [ ! -f /etc/udev/rules.d/90-vhost-vsock.rules ]; then
-    echo 'KERNEL=="vhost-vsock", MODE="0666"' | sudo tee /etc/udev/rules.d/90-vhost-vsock.rules >/dev/null
-  fi
-  [ -e /dev/vhost-vsock ] || sudo modprobe vhost_vsock || true
-  if [ -e /dev/vhost-vsock ] && ! [ -w /dev/vhost-vsock ]; then sudo chmod 666 /dev/vhost-vsock; fi
 }
 
 do_phase deps && {
@@ -166,29 +156,16 @@ do_phase deps && {
   # installed with swiftly and called by its full path (setup/lib/swift.sh). On Arch it
   # uses swiftly's ubi9 build plus ncurses links inside the toolchain.
   ensure_swift
-  if confirm "Set the vhost_vsock and vm.max_map_count host settings with sudo (only those missing)?"; then
+  if [ "$(cat /proc/sys/vm/max_map_count)" -lt 1048576 ] &&
+     confirm "Set vm.max_map_count = 1048576 with sudo?"; then
     host_settings
   fi
   [ "$(cat /proc/sys/vm/max_map_count)" -ge 1048576 ] ||
     warn "vm.max_map_count is $(cat /proc/sys/vm/max_map_count): set 1048576 (docs/SETUP.md §2)"
-  [ -e /dev/vhost-vsock ] || warn "/dev/vhost-vsock missing: boot with VSOCK=uds, or load vhost_vsock"
-  # docs/SETUP.md's vhost-vsock access, applied on WSL: without the udev rule a one-off chmod
-  # is lost at the next udev event on the device and QEMU fails with "Permission denied".
-  if is_wsl && [ ! -e /etc/udev/rules.d/90-vhost-vsock.rules ]; then
-    echo vhost_vsock | sudo tee /etc/modules-load.d/vhost-vsock.conf >/dev/null
-    echo 'KERNEL=="vhost-vsock", MODE="0666"' | sudo tee /etc/udev/rules.d/90-vhost-vsock.rules >/dev/null
-  fi
-  # /dev/vhost-vsock can exist before its module loads (a static node, root:kvm 0660): load the
-  # module so udev creates the real node with the rule's mode.
-  if is_wsl && ! grep -q '^vhost_vsock ' /proc/modules; then
-    if ! { sudo udevadm control --reload && sudo modprobe vhost_vsock && sudo udevadm settle; }; then
-      warn "could not load vhost_vsock"
-    fi
-  fi
   # WSL: no logind seat, so libirecovery's uaccess rule never opens the guest's DFU/recovery/
   # restore USB device to the user and recovery-probe times out. Open Apple's 05ac:12xx instead.
   if is_wsl && [ ! -e /etc/udev/rules.d/70-vphone-apple-usb.rules ]; then
-    if ! { sudo install -m 644 "$VSETUP_ROOT/data/70-vphone-apple-usb.rules" /etc/udev/rules.d/ &&
+    if ! { sudo install -D -m 644 -t /etc/udev/rules.d "$VSETUP_ROOT/data/70-vphone-apple-usb.rules" &&
            sudo udevadm control --reload; }; then
       warn "could not install the Apple USB udev rule"
     fi

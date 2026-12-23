@@ -26,9 +26,9 @@ window is nearly full, so it never does. Set `SO_VM_SOCKETS_BUFFER_SIZE` (and `_
 512 KiB on the host socket: `tools/vphoned.sh`, `tools/vphoned-update.sh` and `tools/guest-get.py` set
 4 MiB.
 
-**Downloading a file over 64 KiB fails** (`GET /v1/files/content` closes after the first chunk on
-vhost-vsock). Use `tools/guest-read.py` (base64 over the `files.read` RPC). The alternative is the
-`virtio-vsock-uds-pci` device from QEMU branch `vsock-uds` with `VSOCK=uds`.
+**Large replies are cut or garbled, and later nothing answers** (`vhost vring error in virtqueue 1` in the
+VM's log). The kernel's vhost-vsock drops packets over 64 KiB. Use the default datapath (`VSOCK=auto` with a
+v0.9 QEMU), or read files with `tools/guest-read.py`.
 
 **vphoned never answers on vsock.** In earlier builds the iOS virtio driver's rings overlapped when
 QEMU's vhost-vsock queues were smaller than 256 entries. qemu-vphone now uses 256-entry queues. If you see

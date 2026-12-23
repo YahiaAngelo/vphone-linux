@@ -94,8 +94,12 @@ Tested guest pairings on Linux:
 </p>
 - vphoned, vphone-cli's guest daemon, over vsock (port 1339): health, `screen.unlock`, `apps.launch`,
   services, file upload, self-update (`tools/vphoned.sh`, `tools/vphoned-update.sh`).
+- One command for the running phone, `vphone`: run an app with its log, read crashes, a shell or SSH,
+  lldb on apps and the kernel, Frida, tracing, copies of a VM, and an MCP server for coding agents
+  ([docs/RESEARCH.md](docs/RESEARCH.md)). On x86, `vphone save` keeps the whole running phone and
+  `vphone resume` goes back to it in under 10 seconds.
 - Your own apps: an iOS app built on Linux with [xtool](https://github.com/xtool-org/xtool) installs
-  and runs with `tools/install-ipa.py`, no Apple ID or signing needed
+  and runs with `vphone run APP.ipa`, no Apple ID or signing needed
   ([docs/APP-DEVELOPMENT.md](docs/APP-DEVELOPMENT.md): build, run, logs, the edit–build–run loop).
 
 **Creating the VM on Linux, with no Mac**
@@ -119,8 +123,6 @@ Tested guest pairings on Linux:
 - Creating the VM needs root for several steps, about 60 GB free disk, and about an hour plus the
   downloads ([docs/CREATE-ON-LINUX.md](docs/CREATE-ON-LINUX.md)).
 - Only the NVIDIA host GPU has been tested. reims-vgpu documents what AMD GPUs need (`/dev/udmabuf`).
-- vphoned's `GET /v1/files/content` stops after 64 KiB on the default vhost-vsock datapath; use
-  `tools/guest-read.py`, or the `virtio-vsock-uds-pci` device (QEMU branch `vsock-uds`, not merged).
 - reims-vgpu runs in **census mode** by default: a Metal feature it cannot model costs an inexact frame
   instead of killing the VM (see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
 - Untested: networking, audio, multiple VMs at once.
@@ -208,6 +210,7 @@ instead. The step-by-step manual path, with the packages and every command, is
 | [docs/SETUP.md](docs/SETUP.md) | The manual step-by-step: what you need, dependencies, building, creating the VM, first boot, your own apps |
 | [docs/CREATE-ON-LINUX.md](docs/CREATE-ON-LINUX.md) | The create flow in detail: firmware, restore over USB/IP, custom firmware, first boot |
 | [docs/APP-DEVELOPMENT.md](docs/APP-DEVELOPMENT.md) | Developing iOS apps on Linux with xtool: build, run in the VM, read the log, iterate |
+| [docs/RESEARCH.md](docs/RESEARCH.md) | Research on the running phone: save and resume, SSH, debug apps and the kernel, Frida, tracing, copies of a VM |
 | [docs/CREATE-ON-MAC.md](docs/CREATE-ON-MAC.md) | Optional: creating the VM with vphone-cli on a Mac and copying it over |
 | [docs/KVM.md](docs/KVM.md) | Running on an Apple Silicon Mac under Linux with KVM: the patched kernel, host settings, known issues |
 | [docs/WSL.md](docs/WSL.md) | Running on Windows 11 under WSL2: what differs (lavapipe, the kernel tree for APFS) and the one-time setup |

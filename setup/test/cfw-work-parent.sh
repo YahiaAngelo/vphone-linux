@@ -9,6 +9,7 @@ sed -n '/^do_cfw() {$/,/^}$/p' "$create_vm" > "$temporary/do-cfw.sh"
 test -s "$temporary/do-cfw.sh"
 
 usb_helpers() { :; }
+socket_env() { :; }
 dry() {
   if [ "$#" -ge 4 ] && [ "$3" = cfw ] && [ "$4" = install ]; then
     printf '%s\0' "$@" > "$ARG_LOG"

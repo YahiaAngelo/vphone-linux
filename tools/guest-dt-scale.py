@@ -24,6 +24,8 @@ The new scale shows from the next boot. Use it together with display-scale.py an
 gfx-res (docs/ADVANCED.md, "Display scale"); tools/set-scale.sh runs it."""
 import argparse, base64, json, math, os, socket, struct, sys, time
 
+import vphone_vsock
+
 CACHE = ("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache"
          "/Library/Caches/com.apple.MobileGestalt.plist")
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -126,14 +128,16 @@ def unique_fields(pairs):
 
 def rpc(method, *, _deadline=None, **params):
     body = json.dumps({"method": method, "params": params, "id": 1}).encode()
-    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+    unix = vphone_vsock.unix_path(cid)
+    s = vphone_vsock.connect(cid, 30) if unix else socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
     deadline = time.monotonic() + 300 if _deadline is None else _deadline
     try:
         # Linux caps a vsock socket's send credit at its buffer; iOS needs 512 KiB (docs/TROUBLESHOOTING.md).
-        for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
-            s.setsockopt(socket.AF_VSOCK, opt, 4 << 20)
-        socket_deadline(s, deadline)
-        s.connect((cid, 1339))
+        if not unix:
+            for opt in (socket.SO_VM_SOCKETS_BUFFER_MAX_SIZE, socket.SO_VM_SOCKETS_BUFFER_SIZE):
+                s.setsockopt(socket.AF_VSOCK, opt, 4 << 20)
+            socket_deadline(s, deadline)
+            s.connect((cid, 1339))
         socket_deadline(s, deadline)
         s.sendall(b"POST /v1/rpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
                   b"Connection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)

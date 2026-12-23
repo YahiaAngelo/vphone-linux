@@ -72,6 +72,10 @@ jobs:
         run: bash setup/test/cli-source-ref.sh
       - name: vphone launcher CLI
         run: bash setup/test/vphone-cli.sh
+      - name: vphone developer commands
+        run: |
+          python3 -m unittest discover -s tests -p 'test_vphone_d*.py' -v
+          python3 -m unittest discover -s tests -p 'test_panic_record.py' -v
       - name: Explicit ECID selection regressions
         run: python3 -m unittest discover -s tests -p 'test_usbmux_connect.py' -v
       - name: DISK_GIB sizing and validation regressions
@@ -266,6 +270,10 @@ jobs:
         run: bash setup/test/first-boot-qmp.sh
       - name: Device-tree scale and first-boot restart regressions (mocked RPC)
         run: python3 -m unittest discover -s tests -p 'test_guest_dt_scale.py' -v
+      - name: The vphone commands (fake guest and QEMU)
+        run: |
+          python3 -m unittest discover -s tests -p 'test_vphone_*.py'
+          python3 -m unittest discover -s tests -p 'test_panic_record.py'
       - name: Install the suite's dependencies
         run: |
           sudo apt-get update
