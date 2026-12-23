@@ -228,6 +228,11 @@ fi
 [ -n "${LOG:-}" ] && args+=(-D "$LOG")
 [ -n "${DFLAGS:-}" ] && args+=(-d "$DFLAGS")
 [ -n "${TRACE:-}" ] && args+=(-trace "$TRACE")
+# A stored kernel panic goes to $VM/panic-DATE.txt; without this iOS reports it at every boot.
+if [ -w "$VM/nvram.bin" ] && command -v python3 >/dev/null 2>&1; then
+  python3 "$(dirname "${BASH_SOURCE[0]}")/tools/panic-record.py" "$VM" || true
+fi
+
 # A control socket for 'vphone trace' and 'vphone debug kernel', unless the caller has its own
 # ($$ becomes QEMU's pid; QEMU removes the socket when it ends).
 case " $* " in
