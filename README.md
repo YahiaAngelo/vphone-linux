@@ -15,12 +15,12 @@
 Run [vphone-cli](https://github.com/Lakr233/vphone-cli)'s virtual iPhone on a **Linux x86_64 host**, on an **Apple Silicon Mac running Linux** with KVM ([docs/KVM.md](docs/KVM.md)), or on Windows 11 under WSL2 ([docs/WSL.md](docs/WSL.md)).
 
 <p align="center">
-  <img src="docs/screenshots/lock-screen.png" width="200" alt="Lock screen">
-  <img src="docs/screenshots/home-screen.png" width="200" alt="Home screen with widgets">
-  <img src="docs/screenshots/maps.png" width="200" alt="Maps">
-  <img src="docs/screenshots/calendar.png" width="200" alt="Calendar">
+  <img src="docs/screenshots/duo-lock.jpg" width="200" alt="Lock screen">
+  <img src="docs/screenshots/duo-home.jpg" width="200" alt="Home screen with widgets">
+  <img src="docs/screenshots/duo-safari.jpg" width="200" alt="Safari">
+  <img src="docs/screenshots/duo-weather.jpg" width="200" alt="Weather">
 </p>
-<p align="center"><i>iOS 27.0.1 (iPhone 16 Pro, at 2x) running on a Linux PC (Fedora, NVIDIA GPU) in vphone-linux, created with <code>setup/create-vm.sh</code>.</i></p>
+<p align="center"><i>iOS 27.1 (iPhone Duo) running on a Linux PC (NVIDIA GPU) in vphone-linux, created with <code>setup/create-vm.sh</code>.</i></p>
 
 vphone-cli runs iOS on an Apple Silicon Mac with Apple's Virtualization.framework, on the
 `vresearch101` virtual platform that Apple's Private Cloud Compute (PCC) research VMs use. vphone-linux
@@ -89,14 +89,14 @@ Tested guest pairings on Linux:
   is open.
 
 <p align="center">
-  <img src="docs/screenshots/window-duo-closed.jpg" height="300" alt="iPhone Duo closed, with the window's button bar">
-  <img src="docs/screenshots/window-duo-open.jpg" height="300" alt="iPhone Duo unfolded, the window turned landscape">
+  <img src="docs/screenshots/duo-maps.jpg" height="300" alt="Maps on the iPhone Duo's cover display">
+  <img src="docs/screenshots/duo-open-maps.jpg" height="300" alt="Maps on the unfolded inner display">
 </p>
 - vphoned, vphone-cli's guest daemon, over vsock (port 1339): health, `screen.unlock`, `apps.launch`,
   services, file upload, self-update (`tools/vphoned.sh`, `tools/vphoned-update.sh`).
 - One command for the running phone, `vphone`: run an app with its log, read crashes, a shell or SSH,
-  lldb on apps and the kernel, Frida, tracing, copies of a VM, and an MCP server for coding agents
-  ([docs/RESEARCH.md](docs/RESEARCH.md)). On x86, `vphone save` keeps the whole running phone and
+  lldb on apps and the kernel, Frida, tracing, copies of a VM, and an [MCP server for coding agents](docs/MCP.md)
+  ([all commands](docs/COMMANDS.md)). On x86, `vphone save` keeps the whole running phone and
   `vphone resume` goes back to it in under 10 seconds.
 - Your own apps: an iOS app built on Linux with [xtool](https://github.com/xtool-org/xtool) installs
   and runs with `vphone run APP.ipa`, no Apple ID or signing needed
@@ -210,6 +210,8 @@ instead. The step-by-step manual path, with the packages and every command, is
 | [docs/SETUP.md](docs/SETUP.md) | The manual step-by-step: what you need, dependencies, building, creating the VM, first boot, your own apps |
 | [docs/CREATE-ON-LINUX.md](docs/CREATE-ON-LINUX.md) | The create flow in detail: firmware, restore over USB/IP, custom firmware, first boot |
 | [docs/APP-DEVELOPMENT.md](docs/APP-DEVELOPMENT.md) | Developing iOS apps on Linux with xtool: build, run in the VM, read the log, iterate |
+| [docs/COMMANDS.md](docs/COMMANDS.md) | Every `vphone` command, with its use in scripts |
+| [docs/MCP.md](docs/MCP.md) | Letting a coding agent use the phone: setup, tools, safety |
 | [docs/RESEARCH.md](docs/RESEARCH.md) | Research on the running phone: save and resume, SSH, debug apps and the kernel, Frida, tracing, copies of a VM |
 | [docs/CREATE-ON-MAC.md](docs/CREATE-ON-MAC.md) | Optional: creating the VM with vphone-cli on a Mac and copying it over |
 | [docs/KVM.md](docs/KVM.md) | Running on an Apple Silicon Mac under Linux with KVM: the patched kernel, host settings, known issues |

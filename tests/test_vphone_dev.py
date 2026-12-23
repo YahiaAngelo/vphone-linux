@@ -184,6 +184,14 @@ class Phone(unittest.TestCase):
         self.assertIn("error", got[4])
 
 
+class Button(unittest.TestCase):
+    def test_lock_is_vphoneds_power(self):
+        g = mock.Mock()
+        for name in ("lock", "home", "volume-up"):
+            dev.button(g, name)
+        self.assertEqual([c.kwargs["name"] for c in g.rpc.call_args_list], ["power", "home", "volume-up"])
+
+
 class Copies(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

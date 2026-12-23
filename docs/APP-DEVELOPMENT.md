@@ -71,7 +71,7 @@ This makes a SwiftPM project: `Package.swift`, your code in `Sources/HelloVPhone
 
 ## 4. Build, install, run
 
-With the VM running (its vsock CID is 3 unless you chose another, e.g. `create-vm.sh --cid 5`):
+With the VM running (`vphone start`):
 
 ```sh
 xtool dev build --ipa                   # -> xtool/HelloVPhone.ipa (unsigned)
@@ -124,28 +124,32 @@ If the app dies a few seconds after launching with `scene-create watchdog transg
 
 ## 6. Drive and check the app from the host
 
-vphoned also takes input and screenshots, which is enough for simple automated checks.
-Coordinates are in screen points (430x932 on an iPhone 16 Pro):
+Enough for simple automated checks, here for the sample app:
 
 ```sh
-tools/vphoned.sh POST /v1/rpc '{"method":"input.tap","params":{"x":215,"y":571},"id":1}'
-tools/vphoned.sh POST /v1/rpc '{"method":"screen.screenshot","params":{},"id":1}'   # base64 JPEG
-tools/vphoned.sh POST /v1/rpc '{"method":"apps.terminate","params":{"bundle_id":"com.example.HelloVPhone"},"id":1}'
+vphone launch com.example.HelloVPhone
+vphone wait "Tap me" --timeout 20       # until it is on the screen
+vphone tap "Tap me"                     # by text; or by position: vphone tap 215 571
+vphone shot after.jpg
 ```
+
+`vphone ui` lists the elements on the screen with their texts and positions in points. The commands end with
+status 1 when something is missing, so a script with `set -e` is a test; [COMMANDS.md](COMMANDS.md#in-scripts) has a
+full example. A coding agent can do all this too: see [MCP.md](MCP.md).
 
 ## 7. Uninstall
 
 ```sh
-tools/vphoned.sh POST /v1/rpc '{"method":"apps.uninstall","params":{"bundle_id":"com.example.HelloVPhone","force":true},"id":1}'
+vphone uninstall com.example.HelloVPhone
 ```
 
-This removes the app and its data container (without `force` vphoned asks for it).
+This removes the app and its data container.
 
 ## Notes
 
-- Set `CID=<n>` (or pass `--cid`) for every tool when the VM does not use CID 3.
+- With several VMs running, pass `--vm NAME` to each command.
 - Apps run in the guest's sandbox, as installed apps do on a phone. vphoned's signing makes them
   run without an Apple account; entitlements that need Apple's provisioning (push, iCloud, ...)
   have not been tested.
-- See [docs/TOOLS.md](TOOLS.md) for `install-ipa.py` and `app-logs.py`, and vphone-cli's
-  `Research/vphoned_http_api.md` for every vphoned method.
+- All commands are in [COMMANDS.md](COMMANDS.md). `vphone rpc METHOD` calls any vphoned method; vphone-cli's
+  `Research/vphoned_http_api.md` lists them.
