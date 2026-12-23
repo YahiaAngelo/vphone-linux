@@ -55,6 +55,7 @@
     <ol>
       <li><a href="#window">The window</a></li>
       <li><a href="#apps">Build your own apps</a></li>
+      <li><a href="#tools">Developer and research tools</a></li>
       <li><a href="#trim">Lighter guest</a></li>
     </ol>
     <h5>Other hosts</h5>
@@ -172,37 +173,61 @@ xtool sdk install          <span class="cm"># point it at an Xcode_*.xip</span><
       <h3>2. Create, build and run</h3>
       <div class="code"><button class="copy" data-copy>Copy</button><pre><code>xtool new HelloVPhone && cd HelloVPhone
 xtool dev build --ipa
-~/vphone-linux/tools/install-ipa.py xtool/HelloVPhone.ipa \
-    --launch com.example.HelloVPhone --cid 3</code></pre></div>
-      <p>Installing over an existing app replaces it and relaunches it, so the same command handles every edit, build and run.</p>
+vphone run xtool/HelloVPhone.ipa</code></pre></div>
+      <p>It installs the app, opens it and follows its log until you press Ctrl-C. If the app crashes, it prints the crash. Installing over an existing app replaces it, so the same command handles every edit, build and run.</p>
       <h3>3. Read the log</h3>
-      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>tools/app-logs.py HelloVPhone --subsystem com.example.HelloVPhone --seconds 15 --cid 3</code></pre></div>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>vphone applog HelloVPhone
+vphone crash HelloVPhone</code></pre></div>
       <p>On an Apple Silicon host, install the toolchain with <a href="https://github.com/joshuaswarren/omarchy-apple-dev">omarchy-apple-dev</a>, because the xtool AppImage is x86_64 only. The steps from building onward are the same.</p>
     </section>
 
+    <section id="tools">
+      <h2><span class="n">07</span>Developer and research tools</h2>
+      <p>The <code>vphone</code> command works on the running phone. Add <code>--json</code> for output that scripts can read, and <code>vphone COMMAND --help</code> for the options.</p>
+      <h3>Save the phone and go back to it</h3>
+      <div class="code"><button class="copy" data-copy>Copy</button><pre><code>vphone save before-test
+vphone resume my-vm before-test --now</code></pre></div>
+      <p>A save keeps the memory, the open apps and the disks. The phone pauses for a few seconds, and going back takes under 10 seconds instead of a boot. This works on x86 PCs for now.</p>
+      <h3>Look inside</h3>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>vphone shell</code></td><td>A terminal in the phone</td></tr>
+          <tr><td><code>vphone ssh --setup</code></td><td>Installs SSH, bash and apt once; then <code>vphone ssh</code>, with scp and rsync</td></tr>
+          <tr><td><code>vphone debug APP</code></td><td>lldb on an app or a daemon; <code>vphone debug kernel</code> for the kernel</td></tr>
+          <tr><td><code>vphone frida</code></td><td>Runs your Frida tools against the phone</td></tr>
+          <tr><td><code>vphone trace</code></td><td>QEMU's trace events and exception log</td></tr>
+          <tr><td><code>vphone clone</code></td><td>An instant copy of a VM to experiment on; <code>vphone reset</code> undoes everything</td></tr>
+          <tr><td><code>vphone mcp</code></td><td>An MCP server, so a coding agent can use the phone</td></tr>
+        </tbody>
+      </table></div>
+      <p>A phone created with an older vphone-cli needs a newer vphoned for <code>shell</code>, <code>js</code>, <code>exec</code> and <code>ssh</code>. See <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/RESEARCH.md">docs/RESEARCH.md</a>.</p>
+    </section>
+
     <section id="trim">
-      <h2><span class="n">07</span>A lighter guest</h2>
+      <h2><span class="n">08</span>A lighter guest</h2>
       <p><code>--trim</code> (on <code>./vphone</code> or <code>create-vm.sh</code>) applies vphoned's <em>trimmed</em> service profile. It turns off Siri and intelligence, Find My, Wallet, Watch, Home, telemetry, ads, the App Store and sign-in follow-ups. The guest then runs about a third fewer processes and uses less memory and disk.</p>
       <div class="code"><button class="copy" data-copy>Copy</button><pre><code>./vphone --trim</code></pre></div>
       <p>The guest itself isn't faster, but it runs more steadily. The first boot after trimming stays busy for about ten minutes while the widgets settle.</p>
     </section>
 
     <section id="kvm">
-      <h2><span class="n">08</span>Apple Silicon (KVM)</h2>
+      <h2><span class="n">09</span>Apple Silicon (KVM)</h2>
       <p>On an Apple Silicon Mac running <strong>Omarchy-M</strong> (Asahi), the guest runs natively under KVM. The VM reaches the home screen in about a minute, and apps, Safari and its JIT work. It has been tested on an M1 Pro with 16 GB of RAM.</p>
       <ol>
+        <li>Update to Omarchy 4.6 or later. The 7.3 kernel needs its boot stage and graphics driver.</li>
         <li>Build and install the patched <code>linux-aurora-kvm</code> kernel from <code>kvm/linux-aurora-kvm</code>. It gets its own boot entry, and your current kernel stays the default.</li>
         <li>Reboot into it and check that <code>/dev/kvm</code> is accessible to your user.</li>
         <li>Build with <code>./build.sh</code>, then start the VM with <code>ACCEL=kvm</code>:</li>
       </ol>
       <div class="code"><button class="copy" data-copy>Copy</button><pre><code>cd kvm/linux-aurora-kvm && makepkg -s && sudo pacman -U linux-aurora-kvm-7*.pkg.tar.*
 <span class="cm"># reboot → linux-aurora-kvm</span>
-ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;name&gt;</code></pre></div>
-      <p>Read <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/KVM.md">docs/KVM.md</a> for the host settings and known issues.</p>
+ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 CID=3 ./run-vphone.sh vms/&lt;name&gt;</code></pre></div>
+      <p>Read <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/KVM.md">docs/KVM.md</a> for the host settings and known issues. Don't use an older copy of our kernel patch on 7.3: starting the VM then resets the Mac.</p>
     </section>
 
     <section id="wsl">
-      <h2><span class="n">09</span>Windows (WSL2)</h2>
+      <h2><span class="n">10</span>Windows (WSL2)</h2>
       <p>On Windows 11, run the same two scripts inside WSL2. They detect WSL and adjust. WSL has no Vulkan driver for your GPU, so Metal is drawn on the CPU by Mesa's <strong>lavapipe</strong>, and the window appears through WSLg.</p>
       <ol>
         <li>Run <code>wsl --update</code> and use WSL 2 with systemd.</li>
@@ -216,13 +241,13 @@ ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;
     </section>
 
     <section id="mac">
-      <h2><span class="n">10</span>Bring a VM from a Mac</h2>
+      <h2><span class="n">11</span>Bring a VM from a Mac</h2>
       <p>If you already use <a href="https://github.com/Lakr233/vphone-cli">vphone-cli</a> on an Apple Silicon Mac, you can create the VM there and copy it to Linux instead of running <code>create-vm.sh</code>. vphone-linux boots the same VM bundle. Stop the VM on the Mac first, and don't run the same copy on both machines.</p>
       <p>The steps are in <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/CREATE-ON-MAC.md">docs/CREATE-ON-MAC.md</a>.</p>
     </section>
 
     <section id="troubleshooting">
-      <h2><span class="n">11</span>Troubleshooting</h2>
+      <h2><span class="n">12</span>Troubleshooting</h2>
       <h3>Touches do nothing on a new VM</h3>
       <p>The screen has auto-locked and turned off (a new VM locks after 60 s), and iOS ignores touches while the screen is off. Wake it with vphoned's <code>screen.unlock</code>, then set Settings › Display &amp; Brightness › Auto-Lock to Never.</p>
       <h3>Everything is zoomed in after switching to 1x</h3>
@@ -241,7 +266,7 @@ ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;
     </section>
 
     <section id="docs">
-      <h2><span class="n">12</span>Full documentation</h2>
+      <h2><span class="n">13</span>Full documentation</h2>
       <p>This page covers the common path. The repository has the details:</p>
       <div class="cards">
         <a href="https://github.com/YahiaAngelo/vphone-linux/blob/main/docs/SETUP.md"><b>Manual setup</b><span>Every command, step by step</span></a>
@@ -254,7 +279,7 @@ ACCEL=kvm SMP=6 MEM=6G GFX=1 WINDOW=1 VSOCK=vhost CID=3 ./run-vphone.sh vms/&lt;
     </section>
 
     <section id="legal">
-      <h2><span class="n">13</span>Legal</h2>
+      <h2><span class="n">14</span>Legal</h2>
       <p>This project contains <strong>no Apple software</strong>. It doesn't ship firmware, IPSWs, ROMs, kernelcaches or VM images, and the emulator uses no code from Virtualization.framework. You create your own VM from firmware that Apple publishes, and it boots on the open-source OpenAVB/OpenSEP ROMs.</p>
       <p>Apple's software licenses restrict where and how its operating systems may run. vphone-linux has the same purpose as vphone-cli: security research, reverse engineering and debugging. You are responsible for complying with the licenses of the software you run.</p>
       <p>The code in this repository is MIT licensed. The submodules have their own licenses.</p>

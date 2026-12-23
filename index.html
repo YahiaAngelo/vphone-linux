@@ -39,7 +39,7 @@
   <div class="hero-glow"></div>
   <div class="wrap">
     <div>
-      <a class="eyebrow reveal" href="https://github.com/YahiaAngelo/vphone-linux/releases"><b>v0.8</b> The GPU survives a lost host GPU →</a>
+      <a class="eyebrow reveal" href="https://github.com/YahiaAngelo/vphone-linux/releases"><b>v0.9</b> Save a running phone, go back in seconds →</a>
       <h1 class="reveal">A virtual iPhone,<br><span class="grad">running on Linux.</span></h1>
       <p class="lede reveal">vphone-linux boots a real iOS VM on a Linux PC, with the GPU, touch and your own apps working.
         It can also create the VM from Apple's published firmware, so you don't need a Mac.</p>
@@ -82,7 +82,7 @@
     <div class="section-head center reveal">
       <div class="kicker">Recorded on a Linux PC</div>
       <h2>Write an app on Linux, then run it on the iPhone.</h2>
-      <p>xtool builds the app in under 5 seconds, and <code class="ic">install-ipa.py</code> installs and launches it over vsock in about 2 seconds. You don't need a Mac, an Apple ID or code signing.</p>
+      <p>xtool builds the app in under 5 seconds, and one command installs and launches it over vsock in about 2 seconds. You don't need a Mac, an Apple ID or code signing.</p>
     </div>
     <div class="window reveal">
       <div class="window-bar"><i></i><i></i><i></i><span>Fedora 44 · NVIDIA RTX 4080 SUPER · real time, typing sped up</span></div>
@@ -179,7 +179,22 @@
       <div class="feature">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
         <h3>Build your own apps</h3>
-        <p>Build with <a href="https://github.com/xtool-org/xtool">xtool</a> on Linux, then install and launch in about 3 s. You don't need an Apple ID or signing.</p>
+        <p>Build with <a href="https://github.com/xtool-org/xtool">xtool</a> on Linux, then <code class="ic">vphone run</code> installs it, opens it and follows its log. You don't need an Apple ID or signing.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+        <h3>Save and go back</h3>
+        <p>On x86, save the whole running phone, try something risky, and go back to that moment in under 10 seconds.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M9 9l-2 2 2 2M13 9l2 2-2 2"/></svg>
+        <h3>Research tools</h3>
+        <p>SSH and a shell, lldb on apps and the kernel, Frida, tracing and crash reports, all through one <code class="ic">vphone</code> command.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 13v2M15 13v2"/><circle cx="12" cy="3" r="1"/></svg>
+        <h3>For coding agents</h3>
+        <p>An MCP server lets an AI assistant install apps, look at the screen, tap, read logs, and save the phone before it tries something.</p>
       </div>
       <div class="feature">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
