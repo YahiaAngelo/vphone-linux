@@ -2,7 +2,7 @@
 
 See [docs/KVM.md](../docs/KVM.md) for what this is for and how the QEMU side works.
 
-- `linux-aurora-kvm/`: Omarchy-M's `linux-aurora` 7.2.11 (same pinned commit) plus
+- `linux-aurora-kvm/`: Omarchy-M's `linux-aurora` 7.3.0.aurora21 (same pinned commit) plus
   `0001-kvm-arm64-userspace-exits-for-apple-guests.patch`, which sends to userspace what GXF/PAC
   emulation needs: `KVM_CAP_ARM_HVC_TO_USER` (253), `KVM_CAP_ARM_IMPDEF_SYSREG_TO_USER` (254),
   `KVM_CAP_ARM_FAULT_TO_USER` (255), `KVM_CAP_ARM_TIMER_TO_USER` (256), `KVM_ARM_SET_WRITE_PROTECT`
@@ -15,7 +15,7 @@ See [docs/KVM.md](../docs/KVM.md) for what this is for and how the QEMU side wor
 
 ## Build and install
 
-    sudo pacman -S --needed bc dtc rustup clang llvm lld clang18 llvm18 lld18 xmlto
+    sudo pacman -S --needed bc dtc rustup clang llvm lld clang20 llvm20 lld20 xmlto
     cd linux-aurora-kvm && makepkg -s               # about an hour on an M1 Pro
     sudo pacman -U linux-aurora-kvm-7*.pkg.tar.xz    # the headers package is optional
 

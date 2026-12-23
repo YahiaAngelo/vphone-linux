@@ -10,7 +10,8 @@ support"), adapted to vresearch101. Known issues are under [Build and run](#know
 
 ## What it needs
 
-- An Apple Silicon Mac running **Omarchy-M** with its `linux-aurora` kernel. Only an M1 Pro has been
+- An Apple Silicon Mac running **Omarchy-M** with its `linux-aurora` kernel, updated to Omarchy 4.6
+  or later: the 7.3 kernel needs its `aura` boot stage and `mesa-aurora`. Only an M1 Pro has been
   tested; M2 should work in principle.
 - **16 GB of RAM or more.** The guest takes 6 GB (`MEM=6G`), and the GPU stack needs about 4 GB
   more.
@@ -32,7 +33,7 @@ the same `linux-aurora` commit Omarchy-M ships, pinned in `kvm/linux-aurora-kvm/
 Build and install it:
 
 ```sh
-sudo pacman -S --needed bc dtc rustup clang llvm lld clang18 llvm18 lld18 xmlto
+sudo pacman -S --needed bc dtc rustup clang llvm lld clang20 llvm20 lld20 xmlto
 cd kvm/linux-aurora-kvm
 makepkg -s                                         # about an hour on an M1 Pro
 sudo pacman -U linux-aurora-kvm-7*.pkg.tar.*       # the -headers package is optional
@@ -46,13 +47,20 @@ there; keep a copy of the file first.
 Reboot, choose **linux-aurora-kvm**, then check:
 
 ```sh
-uname -r                    # 7.2.11-16-1-kvm-ARCH
+uname -r                    # 7.3.0-21-2-kvm
 ls -l /dev/kvm              # your user needs read/write access (group kvm, or a uaccess ACL)
 ```
 
 `kvm/kvm-exits-test.c` runs a bare vCPU through each new exit. It needs the patched UAPI headers: run
 `make headers_install INSTALL_HDR_PATH=<dir>` in the patched kernel tree, then
 `cc -O2 -I <dir>/include -o kvm-exits-test kvm/kvm-exits-test.c && ./kvm-exits-test`.
+
+**Do not run the VM on a 7.3 kernel built from an older copy of this patch.** The page-table store path
+left a `struct kvm_host_map` uninitialised. 7.2.11 did not mind, but 7.3 releases whatever it holds,
+and starting the VM then takes the whole Mac down. The patch here has the fix.
+
+**The release does not end in `-ARCH`.** `update-m1n1` takes the device trees of the newest
+`/lib/modules/*-ARCH`, which must stay `linux-aurora`'s.
 
 **Going back:** reboot and pick `linux-aurora`, which is still the default. To remove the kernel,
 run `sudo pacman -R linux-aurora-kvm`.
