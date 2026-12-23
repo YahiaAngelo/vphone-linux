@@ -155,7 +155,8 @@ def t_saves(g, a):
 # name: (function, description, properties, required, changes the phone)
 TOOLS = {
     "status": (t_status, "The running VMs and whether iOS answers.", {}, [], False),
-    "screenshot": (t_screenshot, "A picture of the phone's screen.", {}, [], False),
+    "screenshot": (t_screenshot, "A picture of the phone's screen, in pixels; taps are in points (pixels / 3 at the "
+                   "phone's native resolution). System alerts show only here, not in ui.", {}, [], False),
     "ui": (t_ui, "The elements on the screen, with roles, texts and frames in screen points.",
            {"clickable_only": {"type": "boolean"}}, [], False),
     "tap": (t_tap, "Tap a point (x, y in screen points) or the element with this text.",
@@ -178,7 +179,8 @@ TOOLS = {
                   "subsystem": S("only this os.Logger subsystem")}, ["process"], False),
     "crashes": (t_crashes, "List crash reports, or read the newest one of a process.",
                 {"process": S("process or report name")}, [], False),
-    "exec": (t_exec, "Run a program in the phone as root.",
+    "exec": (t_exec, "Run a program in the phone as root. A new phone has /bin/ps but no sh, ls or cat: use "
+             "javascript (fs.ls) and read_file for files.",
              {"program": S("absolute path in the phone"), "args": {"type": "array", "items": {"type": "string"}},
               "timeout": N("seconds")}, ["program"], True),
     "javascript": (t_js, "Run JavaScript with Objective-C access in the phone (globals: ObjC, api, fs, proc).",

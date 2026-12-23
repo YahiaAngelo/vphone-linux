@@ -1,9 +1,21 @@
 # Research on the running phone
 
-`vphone` talks to the running VM: apps, daemons, the kernel and QEMU itself. Nothing here needs
-root on this PC or a network connection into the guest, and only SSH installs something in the phone. Every command takes
-`--json`, and `--vm NAME` when several VMs run; `vphone COMMAND --help` has the options.
-To build and run your own app, see [APP-DEVELOPMENT.md](APP-DEVELOPMENT.md).
+Save the phone and go back to it, debug apps and the kernel, use Frida, SSH and tracing. Nothing here
+needs root on this PC or a network connection into the phone, and only `ssh --setup` installs
+something in it.
+
+| I want to | Section |
+|---|---|
+| try something without risk | [Work on a copy](#work-on-a-copy), [Save a running phone](#save-a-running-phone-and-go-back-to-it) |
+| stop in an app or a daemon | [Debug an app or a daemon](#debug-an-app-or-a-daemon) |
+| stop in the kernel | [Debug the kernel](#debug-the-kernel) |
+| hook functions | [Frida](#frida) |
+| get a shell and Unix tools | [SSH, bash and apt](#ssh-bash-and-apt) |
+| see what the hardware does | [Trace the hardware](#trace-the-hardware) |
+| run scripts, copy files, capture packets | [Scripts, files and network](#scripts-files-and-network) |
+
+[COMMANDS.md](COMMANDS.md) lists every command. To build and run your own app, see
+[APP-DEVELOPMENT.md](APP-DEVELOPMENT.md); to let a coding agent do it, [MCP.md](MCP.md).
 
 ## Work on a copy
 
@@ -112,5 +124,5 @@ says so: replace its vphoned with `tools/vphoned-update.sh BINARY` (a current bu
 
 ## From a coding agent
 
-`vphone mcp` is an MCP server on stdin and stdout with the same operations: install, launch, look at
-the screen, tap, read logs and crashes, and save the phone and go back to it.
+`vphone mcp` gives a coding agent the same operations. [MCP.md](MCP.md) has the setup, the tools and what to
+keep behind an approval.

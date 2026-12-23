@@ -25,9 +25,8 @@ Common arguments:
 
 `../build.sh` builds the submodules and QEMU (see [SETUP.md](SETUP.md#3-build)).
 
-The commands for a running phone (`run`, `applog`, `crash`, `shot`, `ui`, `tap`, `shell`, `debug`, `frida`,
-`trace`, `clone`, `mcp`, ...) are in `tools/vphone_*.py`; see [RESEARCH.md](RESEARCH.md),
-[APP-DEVELOPMENT.md](APP-DEVELOPMENT.md) and `vphone help`. `tools/vphone_vsock.py` is the one place that
+The commands for a running phone (`run`, `crash`, `tap`, `shell`, `debug`, `mcp`, ...) are in `tools/vphone_*.py`
+and described in [COMMANDS.md](COMMANDS.md). `tools/vphone_vsock.py` is the one place that
 connects to a guest port.
 
 ## Running VMs for tests
