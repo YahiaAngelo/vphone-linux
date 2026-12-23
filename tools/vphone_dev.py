@@ -485,7 +485,15 @@ def is_running(path):
 
 
 def cow_copy(src, dst, allow_full):
-    r = subprocess.run(["cp", "-a", "--reflink=always", src, dst], capture_output=True, text=True)
+    """Copy a VM's file or directory. What a link names is copied: a copied link would let two VMs
+    write to one disk. Only the read-only Disk.img under a Disk.qcow2 stays a link."""
+    if os.path.islink(dst):
+        os.unlink(dst)
+    if (os.path.islink(src) and os.path.basename(src) == "Disk.img"
+            and os.path.exists(os.path.join(os.path.dirname(src), "Disk.qcow2"))):
+        os.symlink(os.path.realpath(src), dst)
+        return
+    r = subprocess.run(["cp", "-a", "-H", "--reflink=always", src, dst], capture_output=True, text=True)
     if r.returncode == 0:
         return
     if os.path.exists(dst) and not os.path.isdir(dst):
@@ -493,7 +501,7 @@ def cow_copy(src, dst, allow_full):
     if not allow_full:
         raise GuestError("this filesystem cannot make instant copies (btrfs and XFS can): "
                          "pass --full to copy the whole disk")
-    subprocess.run(["cp", "-a", "--sparse=always", src, dst], check=True)
+    subprocess.run(["cp", "-a", "-H", "--sparse=always", src, dst], check=True)
 
 
 def free_cid():

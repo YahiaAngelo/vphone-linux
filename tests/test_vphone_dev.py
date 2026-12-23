@@ -197,6 +197,29 @@ class Copies(unittest.TestCase):
         self.assertEqual(self.cli("delete", "t1", "--yes"), 0)
         self.assertFalse(os.path.exists(os.path.join(self.dir.name, "t1")))
 
+    def test_a_linked_disk_is_not_shared(self):
+        real = os.path.join(self.dir.name, "elsewhere.img")
+        os.rename(os.path.join(self.src, "Disk.img"), real)
+        os.symlink("../elsewhere.img", os.path.join(self.src, "Disk.img"))
+        self.assertEqual(self.cli("clone", "base", "t1", "--full"), 0)
+        self.assertEqual(self.cli("reset", "t1", "--full"), 0)
+        copy = os.path.join(self.dir.name, "t1", "Disk.img")
+        self.assertFalse(os.path.islink(copy))
+        with open(copy, "w") as f:
+            f.write("changed")
+        self.assertEqual(self.read("elsewhere.img"), "disk")
+
+    def test_the_base_of_an_overlay_stays_a_link(self):
+        real = os.path.join(self.dir.name, "elsewhere.img")
+        os.rename(os.path.join(self.src, "Disk.img"), real)
+        os.symlink("../elsewhere.img", os.path.join(self.src, "Disk.img"))
+        with open(os.path.join(self.src, "Disk.qcow2"), "w") as f:
+            f.write("overlay")
+        for command in ("clone base t1 --full", "reset t1 --full"):
+            self.assertEqual(self.cli(*command.split()), 0)
+            self.assertEqual(os.readlink(os.path.join(self.dir.name, "t1", "Disk.img")), os.path.realpath(real))
+            self.assertEqual(self.read("t1", "Disk.qcow2"), "overlay")
+
     def test_refusals(self):
         self.assertEqual(self.cli("delete", "base", "--yes"), 1)  # not a copy
         self.assertEqual(self.cli("reset", "base"), 1)
