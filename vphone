@@ -81,6 +81,8 @@ Copies and automation:
   clone VM NEW        Copy a stopped VM instantly
   reset NAME          Put a copy back to its source's state
   delete NAME         Delete a copy
+  save NAME           Save the running phone's whole state (x86 PCs)
+  resume VM [NAME]    Start from a saved state in seconds; saves VM lists them
   mcp                 MCP server for coding agents
   'vphone COMMAND --help' has each command's options; all take --json, and --vm
   NAME when several VMs run.
@@ -285,7 +287,7 @@ case ${1:-} in
   list|ls)       shift; cmd_list "$@" ;;
   logs|log)      shift; cmd_logs "$@" ;;
   install)       shift; cmd_install "$@" ;;
-  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|procs|debug|frida|ssh|tunnel|trace|rpc|clone|reset|delete)
+  run|install-app|apps|launch|kill|uninstall|applog|crash|shot|ui|tap|wait|type|button|push|pull|shell|exec|js|forward|capture|procs|debug|frida|ssh|tunnel|trace|rpc|clone|reset|delete|save|resume|saves)
                  exec python3 "$ROOT/tools/vphone_dev.py" "$@" ;;
   mcp)           shift; exec python3 "$ROOT/tools/vphone_mcp.py" "$@" ;;
   help|-h|--help) usage ;;

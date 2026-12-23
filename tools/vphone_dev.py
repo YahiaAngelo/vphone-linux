@@ -519,8 +519,8 @@ def cmd_clone(args):
     os.makedirs(dst)
     try:
         for name in os.listdir(src):
-            # Restore trees and logs are not needed to run the copy.
-            if name.endswith(("_Restore", ".log")) or name.startswith(".runs"):
+            # Restore trees, logs and saved states (which name this VM's files) are not needed to run the copy.
+            if name.endswith(("_Restore", ".log")) or name.startswith(".runs") or name == "saves":
                 continue
             cow_copy(os.path.join(src, name), os.path.join(dst, name), args.full)
         with open(os.path.join(dst, "cid"), "w") as f:
@@ -559,6 +559,14 @@ def cmd_reset(args):
         elif os.path.exists(b):
             os.unlink(b)
     emit(args, {"name": args.name, "source": src}, f"{args.name} is back to {os.path.basename(src)}'s state")
+
+
+def snapshot(name):
+    """The command NAME of vphone_snapshot, which imports this module."""
+    def run(args):
+        import vphone_snapshot
+        return getattr(vphone_snapshot, name)(args)
+    return run
 
 
 def cmd_delete(args):
@@ -682,6 +690,22 @@ def parser():
     p = add("delete", cmd_delete, "delete a copy made by clone", guest=False)
     p.add_argument("name")
     p.add_argument("--yes", action="store_true")
+
+    p = add("save", snapshot("cmd_save"), "save the running phone's whole state, to go back to it later", guest=False)
+    p.add_argument("name")
+    p.add_argument("--replace", action="store_true", help="over an earlier state of this name")
+    p.add_argument("--stop", action="store_true", help="end the VM once it is saved")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--timeout", type=float, default=300, help="seconds QEMU may take")
+    p = add("resume", snapshot("cmd_resume"), "start a VM from a saved state, in seconds", guest=False)
+    p.add_argument("source", metavar="VM")
+    p.add_argument("name", nargs="?")
+    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--timeout", type=float, default=300, help="seconds QEMU may take")
+    p = add("saves", snapshot("cmd_saves"), "list a VM's saved states", guest=False)
+    p.add_argument("source", metavar="VM")
+    p.add_argument("--delete", metavar="NAME")
     return ap
 
 

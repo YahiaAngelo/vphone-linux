@@ -179,6 +179,17 @@ class Guest:
         return json.loads(self.request("GET", "/v1/health", timeout=timeout)[1])
 
     def rpc(self, method, timeout=60, /, **params):
+        # While an app opens, iOS cannot list the screen for a moment; nothing was tapped then.
+        end = time.monotonic() + (10 if method.startswith("ui.") else 0)
+        while True:
+            try:
+                return self._rpc(method, timeout, params)
+            except GuestError as e:
+                if "AX element query failed" not in str(e) or time.monotonic() > end:
+                    raise
+            time.sleep(0.5)
+
+    def _rpc(self, method, timeout, params):
         body = json.dumps({"method": method, "params": params, "id": 1}).encode()
         _, data = self.request("POST", "/v1/rpc", body, timeout=timeout)
         try:
