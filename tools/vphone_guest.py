@@ -183,13 +183,16 @@ class Guest:
         return json.loads(self.request("GET", "/v1/health", timeout=timeout)[1])
 
     def rpc(self, method, timeout=60, /, **params):
-        # While an app opens, iOS cannot list the screen for a moment; nothing was tapped then.
+        # While an app opens, iOS cannot list the screen or say which app is in front for a moment.
+        # Only what changes nothing is tried again after the second: a tap may have been made.
         end = time.monotonic() + (10 if method.startswith("ui.") else 0)
         while True:
             try:
                 return self._rpc(method, timeout, params)
             except GuestError as e:
-                if "AX element query failed" not in str(e) or time.monotonic() > end:
+                again = "AX element query failed" in str(e) or (
+                    method in ("ui.tree", "ui.describe", "ui.wait", "ui.wait_gone") and "frontmost application could not be verified" in str(e))
+                if not again or time.monotonic() > end:
                     raise
             time.sleep(0.5)
 
@@ -249,6 +252,8 @@ class Guest:
     def exists(self, path):
         try:
             return self.eval(f"fs.stat({json.dumps(path)}) ? 1 : 0") == "1"
+        except OldDaemon:
+            raise
         except GuestError:
             return False
 

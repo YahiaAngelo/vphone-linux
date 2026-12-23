@@ -145,25 +145,27 @@ def authorize(guest, root, public):
             guest.rpc("files.chown", path=p, owner=f"{owner}:{owner}")
 
 
-def options(guest, base, key):
+def options(guest, key):
     """ssh's options for this phone."""
     proxy = shlex.join([sys.executable, os.path.join(HERE, "vphone_dev.py"), "tunnel", "--cid", str(guest.cid), "22"])
     return {"ProxyCommand": proxy.replace("%", "%%"), "IdentityFile": key, "IdentitiesOnly": "yes",
-            "HostKeyAlias": f"vphone-{guest.cid}", "UserKnownHostsFile": os.path.join(base, "known_hosts"),
-            # a reset or new phone on the same CID has another key; the channel is this PC's own
-            "StrictHostKeyChecking": "no", "LogLevel": "ERROR"}
+            "HostKeyAlias": f"vphone-{guest.cid}",
+            # A reset or new phone on the same CID has another key, and with an old one on file ssh
+            # warns of an attack and refuses forwarding. The channel never leaves this PC.
+            "UserKnownHostsFile": "/dev/null", "StrictHostKeyChecking": "no", "LogLevel": "ERROR"}
 
 
 def cmd_ssh(guest, args):
-    base, key = keys()
+    _, key = keys()
     root = root_of(guest)
     if not root or not sshd_of(guest, root):
+        guest.rpc("script.eval", source="1")    # an old vphoned lacks it: say so before installing anything
         if not args.setup:
             raise GuestError("this phone has no SSH server yet; install one with: vphone ssh --setup")
         root = setup(guest)
     with open(key + ".pub") as f:
         authorize(guest, root, f.read().strip())
-    opts = options(guest, base, key)
+    opts = options(guest, key)
     if args.config:
         print(f"Host vphone\n  HostName vphone\n  User {args.user}\n"
               + "\n".join(f"  {k} {v}" for k, v in opts.items()))

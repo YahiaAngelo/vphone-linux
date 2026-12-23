@@ -374,7 +374,7 @@ def cmd_shell(g, args):
     program = args.program or guest_shell(g) or "repl"
     if program == "repl" and not args.program:
         note("this phone has no sh; this is vphoned's JavaScript console (try: fs.ls('/'), "
-             "proc.run('/usr/bin/sw_vers', []))")
+             "proc.run('/bin/ps', ['aux']))")
     cols, rows = shutil.get_terminal_size()
     return terminal(g.websocket(f"/v1/shell?program={program}&cols={cols}&rows={rows}"))
 
@@ -754,5 +754,12 @@ def main(argv=None):
         return 0
 
 
+def stopped(number, frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    for n in (signal.SIGTERM, signal.SIGHUP):   # end as Ctrl-C does, cleaning up in the phone
+        if signal.getsignal(n) != signal.SIG_IGN:       # nohup's
+            signal.signal(n, stopped)
     sys.exit(main())

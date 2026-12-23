@@ -11,7 +11,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import vphone_ssh as ssh  # noqa: E402
-from vphone_guest import GuestError  # noqa: E402
+from vphone_guest import GuestError, OldDaemon  # noqa: E402
 
 JB = "/var/containers/Bundle/Application/.jbroot-1"
 
@@ -64,6 +64,13 @@ class Ssh(unittest.TestCase):
     def test_needs_setup(self):
         with self.assertRaisesRegex(GuestError, "--setup"):
             ssh.cmd_ssh(Phone(), self.args())
+
+    def test_an_old_vphoned_installs_nothing(self):
+        g = Phone()
+        with mock.patch.object(g, "rpc", side_effect=lambda m, *a, **k: Phone.rpc(g, m, *a, **k) if m != "script.eval"
+                               else (_ for _ in ()).throw(OldDaemon("old"))), self.assertRaises(OldDaemon):
+            ssh.cmd_ssh(g, self.args(setup=True))
+        self.assertIsNone(g.root)
 
     def test_setup(self):
         g = Phone()

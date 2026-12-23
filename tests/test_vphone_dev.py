@@ -140,6 +140,21 @@ class Phone(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertIn("vphoned-update.sh", err)
 
+    def test_only_reading_is_tried_again_when_the_front_app_is_unknown(self):
+        real, left = json.dumps, []
+
+        def reply(x, **k):
+            if "error" in x and left:
+                left.pop()
+                return real({"error": {"message": "frontmost application could not be verified"}}, **k)
+            return real(x, **k)
+        with mock.patch.object(json, "dumps", reply), mock.patch("time.sleep"):
+            for method, tries in (("ui.wait", 3), ("ui.tap_element", 1)):
+                left[:], self.phone.calls[:] = [1, 1], []
+                with self.assertRaises(vphone_guest.GuestError):
+                    vphone_guest.Guest(9).rpc(method)
+                self.assertEqual(len(self.phone.calls), tries)
+
     def test_port_forward_carries_bytes(self):
         port = dev.forward(vphone_guest.Guest(9), 0, 22)
         for size in (5, 300, 200000):
