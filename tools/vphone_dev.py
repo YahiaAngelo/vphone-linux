@@ -281,8 +281,13 @@ def cmd_type(g, args):
     emit(args, g.rpc("input.type", 120, text=" ".join(args.text)), "ok")
 
 
+def button(g, name):
+    """vphoned calls the side button "power"; everything here says "lock"."""
+    return g.rpc("input.button", name="power" if name == "lock" else name)
+
+
 def cmd_button(g, args):
-    emit(args, g.rpc("input.button", name=args.name), "ok")
+    emit(args, button(g, args.name), "ok")
 
 
 # ------------------------------------------------------------------ files

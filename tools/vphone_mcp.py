@@ -67,7 +67,7 @@ def t_type(g, a):
 
 
 def t_button(g, a):
-    return text(g.rpc("input.button", name=a["name"]))
+    return text(dev.button(g, a["name"]))
 
 
 def t_wait(g, a):
