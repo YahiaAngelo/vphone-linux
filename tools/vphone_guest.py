@@ -129,6 +129,10 @@ class WebSocket:
 
 
 # ------------------------------------------------------------------ vphoned
+class OldDaemon(GuestError):
+    """The phone's vphoned does not know the method."""
+
+
 class Guest:
     def __init__(self, cid=3):
         self.cid = int(cid)
@@ -198,7 +202,11 @@ class Guest:
             raise GuestError(f"{method}: unreadable answer {data[:120]!r}") from e
         if "error" in reply:
             err = reply["error"]
-            raise GuestError(f"{method}: {err.get('message', err) if isinstance(err, dict) else err}")
+            text = str(err.get("message", err) if isinstance(err, dict) else err)
+            if text.startswith("Unknown method"):
+                raise OldDaemon(f"this phone's vphoned does not know {method}. If it is an older one, update it "
+                                "with tools/vphoned-update.sh (docs/RESEARCH.md)")
+            raise GuestError(f"{method}: {text}")
         return reply.get("result", reply)
 
     def upload(self, data, guest_path, timeout=600):

@@ -132,6 +132,14 @@ class Phone(unittest.TestCase):
         self.assertIn("nope", json.loads(out)["error"])
         self.assertIn("nope", err)
 
+    def test_an_old_vphoned_is_named(self):
+        real = json.dumps
+        with mock.patch.object(json, "dumps", lambda x, **k: real(x, **k).replace("nope", "Unknown method: x")):
+            for argv in (("js", "1"), ("shell",)):
+                status, _, err = self.run_cli(*argv)
+                self.assertEqual(status, 1)
+                self.assertIn("vphoned-update.sh", err)
+
     def test_port_forward_carries_bytes(self):
         port = dev.forward(vphone_guest.Guest(9), 0, 22)
         for size in (5, 300, 200000):
@@ -208,6 +216,13 @@ class Copies(unittest.TestCase):
         with open(copy, "w") as f:
             f.write("changed")
         self.assertEqual(self.read("elsewhere.img"), "disk")
+
+    def test_a_linked_folder_stays_a_link(self):
+        os.makedirs(os.path.join(self.dir.name, "drive", "fw"))
+        os.symlink("../drive/fw", os.path.join(self.src, "FirmwareOriginals"))
+        self.assertEqual(self.cli("clone", "base", "t1", "--full"), 0)
+        self.assertEqual(os.readlink(os.path.join(self.dir.name, "t1", "FirmwareOriginals")),
+                         os.path.realpath(os.path.join(self.dir.name, "drive", "fw")))
 
     def test_the_base_of_an_overlay_stays_a_link(self):
         real = os.path.join(self.dir.name, "elsewhere.img")

@@ -107,6 +107,9 @@ vphone capture --seconds 10
 vphone crash                            # crash reports and panics; name one to read it
 ```
 
+`shell`, `js`, `exec` and `ssh` need a vphoned with `script.eval`. A phone set up with an older vphone-cli
+says so: replace its vphoned with `tools/vphoned-update.sh BINARY` (a current build, signed), or set up a new VM.
+
 ## From a coding agent
 
 `vphone mcp` is an MCP server on stdin and stdout with the same operations: install, launch, look at

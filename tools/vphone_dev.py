@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import vphone_debug
 import vphone_frida
 import vphone_ssh
-from vphone_guest import Guest, GuestError, WebSocket, running_vms  # noqa: E402
+from vphone_guest import Guest, GuestError, OldDaemon, WebSocket, running_vms  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEVICES = os.path.abspath(os.environ.get("VSETUP_DEVICES") or os.path.expanduser("~/vphone-setup-work/devices"))
@@ -361,6 +361,8 @@ def guest_shell(g):
     """A shell this phone has, or None (a phone without a jailbreak bootstrap has none)."""
     try:
         r = g.rpc("script.info")
+    except OldDaemon:
+        raise
     except GuestError:
         return None
     r = r.get("shells", r.get("programs", r))
@@ -485,12 +487,13 @@ def is_running(path):
 
 
 def cow_copy(src, dst, allow_full):
-    """Copy a VM's file or directory. What a link names is copied: a copied link would let two VMs
-    write to one disk. Only the read-only Disk.img under a Disk.qcow2 stays a link."""
+    """Copy a VM's file or directory. What a linked file names is copied: a copied link would let two
+    VMs write to one disk. The read-only Disk.img under a Disk.qcow2 stays a link, and so do folders
+    (firmware, perhaps on another drive), which a running VM does not write."""
     if os.path.islink(dst):
         os.unlink(dst)
-    if (os.path.islink(src) and os.path.basename(src) == "Disk.img"
-            and os.path.exists(os.path.join(os.path.dirname(src), "Disk.qcow2"))):
+    base = os.path.basename(src) == "Disk.img" and os.path.exists(os.path.join(os.path.dirname(src), "Disk.qcow2"))
+    if os.path.islink(src) and (base or os.path.isdir(src)):
         os.symlink(os.path.realpath(src), dst)
         return
     r = subprocess.run(["cp", "-a", "-H", "--reflink=always", src, dst], capture_output=True, text=True)
