@@ -1,16 +1,19 @@
 """vphone save, resume and saves: a running phone's whole state on disk, and back.
 
-A saved state is VM/saves/NAME: 'state' (QEMU's: memory, CPUs, devices), instant copies of the
+A saved state is VM/saves/NAME: 'state.zst' (QEMU's: memory, CPUs, devices), instant copies of the
 disks as they were at that moment, and 'how.json', the command line and environment that made it.
 QEMU gives the graphics back to the phone's memory first (qemu hw/display/apple-gfx-mmio.c), so the
 state does not depend on the GPU's.
 """
+import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
+import signal
 import subprocess
-import sys
+import tempfile
 import time
 
 import vphone_dev as dev
@@ -20,6 +23,7 @@ from vphone_guest import Guest, GuestError, running_vms
 RUN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "run-vphone.sh")
 # What run-vphone.sh and QEMU read from the environment; the rest of it is this session's own.
 ENV = re.compile(r"(VPHONE_|VSOCK|GFX|REIMS_VGPU_CENSUS|QEMU|VK_|LP_|SO_VM_)|^(SMP|MEM|CID|ACCEL|TB_SIZE|WINDOW|TOOLBAR)$")
+STATE = "state.zst"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
@@ -67,9 +71,41 @@ def wait_state(monitor, seconds):
     raise GuestError(f"QEMU did not finish in {seconds} s")
 
 
-def file_uri(monitor, path):
-    monitor.call("migrate-set-capabilities", capabilities=[{"capability": "mapped-ram", "state": True}])
-    return "file:" + path
+def room_in_memory(size):
+    """A new directory in memory with SIZE bytes to spare, or None."""
+    try:
+        free = os.statvfs("/dev/shm")
+        if free.f_bavail * free.f_frsize < size or available_memory() < size + (2 << 30):
+            return None
+        return tempfile.mkdtemp(prefix="vphone-save-", dir="/dev/shm")
+    except OSError:
+        return None
+
+
+def available_memory():
+    with open("/proc/meminfo") as f:
+        return next(int(line.split()[1]) << 10 for line in f if line.startswith("MemAvailable:"))
+
+
+def memory_of(argv):
+    """The bytes of memory of the machine ARGV starts."""
+    m = re.fullmatch(r"(\d+)([MG]?)", argv[argv.index("-m") + 1].split(",")[0])
+    if not m:
+        raise GuestError("cannot tell how much memory this VM has")
+    return int(m[1]) << {"G": 30, "M": 20, "": 20}[m[2]]
+
+
+@contextlib.contextmanager
+def stop_signals_raise():
+    """SIGTERM and SIGHUP end this command as Ctrl-C does, so the phone never stays paused."""
+    def handler(number, frame):
+        raise KeyboardInterrupt
+    old = [(n, signal.signal(n, handler)) for n in (signal.SIGTERM, signal.SIGHUP)]
+    try:
+        yield
+    finally:
+        for n, h in old:
+            signal.signal(n, h)
 
 
 def cmd_save(args):
@@ -81,39 +117,60 @@ def cmd_save(args):
     if "tcg" not in " ".join(argv[:8]):
         raise GuestError("saving works on x86 PCs only for now (ACCEL=tcg)")
     env = dict(e.split("=", 1) for e in read_proc(v["pid"], "environ") if "=" in e)
+    if not shutil.which("zstd"):
+        raise GuestError("zstd is missing: install it with your package manager")
     monitor = Monitor(v["pid"])
     part = final + ".part"
     shutil.rmtree(part, ignore_errors=True)
     os.makedirs(part, mode=0o700)       # it holds the phone's memory
     started = time.time()
     was_running = monitor.call("query-status")["running"]
-    try:
-        monitor.call("stop")
+    # Compressed, the state is a fraction of the phone's memory. Into memory first, where there is
+    # room: the phone then waits for the compression and not for the disk.
+    memory = room_in_memory(memory_of(argv) // 2)
+    state = os.path.join(memory or part, STATE)
+    with stop_signals_raise():
         try:
-            monitor.call("migrate", uri=file_uri(monitor, os.path.join(part, "state")))
-            wait_state(monitor, args.timeout)
-            for name in dev.MUTABLE:
-                if os.path.exists(os.path.join(vm, name)):
-                    dev.cow_copy(os.path.join(vm, name), os.path.join(part, name), args.full)
+            try:
+                monitor.call("stop")
+                monitor.call("migrate-set-capabilities",
+                             capabilities=[{"capability": "mapped-ram", "state": False}])
+                monitor.call("migrate-set-parameters", **{"max-bandwidth": 1 << 40})
+                monitor.call("migrate", uri=f"exec:umask 077; exec zstd -q -T0 -1 -o {shlex.quote(state)}")
+                wait_state(monitor, args.timeout)
+                for name in dev.MUTABLE:
+                    if os.path.exists(os.path.join(vm, name)):
+                        dev.cow_copy(os.path.join(vm, name), os.path.join(part, name), args.full)
+            except BaseException:
+                monitor.call("migrate_cancel")
+                raise
+            finally:
+                if was_running and not args.stop:
+                    monitor.call("cont")
+            paused = time.time() - started
+            subprocess.run(["zstd", "-q", "-t", state], check=True)     # whole, before it is relied on
+            if memory:
+                dev.note(f"the phone runs again after {paused:.0f} s; writing the state to the disk")
+                shutil.copyfile(state, os.path.join(part, STATE))
+                os.chmod(os.path.join(part, STATE), 0o600)
+            with open(os.path.join(part, "how.json"), "w") as f:
+                json.dump({"argv": argv, "env": {k: x for k, x in env.items() if ENV.search(k)},
+                           "saved": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=1)
+            shutil.rmtree(final, ignore_errors=True)
+            os.rename(part, final)
+        except BaseException:
+            shutil.rmtree(part, ignore_errors=True)
+            raise
         finally:
-            if was_running and not args.stop:
-                monitor.call("cont")
-        paused = time.time() - started
-        with open(os.path.join(part, "how.json"), "w") as f:
-            json.dump({"argv": argv, "env": {k: x for k, x in env.items() if ENV.search(k)},
-                       "saved": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=1)
-        shutil.rmtree(final, ignore_errors=True)
-        os.rename(part, final)
-    except BaseException:
-        shutil.rmtree(part, ignore_errors=True)
-        raise
+            if memory:
+                shutil.rmtree(memory, ignore_errors=True)
     if args.stop:
         monitor.sock.settimeout(5)
         try:
             monitor.call("quit")
         except (GuestError, OSError):
             pass
-    size = os.stat(os.path.join(final, "state")).st_blocks * 512
+    size = os.path.getsize(os.path.join(final, STATE))
     dev.emit(args, {"name": args.name, "path": final, "bytes": size, "paused_seconds": round(paused, 1)},
              f"saved {args.name} ({size / 2**30:.1f} GiB); the phone was paused for {paused:.0f} s\n"
              f"go back to it: vphone resume {os.path.basename(vm)} {args.name}")
@@ -166,7 +223,7 @@ def cmd_resume(args):
                 pass
         if comparable(read_proc(p.pid, "cmdline")) != comparable(how["argv"]):
             raise GuestError("the machine is not the one that was saved (its options changed); not resumed")
-        monitor.call("migrate-incoming", uri=file_uri(monitor, os.path.join(src, "state")))
+        monitor.call("migrate-incoming", uri=f"exec:exec zstd -q -dc {shlex.quote(os.path.join(src, STATE))}")
         wait_state(monitor, args.timeout)
         monitor.call("cont")
     except BaseException:
@@ -189,7 +246,7 @@ def saves(vm):
         try:
             with open(os.path.join(root, name, "how.json")) as f:
                 saved = json.load(f)["saved"]
-            size = os.stat(os.path.join(root, name, "state")).st_blocks * 512
+            size = os.path.getsize(os.path.join(root, name, STATE))
         except (OSError, ValueError, KeyError):
             continue
         out.append({"name": name, "saved": saved, "bytes": size})

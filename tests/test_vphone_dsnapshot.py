@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -25,8 +26,7 @@ class FakeMonitor:
             return {"running": self.running}
         if command == "migrate":
             assert "stop" in self.calls
-            with open(a["uri"].removeprefix("file:"), "wb") as f:
-                f.write(b"state")
+            subprocess.run(["sh", "-c", a["uri"].removeprefix("exec:")], input=b"state", check=True)
         if command == "query-migrate":
             return {"status": "failed", "error-desc": "no"} if self.fail else {"status": "completed"}
 
@@ -43,7 +43,7 @@ class Snapshot(unittest.TestCase):
     def save(self, monitor, **more):
         args = argparse.Namespace(**{"vm": None, "name": "a", "replace": False, "stop": False, "full": True,
                                      "timeout": 5, "json": False} | more)
-        procs = {"cmdline": ["/q", "-accel", "tcg,tb-size=1"], "environ": ["SMP=6", "HOME=/x", "GFX=1", "SECRET=1"]}
+        procs = {"cmdline": ["/q", "-accel", "tcg,tb-size=1", "-m", "1M"], "environ": ["SMP=6", "HOME=/x", "GFX=1", "SECRET=1"]}
         with mock.patch.object(snap, "pick", lambda _: {"pid": 1, "vm": self.vm}), \
                 mock.patch.object(snap, "Monitor", lambda _: monitor), \
                 mock.patch.object(snap, "read_proc", lambda _, what: procs[what]), \
@@ -55,7 +55,7 @@ class Snapshot(unittest.TestCase):
         self.save(m)
         self.assertEqual(m.calls[-1], "cont")
         d = os.path.join(self.vm, "saves", "a")
-        self.assertEqual(sorted(os.listdir(d)), ["Disk.img", "how.json", "nvram.bin", "state"])
+        self.assertEqual(sorted(os.listdir(d)), ["Disk.img", "how.json", "nvram.bin", "state.zst"])
         self.assertEqual(os.stat(d).st_mode & 0o777, 0o700)
         with open(os.path.join(d, "how.json")) as f:
             self.assertEqual(json.load(f)["env"], {"SMP": "6", "GFX": "1"})     # nothing of the session's
@@ -69,7 +69,7 @@ class Snapshot(unittest.TestCase):
         m = FakeMonitor(self.vm, fail=True)
         with self.assertRaises(GuestError):
             self.save(m, replace=True)
-        self.assertEqual(m.calls[-1], "cont")
+        self.assertEqual(m.calls[-2:], ["migrate_cancel", "cont"])
         self.assertEqual(os.listdir(os.path.join(self.vm, "saves")), ["a"])
 
     def test_a_paused_phone_stays_paused(self):
