@@ -154,7 +154,7 @@ def cmd_save(args):
                 shutil.copyfile(state, os.path.join(part, STATE))
                 os.chmod(os.path.join(part, STATE), 0o600)
             with open(os.path.join(part, "how.json"), "w") as f:
-                json.dump({"argv": argv, "env": {k: x for k, x in env.items() if ENV.search(k)},
+                json.dump({"argv": argv, "env": {k: x for k, x in env.items() if ENV.search(k) and k != "VPHONE_TB_WARM"},
                            "saved": time.strftime("%Y-%m-%d %H:%M:%S")}, f, indent=1)
             shutil.rmtree(final, ignore_errors=True)
             os.rename(part, final)
@@ -192,6 +192,16 @@ def end_now(vm):
         time.sleep(0.1)
 
 
+def blocks_to_translate(src):
+    """The file that lists the code QEMU translates before the phone runs, with what the last run added."""
+    known, new = os.path.join(src, "warm"), os.path.join(src, "warm.log")
+    if os.path.exists(new):
+        with open(new, "rb") as a, open(known, "ab") as b:
+            shutil.copyfileobj(a, b)
+        os.unlink(new)
+    return known
+
+
 def cmd_resume(args):
     vm = dev.vm_path(args.source)
     found = saves(vm)
@@ -220,6 +230,7 @@ def cmd_resume(args):
         elif os.path.exists(b):
             os.unlink(b)
     env = {k: x for k, x in os.environ.items() if not ENV.search(k)} | how["env"] | {"QEMU": qemu}
+    env.setdefault("VPHONE_TB_WARM", blocks_to_translate(src))
     if args.no_window:
         env["WINDOW"] = "0"
     log = os.path.join(vm, "serial.log")
